@@ -1,0 +1,7 @@
+yarn run v1.22.22
+$ C:\Projects\polymarket\polymarket-web\node_modules\.bin\tsc --noEmit
+app/root.tsx(9,28): error TS2307: Cannot find module './+types/root' or its corresponding type declarations.
+app/root.tsx(79,16): error TS1470: The 'import.meta' meta-property is not allowed in files which will build into CommonJS output.
+vite.config.ts(3,10): error TS2305: Module '"vite"' has no exported member 'defineConfig'.
+error Command failed with exit code 2.
+info Visit https://yarnpkg.com/en/docs/cli/run for documentation about this command.

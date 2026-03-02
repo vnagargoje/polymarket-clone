@@ -1,0 +1,841 @@
+import { useQuery } from '@tanstack/react-query';
+import { useState, useEffect, useMemo } from 'react';
+import { useParams } from 'react-router';
+import { getMarket, getMarketOutcomes } from '~/services/api/markets';
+import { Badge } from '~/components/ui/badge';
+import { Button } from '~/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '~/components/ui/card';
+import { Skeleton } from '~/components/ui/skeleton';
+import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert';
+import { AlertCircle, TrendingUp, Clock, Activity, ChevronDown, Info, Trophy } from 'lucide-react';
+import { formatDistanceToNow } from 'date-fns';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Outcome } from '~/types';
+import { MarketChart } from '~/components/market/market-chart';
+
+export default function MarketPage() {
+    const { id } = useParams<{ id: string }>();
+    const marketId = id as string;
+
+
+
+    // Local State for Interaction
+    const [selectedOutcomeId, setSelectedOutcomeId] = useState<string | null>(null);
+    const [tradeType, setTradeType] = useState<'BUY' | 'SELL'>('BUY');
+    const [side, setSide] = useState<'YES' | 'NO'>('YES');
+    const [shares, setShares] = useState<string>('');
+    const [limitPrice, setLimitPrice] = useState<string>('');
+    const [expiration, setExpiration] = useState(false);
+    const [expirationType, setExpirationType] = useState('5m');
+    const [showExpirationMenu, setShowExpirationMenu] = useState(false);
+    const [orderType, setOrderType] = useState<'Limit' | 'Market'>('Limit');
+    const [showOrderTypeMenu, setShowOrderTypeMenu] = useState(false);
+    const [marketAmount, setMarketAmount] = useState<string>('');
+
+    const {
+        data: market,
+        isLoading: isMarketLoading,
+    } = useQuery({
+        queryKey: ['market', marketId],
+        queryFn: () => getMarket(marketId),
+        enabled: !!marketId,
+        staleTime: 60000, // Market info doesn't change often
+    });
+
+
+
+    const {
+        data: outcomes,
+    } = useQuery({
+        queryKey: ['outcomes', marketId],
+        queryFn: () => getMarketOutcomes(marketId),
+        enabled: !!market,
+        staleTime: 60000, // Outcome structure doesn't change
+    });
+
+    // NEW: Fetch live prices from CLOB API every second
+    const {
+        data: livePrices,
+        isLoading: isLivePricesLoading,
+    } = useQuery({
+        queryKey: ['live-prices', market?.clobTokenIds, Math.floor(Date.now() / 500)],
+        queryFn: async () => {
+            if (!market?.clobTokenIds || market.clobTokenIds.length === 0) {
+                return null;
+            }
+
+            // Fetch prices for all CLOB tokens with cache-busting
+            const timestamp = Date.now();
+            const pricePromises = market.clobTokenIds.map(async (tokenId: string) => {
+                try {
+                    const response = await fetch(`/api/live-price/${tokenId}?t=${timestamp}`, {
+                        cache: 'no-store',
+                        headers: {
+                            'Cache-Control': 'no-cache, no-store, must-revalidate',
+                            'Pragma': 'no-cache'
+                        }
+                    });
+                    if (!response.ok) throw new Error('Failed to fetch');
+                    const data = await response.json();
+                    return { tokenId, price: data.price };
+                } catch (error) {
+                    console.error(`Error fetching price for ${tokenId}:`, error);
+                    return { tokenId, price: null };
+                }
+            });
+
+            const prices = await Promise.all(pricePromises);
+            const priceMap = prices.reduce((acc, { tokenId, price }) => {
+                if (price !== null) acc[tokenId] = price;
+                return acc;
+            }, {} as Record<string, number>);
+
+
+
+            // IMPORTANT: Return a NEW object every time to force React re-render
+            // Add timestamp to force new reference even if prices are same
+            return {
+                ...priceMap,
+                _timestamp: Date.now() // Force new object reference
+            };
+        },
+        enabled: !!market?.clobTokenIds && market.clobTokenIds.length > 0,
+        refetchInterval: 500, // Poll every 0.5 seconds for FASTEST updates
+        staleTime: 0, // Always fresh
+        gcTime: 0, // Don't cache
+    });
+
+
+    // Merge live prices with outcomes
+    const outcomesWithLivePrices = useMemo(() => {
+
+
+        return outcomes?.map((outcome) => {
+            // Only use live prices if they're loaded and available
+            const livePrice = !isLivePricesLoading && livePrices && outcome.clobTokenId && outcome.clobTokenId !== '_timestamp'
+                ? (livePrices as any)[outcome.clobTokenId]
+                : undefined;
+
+            return {
+                ...outcome,
+                // Only use live price if valid number (not null/undefined)
+                price: (livePrice !== undefined && livePrice !== null) ? livePrice : outcome.price
+            };
+        });
+    }, [outcomes, livePrices, isLivePricesLoading]);
+
+
+    // When the selected market or outcome changes (like clicking an item from the main list)
+    // We update the limit price. BUT we don't aggressively overwrite it if they are just toggling YES/NO
+    // or BUY/SELL from the trade panel itself.
+    // We keep track of the LAST selected outcome to know if we crossed rows.
+    const [prevSelectedId, setPrevSelectedId] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (outcomesWithLivePrices && outcomesWithLivePrices.length > 0) {
+            const isBinaryEnv = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+            const defaultOutcome = isBinaryEnv
+                ? outcomesWithLivePrices.find(o => o.name === 'Yes') || outcomesWithLivePrices[0]
+                : outcomesWithLivePrices[0];
+
+            // If nothing selected at all yet, populate initial default
+            if (!selectedOutcomeId) {
+                setSelectedOutcomeId(defaultOutcome.id);
+                setPrevSelectedId(defaultOutcome.id);
+                const p = defaultOutcome.price;
+                const baseP = side === 'YES' ? p : (1 - p);
+                setLimitPrice(baseP.toFixed(3));
+            }
+            // If the user actually changed the row they clicked in the list (e.g. from Outcome A to Outcome B)
+            else if (selectedOutcomeId !== prevSelectedId) {
+                setPrevSelectedId(selectedOutcomeId);
+                const current = isBinaryEnv
+                    ? outcomesWithLivePrices.find(o => o.name === 'Yes') || outcomesWithLivePrices.find(o => o.id === selectedOutcomeId)
+                    : outcomesWithLivePrices.find(o => o.id === selectedOutcomeId);
+
+                if (current) {
+                    const p = side === 'YES' ? current.price : (1 - current.price);
+                    setLimitPrice(p.toFixed(3));
+                }
+            }
+        }
+    }, [outcomesWithLivePrices, selectedOutcomeId, side, tradeType, outcomes, prevSelectedId]);
+
+    // Force activeOutcome to Yes if binary, else use selected / first
+    const isBinaryMain = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+    const activeOutcome = isBinaryMain
+        ? outcomesWithLivePrices?.find((o: any) => o.name === 'Yes') || outcomesWithLivePrices?.[0]
+        : outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId) || outcomesWithLivePrices?.[0];
+
+    const baseYesPrice = activeOutcome?.price || 0;
+    const baseNoPrice = 1 - baseYesPrice;
+
+    const yesPrice = baseYesPrice;
+    const noPrice = baseNoPrice;
+
+    // Derived display title
+    const displayTitle = (activeOutcome?.name === 'Yes' || activeOutcome?.name === 'No') && market?.title
+        ? market.title
+        : (activeOutcome?.name || "Select Outcome");
+
+
+
+    const displayPrice = side === 'YES' ? yesPrice : noPrice;
+    const shareCount = parseFloat(shares) || 0;
+    const priceValue = parseFloat(limitPrice) || displayPrice;
+
+    // Calculations
+    const totalCost = shareCount * priceValue;
+    const maxPayout = shareCount * 1; // Assuming $1 payout per share
+    const potentialReturn = maxPayout - totalCost;
+    const returnPercentage = totalCost > 0 ? (potentialReturn / totalCost) * 100 : 0;
+
+    if (isMarketLoading) {
+        return <MarketDetailsSkeleton />;
+    }
+
+    if (!market) {
+        return (
+            <div className="container py-10">
+                <Alert variant="destructive">
+                    <AlertCircle className="h-4 w-4" />
+                    <AlertTitle>Error</AlertTitle>
+                    <AlertDescription>
+                        Failed to load market details. Please try again later.
+                    </AlertDescription>
+                </Alert>
+            </div>
+        );
+    }
+
+    return (
+        <main className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8">
+
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                {/* Left Column: Market Info, Chart, Outcomes List (lg:col-span-8) */}
+                <div className="lg:col-span-8 space-y-8">
+                    {/* Header */}
+
+                    <div className="flex items-start gap-4">
+                        {market.image && (
+                            <img src={market.image} alt={market.title} className="w-16 h-16 rounded-md object-cover flex-shrink-0" />
+                        )}
+                        <div className="flex-1 min-w-0">
+                            <h1 className="text-2xl md:text-3xl font-bold leading-tight mb-2">{market.title}</h1>
+                            {market.category && (
+                                <div className="flex flex-wrap items-center gap-3 text-sm">
+                                    <Badge variant="secondary" className="bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 border-0">
+                                        {market.category}
+                                    </Badge>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Inline Outcomes Summary (Above Chart) */}
+                    {outcomesWithLivePrices && outcomesWithLivePrices.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-4 text-[13px] font-medium text-[#c4c7cc]">
+                            {outcomesWithLivePrices
+                                .sort((a, b) => (b.price || 0) - (a.price || 0))
+                                .map((outcome, index) => {
+                                    // Funly cycle through colors for the dots like the screenshot
+                                    const dotColors = ['bg-[#6baaf5]', 'bg-[#1e5ee1]', 'bg-[#f4ac1c]', 'bg-[#d97706]'];
+                                    const dotColorClass = dotColors[index % dotColors.length];
+                                    const percentage = Math.round((outcome.price || 0) * 100);
+
+                                    return (
+                                        <div key={outcome.id} className="flex items-center gap-2">
+                                            <div className={`w-[7px] h-[7px] rounded-full ${dotColorClass}`} />
+                                            <span className="text-[#8d949e]">{outcome.name}</span>
+                                            <span className="font-bold text-[#e1e4e8]">{percentage}%</span>
+                                        </div>
+                                    );
+                                })}
+                        </div>
+                    )}
+
+                    {/* Chart */}
+                    <div className="h-[400px]">
+                        {market.clobTokenIds && market.clobTokenIds.length > 0 ? (() => {
+                            // Find the "Main" Outcome for the Chart
+                            // In a Binary market, this is typically the "Yes" outcome.
+                            // We want the chart to be static regardless of which side user is betting on.
+                            const yesOutcome = outcomes?.find(o => o.name === 'Yes');
+                            const isBinary = outcomes?.length === 2 && !!yesOutcome;
+
+                            // If Binary, force "Yes" outcome. Otherwise use active selection.
+                            const chartOutcome = isBinary ? yesOutcome : activeOutcome;
+                            // Fallback to first token ID if outcome not found (shouldn't happen if data correct)
+                            const chartMarketId = chartOutcome?.id || market.clobTokenIds[0];
+                            const chartPrice = chartOutcome?.price;
+
+                            return (
+                                <MarketChart
+                                    marketId={chartMarketId}
+                                    color="#2563EB"
+                                    currentPrice={chartPrice}
+                                />
+                            );
+                        })() : (
+                            <Card className="h-full flex items-center justify-center border-dashed bg-muted/50">
+                                <TrendingUp className="h-10 w-10 opacity-50" />
+                            </Card>
+                        )}
+                    </div>
+
+
+                    {/* Outcomes List (Moved to Left) */}
+                    <div className="space-y-4">
+                        <div className="flex justify-between items-center text-[13px] font-bold text-[#8d949e]">
+                            <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-1.5">
+                                    <Trophy className="w-4 h-4 text-[#8d949e]" />
+                                    <span className="text-[#8d949e]">${(market.volume || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 3 })} Vol.</span>
+                                </div>
+                                <div className="w-[1px] h-[12px] bg-[#2D2D2D] mx-1"></div>
+                                <div className="flex items-center gap-1.5">
+                                    <Clock className="w-4 h-4 text-[#8d949e]" />
+                                    <span className="text-[#8d949e]">{market.endDate ? new Date(market.endDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'N/A'}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="space-y-3">
+                            {outcomesWithLivePrices && outcomesWithLivePrices.length > 0 ? (
+                                outcomesWithLivePrices
+                                    .filter((outcome) => {
+                                        const isBinary = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+                                        if (isBinary && outcome.name === 'No') return false;
+                                        return true;
+                                    })
+                                    .sort((a, b) => (b.price || 0) - (a.price || 0)) // Sort by price (highest first)
+                                    .map((outcome) => {
+                                        const isSelected = outcome.id === activeOutcome?.id;
+                                        const originalOutcome = outcomes?.find(o => o.id === outcome.id);
+                                        const currentPrice = outcome.price || 0;
+                                        const originalPrice = originalOutcome?.price || currentPrice;
+                                        const priceChange = currentPrice - originalPrice;
+                                        const priceChangePercent = originalPrice > 0 ? (priceChange / originalPrice) * 100 : 0;
+                                        const isBinaryYes = outcomes?.length === 2 && outcome.name === 'Yes';
+                                        const displayName = isBinaryYes ? market?.title || 'Yes' : outcome.name;
+
+                                        return (
+                                            <div
+                                                key={outcome.id}
+                                                onClick={() => setSelectedOutcomeId(outcome.id)}
+                                                className={`flex items-center justify-between py-[18px] border-b border-[#2D2D2D] transition-colors cursor-pointer group ${isSelected ? 'bg-[#2a2e33]/50' : 'hover:bg-[#2a2e33]/30'}`}
+                                            >
+                                                {/* Left: Name + Volume */}
+                                                <div className="flex-1 min-w-0 pl-2 flex items-center gap-3">
+                                                    {/* {isBinaryYes && market?.image && (
+                                                        <img src={market.image} alt={displayName} className="w-10 h-10 rounded-[6px] object-cover flex-shrink-0" />
+                                                    )} */}
+                                                    <div>
+                                                        <div className="font-bold text-[16px] text-[#e1e4e8] mb-0.5 max-w-[280px] truncate" title={displayName}>{displayName}</div>
+                                                        <div className="text-[13px] font-medium text-[#6e747e]">
+                                                            ${(originalOutcome?.volume || 0).toLocaleString()} Vol.
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                {/* Center: Percentage + Change Inline */}
+                                                <div className="flex items-center gap-2 mx-6 mr-10">
+                                                    <div className="text-[28px] font-bold text-[#e1e4e8]">
+                                                        {Math.round(currentPrice * 100)}%
+                                                    </div>
+                                                    {priceChangePercent !== 0 && (
+                                                        <div className={`text-[12px] font-bold flex items-center ${priceChangePercent > 0 ? 'text-[#3b9f62]' : 'text-[#e2293f]'}`}>
+                                                            <span className="text-[9px] mr-0.5 leading-none">{priceChangePercent > 0 ? '▲' : '▼'}</span>
+                                                            {Math.abs(priceChangePercent).toFixed(0)}%
+                                                        </div>
+                                                    )}
+                                                </div>
+
+                                                {/* Right: Buy/Sell Buttons */}
+                                                <div className="flex gap-2 pr-2">
+                                                    {tradeType === 'BUY' ? (
+                                                        <>
+                                                            <Button
+                                                                size="sm"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    setSelectedOutcomeId(outcome.id);
+                                                                    setSide('YES');
+                                                                    setTradeType('BUY');
+                                                                    setLimitPrice(currentPrice.toFixed(3));
+                                                                }}
+                                                                className="bg-[#3b9f62] hover:bg-[#348c56] text-white font-bold rounded-[6px] h-[36px] px-4 min-w-[100px] border-0"
+                                                            >
+                                                                Buy Yes {Number((currentPrice * 100).toFixed(1))}¢
+                                                            </Button>
+                                                            <Button
+                                                                size="sm"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    setSelectedOutcomeId(outcome.id);
+                                                                    setSide('NO');
+                                                                    setTradeType('BUY');
+                                                                    setLimitPrice((1 - currentPrice).toFixed(3));
+                                                                }}
+                                                                className="bg-[#e2293f]/15 hover:bg-[#e2293f]/25 text-[#e2293f] font-bold rounded-[6px] h-[36px] px-4 min-w-[100px] border-0"
+                                                            >
+                                                                Buy No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
+                                                            </Button>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Button
+                                                                size="sm"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    setSelectedOutcomeId(outcome.id);
+                                                                    setSide('YES');
+                                                                    setTradeType('SELL');
+                                                                    setLimitPrice(currentPrice.toFixed(3));
+                                                                }}
+                                                                className="bg-[#3b9f62] hover:bg-[#348c56] text-white font-bold rounded-[6px] h-[36px] px-4 min-w-[100px] border-0"
+                                                            >
+                                                                Sell Yes {Number((currentPrice * 100).toFixed(1))}¢
+                                                            </Button>
+                                                            <Button
+                                                                size="sm"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    setSelectedOutcomeId(outcome.id);
+                                                                    setSide('NO');
+                                                                    setTradeType('SELL');
+                                                                    setLimitPrice((1 - currentPrice).toFixed(3));
+                                                                }}
+                                                                className="bg-[#e2293f]/15 hover:bg-[#e2293f]/25 text-[#e2293f] font-bold rounded-[6px] h-[36px] px-4 min-w-[100px] border-0"
+                                                            >
+                                                                Sell No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
+                                                            </Button>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        );
+                                    })
+                            ) : (
+                                <div className="text-center text-muted-foreground py-8">
+                                    Loading outcomes...
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                </div>
+
+                {/* Right Column: Dynamic Trade Panel */}
+                <div className="lg:col-span-4 space-y-6">
+                    <Card className="sticky top-24 border-[#2D2D2D] shadow-2xl bg-[#1e2025] text-white overflow-hidden rounded-[16px]">
+                        <div className="p-5 border-b border-[#2D2D2D] bg-[#1a1b20]">
+                            <div className="flex items-center gap-3">
+                                {activeOutcome && (
+                                    <div className="w-12 h-12 bg-white rounded-md flex items-center justify-center p-1.5 relative shrink-0">
+                                        {activeOutcome.image ? (
+                                            <img
+                                                src={activeOutcome.image}
+                                                alt={activeOutcome.name}
+                                                className="w-full h-full object-contain"
+                                            />
+                                        ) : (
+                                            <div className="w-full h-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-white text-xs font-bold rounded">
+                                                {activeOutcome.name.substring(0, 1).toUpperCase()}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                                <span className="font-bold text-[19px]">{displayTitle}</span>
+                            </div>
+                        </div>
+
+                        <div className="px-5 pt-4 pb-0 space-y-5 bg-[#1a1b20]">
+                            {/* Buy / Sell / Limit nav */}
+                            <div className="flex items-center justify-between border-b-2 border-[#2D2D2D]">
+                                <div className="flex items-center gap-5">
+                                    <button
+                                        className={`pb-3 text-[16px] font-bold border-b-2 transition-colors duration-200 mt-0.5 relative top-[2px] ${tradeType === 'BUY' ? 'border-white text-white' : 'border-transparent text-[#6e747e] hover:text-gray-300'}`}
+                                        onClick={() => setTradeType('BUY')}
+                                    >
+                                        Buy
+                                    </button>
+                                    <button
+                                        className={`pb-3 text-[16px] font-bold border-b-2 transition-colors duration-200 mt-0.5 relative top-[2px] ${tradeType === 'SELL' ? 'border-white text-white' : 'border-transparent text-[#6e747e] hover:text-gray-300'}`}
+                                        onClick={() => setTradeType('SELL')}
+                                    >
+                                        Sell
+                                    </button>
+                                </div>
+                                <div className="relative z-50">
+                                    <button
+                                        className="pb-3 text-[14px] font-bold text-white flex items-center gap-1 transition-colors relative top-[2px]"
+                                        onClick={() => setShowOrderTypeMenu(!showOrderTypeMenu)}
+                                    >
+                                        {orderType}
+                                        <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${showOrderTypeMenu ? 'rotate-180' : ''}`} />
+                                    </button>
+                                    <AnimatePresence>
+                                        {showOrderTypeMenu && (
+                                            <motion.div
+                                                initial={{ opacity: 0, scale: 0.95 }}
+                                                animate={{ opacity: 1, scale: 1 }}
+                                                exit={{ opacity: 0, scale: 0.95 }}
+                                                transition={{ duration: 0.1 }}
+                                                className="absolute top-10 right-0 w-[140px] bg-[#1a1b20] border border-[#2D2D2D] rounded-[10px] shadow-2xl py-2 z-50 origin-top-right flex flex-col"
+                                            >
+                                                <div
+                                                    className="px-4 py-2 font-bold text-[14px] text-white hover:bg-[#2c3036] cursor-pointer"
+                                                    onClick={() => { setOrderType('Market'); setShowOrderTypeMenu(false); }}
+                                                >
+                                                    Market
+                                                </div>
+                                                <div
+                                                    className="px-4 py-2 font-bold text-[14px] text-white hover:bg-[#2c3036] cursor-pointer"
+                                                    onClick={() => { setOrderType('Limit'); setShowOrderTypeMenu(false); }}
+                                                >
+                                                    Limit
+                                                </div>
+                                                <div className="border-t border-[#2D2D2D] my-1 mx-2"></div>
+                                                <div className="px-4 py-2 font-bold text-[14px] text-[#6e747e] cursor-not-allowed flex items-center justify-between">
+                                                    More
+                                                    <ChevronDown className="w-4 h-4 -rotate-90 text-[#6e747e]" />
+                                                </div>
+                                            </motion.div>
+                                        )}
+                                    </AnimatePresence>
+                                </div>
+                            </div>
+
+                            {/* Price Toggles */}
+                            <div className="grid grid-cols-2 gap-3 pb-1">
+                                <button
+                                    onClick={() => setSide('YES')}
+                                    className={`flex items-center justify-center py-[14px] rounded-[10px] font-bold text-[16px] transition-all ${side === 'YES' ? 'bg-[#3b9f62] hover:bg-[#348c56] text-white' : 'bg-[#2a2e33] hover:bg-[#32363b] text-[#6e747e]'}`}
+                                >
+                                    Yes <span className={`ml-1.5 ${side === 'YES' ? 'text-white' : 'text-[#6e747e]'}`}>{Number((yesPrice * 100).toFixed(1))}¢</span>
+                                </button>
+                                <button
+                                    onClick={() => setSide('NO')}
+                                    className={`flex items-center justify-center py-[14px] rounded-[10px] font-bold text-[16px] transition-all ${side === 'NO' ? 'bg-[#e2293f] hover:bg-[#c92438] text-white' : 'bg-[#2a2e33] hover:bg-[#32363b] text-[#6e747e]'}`}
+                                >
+                                    No <span className={`ml-1.5 ${side === 'NO' ? 'text-white' : 'text-[#6e747e]'}`}>{Number((noPrice * 100).toFixed(1))}¢</span>
+                                </button>
+                            </div>
+
+                            {/* Inputs */}
+                            {orderType === 'Limit' ? (
+                                <div className="space-y-6">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-[15.5px] font-bold text-[#e1e4e8]">Limit Price</span>
+                                        <div className="flex items-center border border-[#2D2D2D] rounded-[10px] bg-[#1a1b20] hover:border-gray-500 transition-colors h-[48px] w-[180px]">
+                                            <button className="text-gray-400 hover:text-white px-4 font-normal text-xl pb-1" onClick={() => {
+                                                const currentCents = parseFloat(limitPrice || '0') * 100;
+                                                const newCents = Math.max(0, currentCents - 0.1);
+                                                setLimitPrice((newCents / 100).toFixed(3));
+                                            }}>&minus;</button>
+                                            <input
+                                                type="text"
+                                                className="flex-1 bg-transparent text-center font-bold text-[16.5px] text-[#5d636b] focus:outline-none w-full"
+                                                value={`${(parseFloat(limitPrice || '0') * 100).toFixed(1)}¢`}
+                                                onChange={(e) => {
+                                                    const rawVal = e.target.value.replace('¢', '');
+                                                    if (rawVal.endsWith('.')) {
+                                                        // Prevent losing focus state or modifying just from dot
+                                                        return;
+                                                    }
+                                                    const cents = parseFloat(rawVal) || 0;
+                                                    setLimitPrice((cents / 100).toFixed(3));
+                                                }}
+                                            />
+                                            <button className="text-gray-400 hover:text-white px-4 font-normal text-xl pb-1" onClick={() => {
+                                                const currentCents = parseFloat(limitPrice || '0') * 100;
+                                                const newCents = Math.min(100, currentCents + 0.1);
+                                                setLimitPrice((newCents / 100).toFixed(3));
+                                            }}>+</button>
+                                        </div>
+                                    </div>
+
+                                    <div className="pt-1">
+                                        <div className="flex items-center justify-between mb-3">
+                                            <span className="text-[15.5px] font-bold text-[#e1e4e8]">Shares</span>
+                                            <div className={`flex items-center border border-[#2D2D2D] hover:border-[#0094FF] transition-colors rounded-[10px] bg-[#1a1b20] h-[48px] w-[180px] px-4`}>
+                                                <input
+                                                    type="text"
+                                                    className="flex-1 bg-transparent font-bold text-[16.5px] text-right text-gray-400 focus:outline-none w-full placeholder:text-gray-600"
+                                                    placeholder="0"
+                                                    value={shares}
+                                                    onChange={(e) => setShares(e.target.value)}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="flex justify-end gap-[9px] pr-0">
+                                            {tradeType === 'BUY' ? (
+                                                ['-100', '-10', '+10', '+100'].map(val => (
+                                                    <button
+                                                        key={val}
+                                                        onClick={() => {
+                                                            const current = parseInt(shares || '0');
+                                                            const change = parseInt(val);
+                                                            setShares(Math.max(0, current + change).toString());
+                                                        }}
+                                                        className="text-[13.5px] font-bold px-[14px] py-[7px] rounded-[10px] bg-[#22252a] hover:bg-[#2c3036] text-white transition-colors"
+                                                    >
+                                                        {val}
+                                                    </button>
+                                                ))
+                                            ) : (
+                                                ['25%', '50%', 'Max'].map(val => (
+                                                    <button
+                                                        key={val}
+                                                        onClick={() => {
+                                                            if (val === 'Max') setShares('100');
+                                                            else if (val === '50%') setShares('50');
+                                                            else setShares('25');
+                                                        }}
+                                                        className="text-[13.5px] font-bold px-[14px] py-[7px] rounded-[10px] bg-[#22252a] hover:bg-[#2c3036] text-white transition-colors"
+                                                    >
+                                                        {val}
+                                                    </button>
+                                                ))
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Expiration Toggle */}
+                                    <div className="space-y-3 pt-[10px]">
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-[15px] font-bold text-[#6e747e]">Set Expiration</span>
+                                            <div
+                                                className={`w-[42px] h-[24px] rounded-full relative cursor-pointer flex items-center transition-colors ${expiration ? 'bg-[#0094FF]' : 'bg-[#3a3f47]'}`}
+                                                onClick={() => setExpiration(!expiration)}
+                                            >
+                                                <div className={`w-[20px] h-[20px] bg-white rounded-full absolute shadow-sm transition-all ${expiration ? 'right-[2px]' : 'left-[2px]'}`} />
+                                            </div>
+                                        </div>
+
+                                        <AnimatePresence>
+                                            {expiration && (
+                                                <motion.div
+                                                    initial={{ height: 0, opacity: 0 }}
+                                                    animate={{ height: "auto", opacity: 1 }}
+                                                    exit={{ height: 0, opacity: 0 }}
+                                                    className="relative pt-[2px]"
+                                                >
+                                                    <div
+                                                        className="w-full h-[40px] px-4 border border-[#2D2D2D] rounded-[10px] bg-[#1a1b20] hover:border-gray-500 transition-colors flex items-center justify-between cursor-pointer text-[14px] font-bold text-[#6e747e]"
+                                                        onClick={() => setShowExpirationMenu(!showExpirationMenu)}
+                                                    >
+                                                        <span>{expirationType}</span>
+                                                        <ChevronDown className={`w-4 h-4 text-[#6e747e] transition-transform ${showExpirationMenu ? 'rotate-180' : ''}`} />
+                                                    </div>
+
+                                                    <AnimatePresence>
+                                                        {showExpirationMenu && (
+                                                            <motion.div
+                                                                initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                                                                animate={{ opacity: 1, y: 0, scale: 1 }}
+                                                                exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                                                                transition={{ duration: 0.15, ease: 'easeOut' }}
+                                                                className="absolute bottom-[44px] left-0 w-[300px] bg-[#1a1b20] border border-[#2D2D2D] rounded-[10px] shadow-2xl py-2 z-50 origin-bottom-left"
+                                                            >
+                                                                {['5m', '1h', '12h', '24h', 'End of day', 'Custom'].map(opt => (
+                                                                    <div
+                                                                        key={opt}
+                                                                        className="px-4 py-3 pb-3.5 text-[15px] font-bold text-[#e1e4e8] hover:bg-[#2c3036] cursor-pointer transition-colors"
+                                                                        onClick={() => {
+                                                                            setExpirationType(opt);
+                                                                            setShowExpirationMenu(false);
+                                                                        }}
+                                                                    >
+                                                                        {opt}
+                                                                    </div>
+                                                                ))}
+                                                            </motion.div>
+                                                        )}
+                                                    </AnimatePresence>
+                                                </motion.div>
+                                            )}
+                                        </AnimatePresence>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="space-y-[22px] pt-4 pb-2 border-t border-[#2D2D2D] mt-[26px]">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-[16px] font-bold text-[#e1e4e8]">Amount</span>
+                                        <div className="flex items-baseline justify-end group font-bold text-[36px]">
+                                            <span className={`transition-colors mr-[1px] ${marketAmount ? 'text-[#e1e4e8]' : 'text-[#4F5B67] group-hover:text-gray-500'}`}>$</span>
+                                            <div className="relative flex items-center min-w-[20px]">
+                                                {/* Invisible span dictates the dynamic width */}
+                                                <span className="invisible opacity-0 whitespace-pre pointer-events-none">
+                                                    {marketAmount || '0'}
+                                                </span>
+                                                {/* Input rigidly attached to dynamic width */}
+                                                <input
+                                                    type="text"
+                                                    className={`absolute top-0 left-0 w-full h-full bg-transparent focus:outline-none text-left p-0 m-0 ${marketAmount ? 'text-[#e1e4e8]' : 'text-[#4F5B67] group-hover:text-gray-500 transition-colors'}`}
+                                                    placeholder="0"
+                                                    value={marketAmount}
+                                                    onChange={(e) => setMarketAmount(e.target.value.replace(/[^0-9.]/g, ''))}
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="flex justify-end gap-[9px] pt-[2px]">
+                                        {['+$1', '+$5', '+$10', '+$100'].map(val => (
+                                            <button
+                                                key={val}
+                                                onClick={() => {
+                                                    const current = parseFloat(marketAmount || '0');
+                                                    const add = parseFloat(val.replace('+$', ''));
+                                                    setMarketAmount((current + add).toString());
+                                                }}
+                                                className="text-[13.5px] font-bold px-[15px] py-[7px] rounded-[8.5px] bg-[#22252a] hover:bg-[#2c3036] text-zinc-300 transition-colors shadow-sm"
+                                            >
+                                                {val}
+                                            </button>
+                                        ))}
+                                        <button
+                                            onClick={() => setMarketAmount('1000')}
+                                            className="text-[13.5px] font-bold px-[15px] py-[7px] rounded-[8.5px] bg-[#22252a] hover:bg-[#2c3036] text-zinc-300 transition-colors shadow-sm"
+                                        >
+                                            Max
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Summary */}
+                            {orderType === 'Limit' && (
+                                <div className="space-y-[18px] pt-8 pb-3 border-t border-[#2D2D2D] mt-[30px]">
+                                    {tradeType === 'BUY' ? (
+                                        <>
+                                            <div className="flex justify-between items-center">
+                                                <span className="font-bold text-white text-[16px]">Total</span>
+                                                <span className="font-bold text-[#0094FF] text-[19px] border-b-[2px] border-dotted border-[#0094FF] pb-[0px] cursor-pointer">${totalCost.toFixed(2)}</span>
+                                            </div>
+                                            <div className="flex justify-between items-center">
+                                                <div className="flex items-center gap-[6px]">
+                                                    <span className="font-bold text-white text-[16px]">To win</span>
+                                                    <Info className="w-[16px] h-[16px] text-gray-500" />
+                                                </div>
+                                                <div className="flex items-center gap-[6px]">
+                                                    <span className="text-[20px] leading-none mb-0.5">💵</span>
+                                                    <span className="font-bold text-[#3ceb6c] text-[19px]">${potentialReturn.toFixed(2)}</span>
+                                                </div>
+                                            </div>
+                                        </>
+                                    ) : (
+                                        <div className="flex justify-between items-center">
+                                            <div className="flex items-center gap-[6px]">
+                                                <span className="font-bold text-white text-[16px]">You'll receive</span>
+                                                <Info className="w-[16px] h-[16px] text-gray-500" />
+                                            </div>
+                                            <div className="flex items-center gap-[6px]">
+                                                <span className="text-[20px] leading-none mb-0.5">💵</span>
+                                                <span className="font-bold text-[#3ceb6c] text-[19px]">${totalCost.toFixed(2)}</span>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            <div className="pt-2 pb-5">
+                                <Button className="w-full h-[52px] text-[17px] font-bold bg-[#0094FF] hover:bg-[#0080EA] text-white rounded-[10px]">
+                                    Trade
+                                </Button>
+                            </div>
+                        </div>
+
+                        <div className="text-center text-[13px] text-[#6e747e] pt-1 pb-[26px] bg-[#1a1b20]">
+                            By trading, you agree to the <a href="#" className="underline hover:text-gray-400">Terms of Use</a>.
+                        </div>
+                    </Card>
+                </div>
+            </div>
+        </main >
+    );
+}
+
+function MarketDetailsSkeleton() {
+    return (
+        <main className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8 animate-pulse">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                {/* Left Column (lg:col-span-8) */}
+                <div className="lg:col-span-8 space-y-8">
+                    {/* Header */}
+                    <div className="flex items-start gap-4">
+                        <Skeleton className="w-16 h-16 rounded-md" />
+                        <div className="space-y-3 flex-1">
+                            <Skeleton className="h-8 w-3/4 max-w-md" />
+                            <div className="flex gap-2">
+                                <Skeleton className="h-5 w-20 rounded-full" />
+                                <Skeleton className="h-5 w-24" />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Chart Area */}
+                    <Skeleton className="h-[400px] w-full rounded-xl" />
+
+                    {/* Outcomes List */}
+                    <div className="space-y-4">
+                        <Skeleton className="h-6 w-32" />
+                        <div className="space-y-2">
+                            {[1, 2, 3].map(i => (
+                                <div key={i} className="flex items-center justify-between p-3 rounded-lg border h-[68px]">
+                                    <div className="flex items-center gap-3 w-1/2">
+                                        <Skeleton className="w-1 h-8 rounded-full" />
+                                        <div className="space-y-2 flex-1">
+                                            <Skeleton className="h-4 w-3/4" />
+                                            <Skeleton className="h-3 w-1/4" />
+                                        </div>
+                                    </div>
+                                    <div className="flex gap-2 w-1/3 justify-end">
+                                        <Skeleton className="h-8 w-20 rounded-md" />
+                                        <Skeleton className="h-8 w-20 rounded-md" />
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+
+                {/* Right Column (lg:col-span-4) */}
+                <div className="lg:col-span-4">
+                    <div className="sticky top-24 h-[600px] w-full rounded-[16px] border border-[#2D2D2D] bg-[#1e2025] px-[20px] pt-[25px] flex flex-col gap-6 shadow-2xl overflow-hidden">
+
+                        {/* Top Name & Limit */}
+                        <div className="flex justify-between items-center w-full">
+                            <div className="h-5 w-[140px] rounded-md bg-[#252831]"></div>
+                            <div className="h-5 w-[36px] rounded-md bg-[#252831]"></div>
+                        </div>
+
+                        {/* Buy / Sell Tabs */}
+                        <div className="grid grid-cols-2 gap-3 w-full">
+                            <div className="h-10 w-full rounded-md bg-[#252831]"></div>
+                            <div className="h-10 w-full rounded-md bg-[#252831]"></div>
+                        </div>
+
+                        {/* Price Toggle squares (Yes / No) */}
+                        <div className="grid grid-cols-2 gap-3 w-full border-t border-[#2D2D2D] pt-6 mt-[-10px]">
+                            <div className="h-[100px] w-full rounded-[10px] bg-[#22252a]"></div>
+                            <div className="h-[100px] w-full rounded-[10px] bg-[#22252a]"></div>
+                        </div>
+
+                        {/* Limit Price / Shares List Inputs */}
+                        <div className="space-y-[18px] w-full">
+                            <div className="h-[46px] w-full rounded-[10px] bg-[#22252a]"></div>
+                            <div className="h-[46px] w-full rounded-[10px] bg-[#22252a]"></div>
+                            <div className="h-[46px] w-full rounded-[10px] bg-[#22252a]"></div>
+                        </div>
+
+                        {/* Extra spacer for the bottom if needed to match height */}
+                        <div className="flex-1"></div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    );
+}

@@ -1,0 +1,115 @@
+import { useEffect, useRef, useState, useCallback } from 'react';
+
+// Types for the CLOB WebSocket messages
+type MarketMessage = {
+    event_type: 'book' | 'price_change' | 'last_trade_price';
+    asset_id: string;
+    price?: string;
+    side?: 'buy' | 'sell';
+    size?: string;
+    timestamp?: string;
+};
+
+type PriceMap = Record<string, number>;
+
+const CLOB_WS_URL = 'wss://ws-subscriptions-clob.polymarket.com/ws/market';
+
+export function useRealTimePrices(tokenIds: string[] = []) {
+    const [prices, setPrices] = useState<PriceMap>({});
+    const wsRef = useRef<WebSocket | null>(null);
+    const retryTimeoutRef = useRef<NodeJS.Timeout>();
+    const isConnected = useRef(false);
+
+    // Memoize the token IDs to prevent unnecessary effect triggers
+    const tokenIdsString = tokenIds.sort().join(',');
+
+    const connect = useCallback(() => {
+        if (!tokenIds.length) return;
+        if (wsRef.current?.readyState === WebSocket.OPEN) return;
+
+        console.log('Connecting to CLOB WebSocket...');
+        const ws = new WebSocket(CLOB_WS_URL);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+            console.log('CLOB WebSocket Connected');
+            isConnected.current = true;
+
+            // Subscribe to market updates for all token IDs
+            const msg = {
+                assets_ids: tokenIds,
+                type: "market"
+            };
+            ws.send(JSON.stringify(msg));
+        };
+
+        ws.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+
+                // Content is usually an array of updates
+                const updates = Array.isArray(data) ? data : [data];
+
+                const newPrices: PriceMap = {};
+                let hasUpdates = false;
+
+                updates.forEach((update: any) => {
+                    // We look for updates that have price info
+                    // Check for various event types or minimal structure
+                    if (update.asset_id && update.price) {
+                        // CLOB sends prices as strings, convert to number
+                        newPrices[update.asset_id] = parseFloat(update.price);
+                        hasUpdates = true;
+                    }
+                    // Handle "book" updates (top of book)
+                    else if (update.bids && update.bids.length > 0) {
+                        // Simplify: take best bid as "market price" for now
+                        newPrices[update.asset_id] = parseFloat(update.bids[0].price);
+                        hasUpdates = true;
+                    }
+                });
+
+                if (hasUpdates) {
+                    setPrices(prev => ({
+                        ...prev,
+                        ...newPrices
+                    }));
+                }
+
+            } catch (err) {
+                console.warn('Error parsing WS message:', err);
+            }
+        };
+
+        ws.onclose = () => {
+            console.log('CLOB WebSocket Disconnected');
+            isConnected.current = false;
+            wsRef.current = null;
+            // Retry connection after delay
+            retryTimeoutRef.current = setTimeout(connect, 3000);
+        };
+
+        ws.onerror = (err) => {
+            console.error('CLOB WebSocket Error:', err);
+            ws.close();
+        };
+
+    }, [tokenIdsString]); // Re-connect only if token IDs change
+
+    useEffect(() => {
+        if (tokenIds.length > 0) {
+            connect();
+        }
+
+        return () => {
+            if (wsRef.current) {
+                wsRef.current.close();
+            }
+            if (retryTimeoutRef.current) {
+                clearTimeout(retryTimeoutRef.current);
+            }
+        };
+    }, [connect, tokenIds.length]);
+
+    return prices;
+}
