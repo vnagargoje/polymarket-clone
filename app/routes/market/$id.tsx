@@ -238,17 +238,21 @@ export default function MarketPage() {
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-4 text-[13px] font-medium text-[#c4c7cc]">
                             {outcomesWithLivePrices
                                 .sort((a, b) => (b.price || 0) - (a.price || 0))
+                                .slice(0, 4)
                                 .map((outcome, index) => {
                                     // Funly cycle through colors for the dots like the screenshot
                                     const dotColors = ['bg-[#6baaf5]', 'bg-[#1e5ee1]', 'bg-[#f4ac1c]', 'bg-[#d97706]'];
                                     const dotColorClass = dotColors[index % dotColors.length];
-                                    const percentage = Math.round((outcome.price || 0) * 100);
+                                    const percentage = (outcome.price || 0) * 100;
+
+                                    // Format percentage with 1 decimal place exactly like main website
+                                    const displayPercentage = percentage % 1 === 0 ? percentage.toFixed(0) : percentage.toFixed(1);
 
                                     return (
                                         <div key={outcome.id} className="flex items-center gap-2">
                                             <div className={`w-[7px] h-[7px] rounded-full ${dotColorClass}`} />
                                             <span className="text-[#8d949e]">{outcome.name}</span>
-                                            <span className="font-bold text-[#e1e4e8]">{percentage}%</span>
+                                            <span className="font-bold text-[#e1e4e8]">{displayPercentage}%</span>
                                         </div>
                                     );
                                 })}
