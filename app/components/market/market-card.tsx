@@ -138,8 +138,8 @@ export function MarketCard({ market }: MarketCardProps) {
                                             <span className="text-[13.5px] text-[#B0B3B8] truncate pr-2 font-medium">
                                                 {outcome.name}
                                             </span>
-                                            <span className="text-sm font-medium text-foreground">
-                                                {Math.round(outcome.price * 100)}%
+                                            <span className={`text-[13.5px] font-bold min-w-[34px] text-right ${Math.round((outcome.price || 0) * 100) === 0 && (outcome.price || 0) > 0 ? 'text-[#8d949e]' : 'text-[#e1e4e8]'}`}>
+                                                {Math.round((outcome.price || 0) * 100) === 0 && (outcome.price || 0) > 0 ? '<1%' : `${Math.round((outcome.price || 0) * 100)}%`}
                                             </span>
                                         </div>
                                         <div className="flex gap-[5px] flex-shrink-0">

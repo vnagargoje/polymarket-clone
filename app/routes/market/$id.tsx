@@ -351,20 +351,22 @@ export default function MarketPage() {
                                                 </div>
 
                                                 {/* Center: Percentage + Change Inline */}
-                                                <div className="flex items-center gap-2 mx-6 mr-10">
-                                                    <div className="text-[28px] font-bold text-[#e1e4e8]">
-                                                        {Math.round(currentPrice * 100)}%
-                                                    </div>
-                                                    {priceChangePercent !== 0 && (
-                                                        <div className={`text-[12px] font-bold flex items-center ${priceChangePercent > 0 ? 'text-[#3b9f62]' : 'text-[#e2293f]'}`}>
-                                                            <span className="text-[9px] mr-0.5 leading-none">{priceChangePercent > 0 ? '▲' : '▼'}</span>
-                                                            {Math.abs(priceChangePercent).toFixed(0)}%
+                                                <div className="flex items-center justify-end w-[90px] shrink-0 mr-8">
+                                                    <div className="flex items-center justify-end gap-2">
+                                                        <div className={`text-[28px] font-bold ${Math.round(currentPrice * 100) === 0 && currentPrice > 0 ? 'text-[#8d949e]' : 'text-[#e1e4e8]'}`}>
+                                                            {Math.round(currentPrice * 100) === 0 && currentPrice > 0 ? '<1%' : `${Math.round(currentPrice * 100)}%`}
                                                         </div>
-                                                    )}
+                                                        {priceChangePercent !== 0 && (
+                                                            <div className={`text-[12px] font-bold flex items-center ${priceChangePercent > 0 ? 'text-[#3b9f62]' : 'text-[#e2293f]'}`}>
+                                                                <span className="text-[9px] mr-0.5 leading-none">{priceChangePercent > 0 ? '▲' : '▼'}</span>
+                                                                {Math.abs(priceChangePercent).toFixed(0)}%
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 </div>
 
                                                 {/* Right: Buy/Sell Buttons */}
-                                                <div className="flex gap-2 pr-2">
+                                                <div className="flex gap-2 pr-2 shrink-0">
                                                     {tradeType === 'BUY' ? (
                                                         <>
                                                             <Button
@@ -376,7 +378,7 @@ export default function MarketPage() {
                                                                     setTradeType('BUY');
                                                                     setLimitPrice(currentPrice.toFixed(3));
                                                                 }}
-                                                                className="bg-[#3b9f62] hover:bg-[#348c56] text-white font-bold rounded-[6px] h-[36px] px-4 min-w-[100px] border-0"
+                                                                className="bg-[#3b9f62] hover:bg-[#348c56] text-white font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px]"
                                                             >
                                                                 Buy Yes {Number((currentPrice * 100).toFixed(1))}¢
                                                             </Button>
@@ -389,7 +391,7 @@ export default function MarketPage() {
                                                                     setTradeType('BUY');
                                                                     setLimitPrice((1 - currentPrice).toFixed(3));
                                                                 }}
-                                                                className="bg-[#e2293f]/15 hover:bg-[#e2293f]/25 text-[#e2293f] font-bold rounded-[6px] h-[36px] px-4 min-w-[100px] border-0"
+                                                                className="bg-[#e2293f]/15 hover:bg-[#e2293f]/25 text-[#e2293f] font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px]"
                                                             >
                                                                 Buy No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
                                                             </Button>
@@ -405,7 +407,7 @@ export default function MarketPage() {
                                                                     setTradeType('SELL');
                                                                     setLimitPrice(currentPrice.toFixed(3));
                                                                 }}
-                                                                className="bg-[#3b9f62] hover:bg-[#348c56] text-white font-bold rounded-[6px] h-[36px] px-4 min-w-[100px] border-0"
+                                                                className="bg-[#3b9f62] hover:bg-[#348c56] text-white font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px]"
                                                             >
                                                                 Sell Yes {Number((currentPrice * 100).toFixed(1))}¢
                                                             </Button>
@@ -418,7 +420,7 @@ export default function MarketPage() {
                                                                     setTradeType('SELL');
                                                                     setLimitPrice((1 - currentPrice).toFixed(3));
                                                                 }}
-                                                                className="bg-[#e2293f]/15 hover:bg-[#e2293f]/25 text-[#e2293f] font-bold rounded-[6px] h-[36px] px-4 min-w-[100px] border-0"
+                                                                className="bg-[#e2293f]/15 hover:bg-[#e2293f]/25 text-[#e2293f] font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px]"
                                                             >
                                                                 Sell No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
                                                             </Button>
@@ -765,7 +767,7 @@ export default function MarketPage() {
                         </div>
                     </Card>
                 </div>
-            </div>
+            </div >
         </main >
     );
 }
