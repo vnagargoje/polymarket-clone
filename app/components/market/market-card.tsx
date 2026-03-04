@@ -2,9 +2,8 @@
 
 import { Link } from 'react-router';
 import { Market } from '~/types';
-import { formatDistanceToNow } from 'date-fns';
 import { motion } from 'framer-motion';
-import { cn, formatNumber } from '~/utils/utils';
+import { formatNumber } from '~/utils/utils';
 import { BarChart3, RefreshCw, Gift, Bookmark } from 'lucide-react';
 
 function ProbabilityRing({ probability }: { probability: number }) {
@@ -60,12 +59,15 @@ interface MarketCardProps {
 }
 
 export function MarketCard({ market }: MarketCardProps) {
-    // Determine outcomes to show (max 2 for the card view)
-    const outcomesToShow = market.outcomes.slice(0, 2);
-
     // Check if it's a binary market (Yes/No)
     const isBinary = market.outcomes.length === 2 &&
         market.outcomes.some(o => ['yes', 'no'].includes(o.name.toLowerCase()));
+
+    // Filter and sort outcomes for non-binary markets, and slice up to max 5 items
+    const outcomesToShow = market.outcomes
+        .filter(outcome => !outcome.name.startsWith('Person ') && outcome.name !== 'Other' && outcome.name !== 'Driver')
+        .sort((a, b) => (b.price || 0) - (a.price || 0))
+        .slice(0, 5);
 
     const yesOutcome = isBinary ? (market.outcomes.find(o => o.name.toLowerCase() === 'yes') || market.outcomes[0]) : null;
     const probability = yesOutcome ? yesOutcome.price : 0;
@@ -128,39 +130,41 @@ export function MarketCard({ market }: MarketCardProps) {
                             </button>
                         </div>
                     ) : (
-                        <div className="mt-auto px-4 pb-4 space-y-2">
-                            {outcomesToShow.map((outcome) => (
-                                <div key={outcome.id} className="flex items-center justify-between gap-3">
-                                    <div className="flex items-center justify-between flex-1 min-w-0">
-                                        <span className="text-sm text-[#B0B3B8] truncate pr-2 font-medium">
-                                            {outcome.name}
-                                        </span>
-                                        <span className="text-sm font-medium text-foreground">
-                                            {Math.round(outcome.price * 100)}%
-                                        </span>
+                        <div className="mt-auto px-4 pb-4">
+                            <div className="space-y-[10px] max-h-[76px] overflow-y-auto pr-0 scrollbar-none [&::-webkit-scrollbar]:hidden">
+                                {outcomesToShow.map((outcome) => (
+                                    <div key={outcome.id} className="flex items-center justify-between gap-3">
+                                        <div className="flex items-center justify-between flex-1 min-w-0">
+                                            <span className="text-[13.5px] text-[#B0B3B8] truncate pr-2 font-medium">
+                                                {outcome.name}
+                                            </span>
+                                            <span className="text-sm font-medium text-foreground">
+                                                {Math.round(outcome.price * 100)}%
+                                            </span>
+                                        </div>
+                                        <div className="flex gap-[5px] flex-shrink-0">
+                                            <button
+                                                className="py-[4px] text-[12.5px] font-bold rounded-[4px] bg-[#2D4F46]/40 text-[#00C098] hover:bg-[#2D4F46]/60 transition-colors w-[42px] flex items-center justify-center border border-[#00C098]/10"
+                                                onClick={(e) => {
+                                                    e.preventDefault();
+                                                    // Handle Yes click
+                                                }}
+                                            >
+                                                Yes
+                                            </button>
+                                            <button
+                                                className="py-[4px] text-[12.5px] font-bold rounded-[4px] bg-[#522929]/40 text-[#E85D5D] hover:bg-[#522929]/60 transition-colors w-[42px] flex items-center justify-center border border-[#E85D5D]/10"
+                                                onClick={(e) => {
+                                                    e.preventDefault();
+                                                    // Handle No click
+                                                }}
+                                            >
+                                                No
+                                            </button>
+                                        </div>
                                     </div>
-                                    <div className="flex gap-1.5 flex-shrink-0">
-                                        <button
-                                            className="px-3 py-1.5 text-xs font-bold rounded bg-[#2D4F46]/30 text-[#00C098] hover:bg-[#2D4F46]/50 transition-colors uppercase tracking-wide min-w-[50px] border border-[#00C098]/10"
-                                            onClick={(e) => {
-                                                e.preventDefault();
-                                                // Handle Yes click
-                                            }}
-                                        >
-                                            Yes
-                                        </button>
-                                        <button
-                                            className="px-3 py-1.5 text-xs font-bold rounded bg-[#522929]/30 text-[#E85D5D] hover:bg-[#522929]/50 transition-colors uppercase tracking-wide min-w-[50px] border border-[#E85D5D]/10 text-center"
-                                            onClick={(e) => {
-                                                e.preventDefault();
-                                                // Handle No click
-                                            }}
-                                        >
-                                            No
-                                        </button>
-                                    </div>
-                                </div>
-                            ))}
+                                ))}
+                            </div>
                         </div>
                     )}
 
