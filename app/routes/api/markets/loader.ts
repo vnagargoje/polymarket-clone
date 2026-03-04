@@ -75,7 +75,10 @@ export async function loader({ request }: LoaderFunctionArgs) {
             let totalVolume = Number(event.volume) || 0;
 
             if (isMultiMarket) {
-                transformedOutcomes = event.markets.map((market: any, index: number) => {
+                // Filter out placeholder outcomes like 'Driver E' or 'Club C' that are inactive or closed
+                const validMarkets = event.markets.filter((m: any) => m.active && !m.closed);
+
+                transformedOutcomes = validMarkets.map((market: any, index: number) => {
                     const mapOutcomes = market.outcomes ? JSON.parse(market.outcomes) : [];
                     const mapPrices = market.outcomePrices ? JSON.parse(market.outcomePrices) : [];
 
@@ -89,7 +92,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
                         volume: Number(market.volume) || 0,
                     };
                 });
-                const calcVol = event.markets.reduce((acc: number, m: any) => acc + (Number(m.volume) || 0), 0);
+                const calcVol = validMarkets.reduce((acc: number, m: any) => acc + (Number(m.volume) || 0), 0);
                 if (calcVol > totalVolume) totalVolume = calcVol;
             } else {
                 const mainMarket = event.markets?.[0];

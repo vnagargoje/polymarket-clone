@@ -139,7 +139,10 @@ export async function loader({ params }: LoaderFunctionArgs) {
         if (isMultiMarket) {
             // For multi-market events (e.g., "2026 Men's French Open Winner"), 
             // each market in the event represents an outcome (a player).
-            transformedOutcomes = event.markets.map((market: any, index: number) => {
+            // Filter out placeholder outcomes like 'Driver E' or 'Club C' that are inactive or closed
+            const validMarkets = event.markets.filter((m: any) => m.active && !m.closed);
+
+            transformedOutcomes = validMarkets.map((market: any, index: number) => {
                 const mapOutcomes = market.outcomes ? JSON.parse(market.outcomes) : [];
                 const mapPrices = market.outcomePrices ? JSON.parse(market.outcomePrices) : [];
                 const mapTokens = market.clobTokenIds ? JSON.parse(market.clobTokenIds) : [];
@@ -163,7 +166,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                 };
             });
 
-            const calcVol = event.markets.reduce((acc: number, m: any) => acc + (Number(m.volume) || 0), 0);
+            const calcVol = validMarkets.reduce((acc: number, m: any) => acc + (Number(m.volume) || 0), 0);
             if (calcVol > totalVolume) totalVolume = calcVol;
         } else {
             // Single-market event (binary or simple multiple choice)
