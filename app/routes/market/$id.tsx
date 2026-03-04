@@ -4,13 +4,11 @@ import { useParams } from 'react-router';
 import { getMarket, getMarketOutcomes } from '~/services/api/markets';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '~/components/ui/card';
+import { Card } from '~/components/ui/card';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert';
-import { AlertCircle, TrendingUp, Clock, Activity, ChevronDown, Info, Trophy } from 'lucide-react';
-import { formatDistanceToNow } from 'date-fns';
+import { AlertCircle, TrendingUp, Clock, ChevronDown, Info, Trophy } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Outcome } from '~/types';
 import { MarketChart } from '~/components/market/market-chart';
 
 export default function MarketPage() {
@@ -42,8 +40,6 @@ export default function MarketPage() {
         staleTime: 60000, // Market info doesn't change often
     });
 
-
-
     const {
         data: outcomes,
     } = useQuery({
@@ -58,7 +54,7 @@ export default function MarketPage() {
         data: livePrices,
         isLoading: isLivePricesLoading,
     } = useQuery({
-        queryKey: ['live-prices', market?.clobTokenIds, Math.floor(Date.now() / 500)],
+        queryKey: ['live-prices', market?.clobTokenIds],
         queryFn: async () => {
             if (!market?.clobTokenIds || market.clobTokenIds.length === 0) {
                 return null;
@@ -100,9 +96,8 @@ export default function MarketPage() {
             };
         },
         enabled: !!market?.clobTokenIds && market.clobTokenIds.length > 0,
-        refetchInterval: 500, // Poll every 0.5 seconds for FASTEST updates
-        staleTime: 0, // Always fresh
-        gcTime: 0, // Don't cache
+        refetchInterval: 15000, // Poll every 15 seconds instead of 0.5 seconds to prevent spam
+        staleTime: 10000,
     });
 
 
@@ -260,7 +255,7 @@ export default function MarketPage() {
                     )}
 
                     {/* Chart */}
-                    <div className="h-[400px]">
+                    <div className="h-[260px]">
                         {market.clobTokenIds && market.clobTokenIds.length > 0 ? (() => {
                             // Find the "Main" Outcome for the Chart
                             // In a Binary market, this is typically the "Yes" outcome.
@@ -329,10 +324,10 @@ export default function MarketPage() {
                                             <div
                                                 key={outcome.id}
                                                 onClick={() => setSelectedOutcomeId(outcome.id)}
-                                                className={`flex items-center justify-between py-[18px] border-b border-[#2D2D2D] transition-colors cursor-pointer group ${isSelected ? 'bg-[#2a2e33]/50' : 'hover:bg-[#2a2e33]/30'}`}
+                                                className={`flex items-center justify-between py-[14px] border-b border-[#2D2D2D] transition-colors cursor-pointer group ${isSelected ? 'bg-[#2a2e33]/50' : 'hover:bg-[#2a2e33]/30'}`}
                                             >
                                                 {/* Left: Name + Volume */}
-                                                <div className="flex-1 min-w-0 pl-2 flex items-center gap-3">
+                                                <div className="flex-1 min-w-0 pl-1 flex items-center gap-3">
                                                     {outcome.image ? (
                                                         <div className="w-10 h-10 bg-white overflow-hidden rounded-md flex items-center justify-center relative shrink-0">
                                                             <img src={outcome.image} alt={displayName} className="w-full h-full object-cover" />
@@ -367,65 +362,81 @@ export default function MarketPage() {
 
                                                 {/* Right: Buy/Sell Buttons */}
                                                 <div className="flex gap-2 pr-2 shrink-0">
-                                                    {tradeType === 'BUY' ? (
-                                                        <>
-                                                            <Button
-                                                                size="sm"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    setSelectedOutcomeId(outcome.id);
-                                                                    setSide('YES');
-                                                                    setTradeType('BUY');
-                                                                    setLimitPrice(currentPrice.toFixed(3));
-                                                                }}
-                                                                className="bg-[#3b9f62] hover:bg-[#348c56] text-white font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px]"
-                                                            >
-                                                                Buy Yes {Number((currentPrice * 100).toFixed(1))}¢
-                                                            </Button>
-                                                            <Button
-                                                                size="sm"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    setSelectedOutcomeId(outcome.id);
-                                                                    setSide('NO');
-                                                                    setTradeType('BUY');
-                                                                    setLimitPrice((1 - currentPrice).toFixed(3));
-                                                                }}
-                                                                className="bg-[#e2293f]/15 hover:bg-[#e2293f]/25 text-[#e2293f] font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px]"
-                                                            >
-                                                                Buy No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
-                                                            </Button>
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <Button
-                                                                size="sm"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    setSelectedOutcomeId(outcome.id);
-                                                                    setSide('YES');
-                                                                    setTradeType('SELL');
-                                                                    setLimitPrice(currentPrice.toFixed(3));
-                                                                }}
-                                                                className="bg-[#3b9f62] hover:bg-[#348c56] text-white font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px]"
-                                                            >
-                                                                Sell Yes {Number((currentPrice * 100).toFixed(1))}¢
-                                                            </Button>
-                                                            <Button
-                                                                size="sm"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    setSelectedOutcomeId(outcome.id);
-                                                                    setSide('NO');
-                                                                    setTradeType('SELL');
-                                                                    setLimitPrice((1 - currentPrice).toFixed(3));
-                                                                }}
-                                                                className="bg-[#e2293f]/15 hover:bg-[#e2293f]/25 text-[#e2293f] font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px]"
-                                                            >
-                                                                Sell No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
-                                                            </Button>
-                                                        </>
-                                                    )}
+                                                    {(() => {
+                                                        const isYesActive = isSelected && side === 'YES';
+                                                        const isNoActive = isSelected && side === 'NO';
+
+                                                        const yesBaseClass = "font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px] transition-colors";
+                                                        const noBaseClass = "font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px] transition-colors";
+
+                                                        const yesClass = isYesActive
+                                                            ? "bg-[#3b9f62] hover:bg-[#348c56] text-white"
+                                                            : "bg-[#3b9f62]/15 hover:bg-[#3b9f62]/25 text-[#3b9f62]";
+
+                                                        const noClass = isNoActive
+                                                            ? "bg-[#e2293f] hover:bg-[#c22033] text-white"
+                                                            : "bg-[#e2293f]/15 hover:bg-[#e2293f]/25 text-[#e2293f]";
+
+                                                        return tradeType === 'BUY' ? (
+                                                            <>
+                                                                <Button
+                                                                    size="sm"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setSelectedOutcomeId(outcome.id);
+                                                                        setSide('YES');
+                                                                        setTradeType('BUY');
+                                                                        setLimitPrice(currentPrice.toFixed(3));
+                                                                    }}
+                                                                    className={`${yesBaseClass} ${yesClass}`}
+                                                                >
+                                                                    Buy Yes {Number((currentPrice * 100).toFixed(1))}¢
+                                                                </Button>
+                                                                <Button
+                                                                    size="sm"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setSelectedOutcomeId(outcome.id);
+                                                                        setSide('NO');
+                                                                        setTradeType('BUY');
+                                                                        setLimitPrice((1 - currentPrice).toFixed(3));
+                                                                    }}
+                                                                    className={`${noBaseClass} ${noClass}`}
+                                                                >
+                                                                    Buy No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
+                                                                </Button>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <Button
+                                                                    size="sm"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setSelectedOutcomeId(outcome.id);
+                                                                        setSide('YES');
+                                                                        setTradeType('SELL');
+                                                                        setLimitPrice(currentPrice.toFixed(3));
+                                                                    }}
+                                                                    className={`${yesBaseClass} ${yesClass}`}
+                                                                >
+                                                                    Sell Yes {Number((currentPrice * 100).toFixed(1))}¢
+                                                                </Button>
+                                                                <Button
+                                                                    size="sm"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setSelectedOutcomeId(outcome.id);
+                                                                        setSide('NO');
+                                                                        setTradeType('SELL');
+                                                                        setLimitPrice((1 - currentPrice).toFixed(3));
+                                                                    }}
+                                                                    className={`${noBaseClass} ${noClass}`}
+                                                                >
+                                                                    Sell No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
+                                                                </Button>
+                                                            </>
+                                                        );
+                                                    })()}
                                                 </div>
                                             </div>
                                         );
