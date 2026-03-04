@@ -2,57 +2,6 @@ import type { LoaderFunctionArgs } from "react-router";
 
 const GAMMA_API_URL = 'https://gamma-api.polymarket.com/events';
 
-// Mock data generator for fallback
-const generateMockMarkets = (count: number) => {
-    const heroMarkets = [
-        {}
-        // {
-        //     id: '32228',
-        //     title: "Balance of Power: 2026 Midterms",
-        //     description: "Hero Market for 2026 Midterms",
-        //     category: "Politics",
-        //     volume: 2368309 + Math.floor(Math.random() * 10000),
-        //     endDate: "2026-11-03T00:00:00Z",
-        //     active: true,
-        //     image: "https://polymarket-upload.s3.us-east-2.amazonaws.com/balance-of-power-2026.png",
-        //     outcomes: [
-        //         { id: "32228-0", name: "R Senate", price: 0.46 }, // Simplified for Card
-        //         { id: "32228-1", name: "D Sweep", price: 0.38 }
-        //     ]
-        // },
-        // {
-        //     id: '32229',
-        //     title: "How much revenue will the U.S. raise from tariffs in 2025?",
-        //     description: "Hero Market for Tariff Revenue",
-        //     category: "Finance",
-        //     volume: 7355634 + Math.floor(Math.random() * 50000),
-        //     endDate: "2026-02-28T00:00:00Z",
-        //     active: true,
-        //     image: "https://placehold.co/400x400/16a34a/FFFFFF/png?text=$",
-        //     outcomes: [
-        //         { id: "32229-0", name: "<$100b", price: 0.89 },
-        //         { id: "32229-1", name: "$100-200b", price: 0.02 }
-        //     ]
-        // }
-    ];
-
-    const generated = Array.from({ length: count }).map((_, i) => ({
-        id: `mock-${i}`,
-        title: `Mock Market ${i + 1}: Will Bitcoin hit $100k?`,
-        description: "This is a prediction market for testing purposes.",
-        category: i % 2 === 0 ? "Crypto" : "Politics",
-        volume: Math.floor(Math.random() * 1000000),
-        endDate: new Date(Date.now() + 86400000 * 7).toISOString(),
-        active: true,
-        image: `https://placehold.co/400x400/1e293b/FFFFFF/png?text=${i % 2 === 0 ? 'Crypto' : 'Politics'}`,
-        outcomes: [
-            { id: `mock-${i}-0`, name: "Yes", price: 0.65, volume: 5000 },
-            { id: `mock-${i}-1`, name: "No", price: 0.35, volume: 5000 }
-        ]
-    }));
-
-    return [...heroMarkets, ...generated];
-};
 
 export async function loader({ request }: LoaderFunctionArgs) {
     // console.log(`[Loader Hit] ${request.url}`);
@@ -188,34 +137,15 @@ export async function loader({ request }: LoaderFunctionArgs) {
         });
 
     } catch (error) {
-        console.error('Error fetching from Gamma API, falling back to mock data:', error);
+        console.error('Error fetching from Gamma API:', error);
 
-        // FALLBACK TO MOCK DATA
-        let mockMarkets = generateMockMarkets(Math.max(limit, 50)); // Generate more to allow filtering
-
-        // Filter Mock Data
-        // if (category) {
-        //     mockMarkets = mockMarkets.filter(m => m.category.toLowerCase() === category.toLowerCase());
-        // }
-
-        // if (search) {
-        //     const lowerSearch = search.toLowerCase();
-        //     mockMarkets = mockMarkets.filter(m =>
-        //         m.title.toLowerCase().includes(lowerSearch) ||
-        //         m.description.toLowerCase().includes(lowerSearch)
-        //     );
-        // }
-
-        // Apply pagination to filtered results
-        const startIndex = Number(offset);
-        const paginatedMockMarkets = mockMarkets.slice(startIndex, startIndex + limit);
-
-        return Response.json({
-            data: paginatedMockMarkets,
-            meta: {
-                total: mockMarkets.length,
-                page: 1,
-                limit: limit
+        return new Response(JSON.stringify({
+            error: "Failed to fetch market data from Gamma API",
+            details: error instanceof Error ? error.message : "Unknown error"
+        }), {
+            status: 500,
+            headers: {
+                "Content-Type": "application/json"
             }
         });
     }
