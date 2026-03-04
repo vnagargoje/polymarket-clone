@@ -310,6 +310,8 @@ export default function MarketPage() {
                                     .filter((outcome) => {
                                         const isBinary = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
                                         if (isBinary && outcome.name === 'No') return false;
+                                        if (outcome.name.startsWith('Person ')) return false;
+                                        if (outcome.name === 'Other') return false;
                                         return true;
                                     })
                                     .sort((a, b) => (b.price || 0) - (a.price || 0)) // Sort by price (highest first)
