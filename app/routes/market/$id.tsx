@@ -212,9 +212,9 @@ export default function MarketPage() {
         <main className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8">
 
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-                {/* Left Column: Market Info, Chart, Outcomes List (lg:col-span-8) */}
-                <div className="lg:col-span-8 space-y-8">
+            <div className="flex flex-col lg:flex-row gap-8">
+                {/* Left Column: Market Info, Chart, Outcomes List */}
+                <div className="flex-1 min-w-0 space-y-8">
                     {/* Header */}
 
                     <div className="flex items-start gap-4">
@@ -439,7 +439,7 @@ export default function MarketPage() {
                 </div>
 
                 {/* Right Column: Dynamic Trade Panel */}
-                <div className="lg:col-span-4 space-y-6">
+                <div className="w-full lg:w-[340px] xl:w-[350px] shrink-0 space-y-6">
                     <Card className="sticky top-24 border-[#2D2D2D] shadow-2xl bg-[#1e2025] text-white overflow-hidden rounded-[16px]">
                         <div className="p-4 bg-[#1a1b20]">
                             <div className="flex items-center gap-3">
@@ -773,9 +773,9 @@ export default function MarketPage() {
 function MarketDetailsSkeleton() {
     return (
         <main className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8 animate-pulse">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-                {/* Left Column (lg:col-span-8) */}
-                <div className="lg:col-span-8 space-y-8">
+            <div className="flex flex-col lg:flex-row gap-8">
+                {/* Left Column */}
+                <div className="flex-1 min-w-0 space-y-8">
                     {/* Header */}
                     <div className="flex items-start gap-4">
                         <Skeleton className="w-16 h-16 rounded-md" />
@@ -814,8 +814,8 @@ function MarketDetailsSkeleton() {
                     </div>
                 </div>
 
-                {/* Right Column (lg:col-span-4) */}
-                <div className="lg:col-span-4">
+                {/* Right Column */}
+                <div className="w-full lg:w-[340px] xl:w-[350px] shrink-0">
                     <div className="sticky top-24 h-[600px] w-full rounded-[16px] border border-[#2D2D2D] bg-[#1e2025] px-[20px] pt-[25px] flex flex-col gap-6 shadow-2xl overflow-hidden">
 
                         {/* Top Name & Limit */}
