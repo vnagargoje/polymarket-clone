@@ -331,9 +331,15 @@ export default function MarketPage() {
                                             >
                                                 {/* Left: Name + Volume */}
                                                 <div className="flex-1 min-w-0 pl-2 flex items-center gap-3">
-                                                    {/* {isBinaryYes && market?.image && (
-                                                        <img src={market.image} alt={displayName} className="w-10 h-10 rounded-[6px] object-cover flex-shrink-0" />
-                                                    )} */}
+                                                    {outcome.image ? (
+                                                        <div className="w-10 h-10 bg-white overflow-hidden rounded-md flex items-center justify-center relative shrink-0">
+                                                            <img src={outcome.image} alt={displayName} className="w-full h-full object-cover" />
+                                                        </div>
+                                                    ) : (
+                                                        <div className="w-10 h-10 rounded-md bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-white text-[13px] font-bold flex-shrink-0">
+                                                            {displayName.substring(0, 1).toUpperCase()}
+                                                        </div>
+                                                    )}
                                                     <div>
                                                         <div className="font-bold text-[16px] text-[#e1e4e8] mb-0.5 max-w-[280px] truncate" title={displayName}>{displayName}</div>
                                                         <div className="text-[13px] font-medium text-[#6e747e]">
@@ -436,12 +442,12 @@ export default function MarketPage() {
                         <div className="p-5 border-b border-[#2D2D2D] bg-[#1a1b20]">
                             <div className="flex items-center gap-3">
                                 {activeOutcome && (
-                                    <div className="w-12 h-12 bg-white rounded-md flex items-center justify-center p-1.5 relative shrink-0">
+                                    <div className="w-12 h-12 bg-white rounded-md overflow-hidden flex items-center justify-center relative shrink-0">
                                         {activeOutcome.image ? (
                                             <img
                                                 src={activeOutcome.image}
                                                 alt={activeOutcome.name}
-                                                className="w-full h-full object-contain"
+                                                className="w-full h-full object-cover"
                                             />
                                         ) : (
                                             <div className="w-full h-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-white text-xs font-bold rounded">
