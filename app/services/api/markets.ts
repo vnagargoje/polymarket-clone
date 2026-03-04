@@ -15,6 +15,11 @@ export const getMarkets = async (params: {
     return data;
 };
 
+export const getCategories = async () => {
+    const { data } = await api.get<{ label: string, slug: string }[]>('/categories');
+    return data;
+};
+
 export const getMarket = async (id: string) => {
     const { data } = await api.get<Market>(`/markets/${id}`);
     return data;
