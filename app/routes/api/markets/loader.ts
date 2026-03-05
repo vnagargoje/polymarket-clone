@@ -27,22 +27,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
     // Add category filter if present
     if (category) {
-        // Map our category names to Polymarket tag slugs
-        const tagMap: Record<string, string> = {
-            'politics': 'politics',
-            'crypto': 'crypto',
-            'sports': 'sports',
-            'pop-culture': 'pop-culture',
-            'finance': 'finance',
-            'climate-science': 'climate-science',
-            'economy': 'economy',
-            'tech': 'tech'
-        };
-
-        const tagSlug = tagMap[category.toLowerCase()];
-        if (tagSlug) {
-            gammaUrl.searchParams.set('tag', tagSlug);
-        }
+        gammaUrl.searchParams.set('tag_slug', category.toLowerCase());
     }
 
     try {
@@ -121,7 +106,16 @@ export async function loader({ request }: LoaderFunctionArgs) {
             };
         });
 
-        // Apply fallback manual filtering if API didn't filter strictly (or for search which we didn't pass)
+        // Apply strict Category filtering as fallback (sometimes Gamma API ignores tag_id or mixes results)
+        if (category) {
+            const lowerCategory = category.toLowerCase();
+            markets = markets.filter((m: any) =>
+                m.category.toLowerCase() === lowerCategory ||
+                (data.find((e: any) => e.id === m.id)?.tags || []).some((t: any) => t.slug.toLowerCase() === lowerCategory)
+            );
+        }
+
+        // Apply search filtering
         if (search) {
             const lowerSearch = search.toLowerCase();
             markets = markets.filter((m: any) =>
