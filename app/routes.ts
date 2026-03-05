@@ -10,4 +10,5 @@ export default [
     route("api/markets/:id", "routes/api/markets/$id.tsx"),
     route("api/price-history/:tokenId", "routes/api/price-history/$tokenId.tsx"),
     route("api/live-price/:tokenId", "routes/api/live-price/$tokenId.tsx"),
+    route("api/orderbook/:tokenId", "routes/api/orderbook/$tokenId.tsx"),
 ] satisfies RouteConfig;
