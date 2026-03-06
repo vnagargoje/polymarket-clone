@@ -9,100 +9,9 @@ export async function loader({ params }: LoaderFunctionArgs) {
         return Response.json({ error: "Market ID is required" }, { status: 400 });
     }
 
-    // HANDLE MOCK DATA
-    if (id.startsWith('mock-') || id === '32228') {
-        // Hero Market: Balance of Power (Matches User Screenshot)
-        // if (id === '32228') {
-        //     return Response.json({
-        //         id: '32228',
-        //         title: "Balance of Power: 2026 Midterms",
-        //         description: "This market will resolve according to the result of the 2026 United States midterm elections. It references the makeup of the US Senate and House of Representatives.",
-        //         category: "Politics",
-        //         volume: 2368309 + Math.floor(Math.random() * 10000), // Dynamic Volume
-        //         endDate: "2026-11-03T00:00:00Z",
-        //         active: true,
-        //         image: "https://polymarket-upload.s3.us-east-2.amazonaws.com/balance-of-power-2026.png",
-        //         outcomes: [
-        //             { id: "32228-0", name: "R Senate, D House", price: 0.46 + (Math.random() * 0.04 - 0.02), volume: 559016 + Math.floor(Math.random() * 500) },
-        //             { id: "32228-1", name: "Democrats Sweep", price: 0.38 + (Math.random() * 0.04 - 0.02), volume: 560400 + Math.floor(Math.random() * 500) },
-        //             { id: "32228-2", name: "Republicans Sweep", price: 0.14 + (Math.random() * 0.02 - 0.01), volume: 525390 + Math.floor(Math.random() * 500) },
-        //             { id: "32228-3", name: "D Senate, R House", price: 0.015 + (Math.random() * 0.01 - 0.005), volume: 377280 + Math.floor(Math.random() * 500) }
-        //         ],
-        //         clobTokenIds: ["32228-0", "32228-1", "32228-2", "32228-3"]
-        //     });
-        // }
-
-        // Hero Market: Tariff Revenue (Matches User's Second Screenshot)
-        // if (id === '32229') {
-        //     return Response.json({
-        //         id: '32229',
-        //         title: "How much revenue will the U.S. raise from tariffs in 2025?",
-        //         description: "This market will resolve according to the official U.S. Treasury receipts for customs duties/tariffs for the 2025 calendar year.",
-        //         category: "Finance",
-        //         volume: 7355634 + Math.floor(Math.random() * 50000), // Dynamic Volume
-        //         endDate: "2026-02-28T00:00:00Z",
-        //         active: true,
-        //         image: "https://placehold.co/400x400/16a34a/FFFFFF/png?text=$", // Dollar sign icon
-        //         outcomes: [
-        //             { id: "32229-0", name: "<$100b", price: 0.89 + (Math.random() * 0.02 - 0.01), volume: 1493861 + Math.floor(Math.random() * 1000) },
-        //             { id: "32229-1", name: "$100–200b", price: 0.02 + (Math.random() * 0.01 - 0.005), volume: 1323697 + Math.floor(Math.random() * 1000) },
-        //             { id: "32229-2", name: "$200–500b", price: 0.09 + (Math.random() * 0.02 - 0.01), volume: 770160 + Math.floor(Math.random() * 1000) }
-        //         ],
-        //         clobTokenIds: ["32229-0", "32229-1", "32229-2"]
-        //     });
-        // }
-
-        // Hero Market: Rojas guilty (ID 21206) - Matches screenshot Price 12.7 & Vol ~44k
-        // if (id === '21206') {
-        //     return Response.json({
-        //         id: '21206',
-        //         title: "Rojas guilty in Texas illegal abortion case?",
-        //         description: "This market will resolve to 'Yes' if Rojas is found guilty in the Texas illegal abortion case by the date specified.",
-        //         category: "Politics",
-        //         volume: 44119 + Math.floor(Math.random() * 5000), // ~44-49k (More dynamic)
-        //         endDate: "2026-02-28T00:00:00Z", // ~12 days from now
-        //         active: true,
-        //         image: "https://polymarket-upload.s3.us-east-2.amazonaws.com/rojas-guilty.png", // Or generic politics
-        //         outcomes: [
-        //             { id: "21206-0", name: "Yes", price: 0.127 + (Math.random() * 0.01 - 0.005), volume: 11000 + Math.floor(Math.random() * 1000) },
-        //             { id: "21206-1", name: "No", price: 0.873 - (Math.random() * 0.01 - 0.005), volume: 33000 + Math.floor(Math.random() * 1000) }
-        //         ],
-        //         clobTokenIds: ["21206-0", "21206-1"]
-        //     });
-        // }
-
-        const index = parseInt(id.replace('mock-', ''), 10);
-        const isValidMock = !isNaN(index);
-
-        if (isValidMock) {
-            const market = {
-                id: id,
-                title: `Mock Market ${index + 1}: Will Bitcoin hit $100k?`,
-                description: "This is a prediction market for testing purposes. Real data could not be fetched.",
-                category: index % 2 === 0 ? "Crypto" : "Politics",
-                volume: 1000000 + (index * 10000) + Math.floor(Math.random() * 5000),
-                endDate: new Date(Date.now() + 86400000 * 7).toISOString(),
-                active: true,
-                image: `https://placehold.co/400x400/1e293b/FFFFFF/png?text=${index % 2 === 0 ? 'Crypto' : 'Politics'}`,
-                outcomes: [
-                    { id: `${id}-0`, name: "Yes", price: 0.65 + (Math.random() * 0.05 - 0.025), volume: 5000 + Math.floor(Math.random() * 100) },
-                    { id: `${id}-1`, name: "No", price: 0.35 - (Math.random() * 0.05 - 0.025), volume: 5000 + Math.floor(Math.random() * 100) }
-                ],
-                // Crucial for the chart to work
-                clobTokenIds: [`${id}-0`, `${id}-1`]
-            };
-            return Response.json(market);
-        }
-    }
-
     // Live Data Fetch with Slug Support
     try {
         let fetchId = id;
-
-        // ID Swap for Demo: Map '22862' (Old ID) to Live Bitcoin Market
-        if (id === '22862') {
-            fetchId = 'btc-updown-5m-1771235100';
-        }
 
         // 1. Try fetching by ID (Default)
         let response = await fetch(`${GAMMA_API_URL}/${fetchId}`, {
@@ -252,7 +161,9 @@ export async function loader({ params }: LoaderFunctionArgs) {
             active: event.active,
             image: event.image,
             outcomes: transformedOutcomes,
-            clobTokenIds: allClobTokenIds
+            clobTokenIds: allClobTokenIds,
+            resolutionSource: event.resolutionSource,
+            rules: event.rules
         };
 
         return Response.json(market);
