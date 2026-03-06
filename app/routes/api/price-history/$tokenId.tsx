@@ -21,10 +21,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
     const rawInterval = url.searchParams.get('interval') || '1m';
     const interval = INTERVAL_MAP[rawInterval] ?? '1m';
 
-    // Mock data for demo tokens
-    if (tokenId.startsWith('mock-') || tokenId.startsWith('32228') || tokenId.startsWith('32229')) {
-        return Response.json(generateMockHistory(tokenId, interval));
-    }
+
 
     try {
         // Fidelity = minute-resolution of each data point.
@@ -61,29 +58,4 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
             { status: 500 }
         );
     }
-}
-
-// ── Mock history generator ─────────────────────────────────────────────────
-function generateMockHistory(tokenId: string, interval: string) {
-    const now = Math.floor(Date.now() / 1000);
-    const history: { t: number; p: number }[] = [];
-
-    // How many points and spacing per interval
-    const configs: Record<string, { points: number; stepSec: number }> = {
-        '1h': { points: 60, stepSec: 60 },
-        '6h': { points: 72, stepSec: 300 },
-        '1d': { points: 96, stepSec: 900 },
-        '1w': { points: 84, stepSec: 3600 * 2 },
-        '1m': { points: 90, stepSec: 3600 * 8 },
-        'max': { points: 200, stepSec: 3600 * 24 },
-    };
-    const { points, stepSec } = configs[interval] ?? configs['1m'];
-
-    let price = tokenId.startsWith('32229') ? 0.05 : 0.25;
-    for (let i = points; i >= 0; i--) {
-        price += (Math.random() - 0.48) * 0.03;
-        price = Math.max(0.01, Math.min(0.99, price));
-        history.push({ t: now - i * stepSec, p: price });
-    }
-    return { history };
 }
