@@ -1,169 +1,316 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Card } from '~/components/ui/card';
-import { Skeleton } from '~/components/ui/skeleton';
-import { AlertCircle } from 'lucide-react';
+import { useState, useCallback } from 'react';
+import {
+    AreaChart,
+    Area,
+    XAxis,
+    YAxis,
+    Tooltip,
+    CartesianGrid,
+    ResponsiveContainer,
+} from 'recharts';
 import { format } from 'date-fns';
-import xior from 'xior';
 
-const axios = xior.create(); // Create xior instance to mimic axios API
+// ── Types ──────────────────────────────────────────────────────────────────
 
 interface PricePoint {
-    t: number; // timestamp
-    p: number; // price
+    t: number; // unix timestamp (seconds)
+    p: number; // price 0-1
 }
+
+interface ChartPoint {
+    date: number; // ms timestamp
+    price: number;
+}
+
+export type ChartInterval = '1h' | '6h' | '1d' | '1w' | '1m' | 'all';
 
 interface MarketChartProps {
-    marketId: string; // This should be the CLOB Token ID for the main outcome (usually Yes)
-    color?: string;
+    /** clobTokenId of the outcome to chart */
+    tokenId: string;
+    /** Current live price (0-1) — appended as the rightmost point */
     currentPrice?: number;
+    /** Tailwind/hex accent color for the line + fill */
+    color?: string;
 }
 
-const fetchPriceHistory = async (clobTokenId: string) => {
-    // We need a proxy for this to avoid CORS and hide API usage
-    const { data } = await axios.get(`/api/price-history/${clobTokenId}`);
-    return data.history;
-};
+// ── Constants ──────────────────────────────────────────────────────────────
 
-export function MarketChart({ marketId, color = '#10B981', currentPrice }: MarketChartProps) {
-    const { data, isLoading, error } = useQuery({
-        queryKey: ['price-history', marketId],
-        queryFn: () => fetchPriceHistory(marketId),
-        staleTime: 60000, // 1 minute
-        refetchInterval: 60000, // Poll every 60 seconds instead of aggressively at 2s
+const INTERVALS: { label: string; value: ChartInterval }[] = [
+    { label: '1H', value: '1h' },
+    { label: '6H', value: '6h' },
+    { label: '1D', value: '1d' },
+    { label: '1W', value: '1w' },
+    { label: '1M', value: '1m' },
+    { label: 'ALL', value: 'all' },
+];
+
+// X-axis date format per interval
+function xTickFormat(timestamp: number, interval: ChartInterval): string {
+    const d = new Date(timestamp);
+    switch (interval) {
+        case '1h': return format(d, 'h:mm a');
+        case '6h': return format(d, 'h:mm a');
+        case '1d': return format(d, 'h a');
+        case '1w': return format(d, 'EEE');
+        case '1m': return format(d, 'MMM d');
+        case 'all': return format(d, 'MMM');
+        default: return format(d, 'MMM d');
+    }
+}
+
+// ── Fetch ──────────────────────────────────────────────────────────────────
+
+async function fetchPriceHistory(tokenId: string, interval: ChartInterval): Promise<ChartPoint[]> {
+    const res = await fetch(`/api/price-history/${tokenId}?interval=${interval}`, {
+        cache: 'no-store',
     });
+    if (!res.ok) throw new Error('Failed to fetch price history');
+    const data = await res.json();
+    if (!data.history || !Array.isArray(data.history)) return [];
+    return (data.history as PricePoint[]).map(pt => ({
+        date: pt.t * 1000,
+        price: pt.p,
+    }));
+}
 
-    // Fallback to mock data if no history (for demo purposes to make it look "correct")
-    const mockChartData = useMemo(() => {
-        if (!isLoading && (!data || data.length === 0)) {
-            const now = Date.now();
-            const points = 150; // last 90 days
+// ── Custom Tooltip ─────────────────────────────────────────────────────────
 
-            // Use currentPrice if available, otherwise start at 0.5
-            let price = currentPrice !== undefined ? currentPrice : 0.5;
+function ChartTooltip({
+    active,
+    payload,
+    label,
+    interval,
+    color,
+}: {
+    active?: boolean;
+    payload?: any[];
+    label?: number;
+    interval: ChartInterval;
+    color: string;
+}) {
+    if (!active || !payload?.length || label === undefined) return null;
+    const price = payload[0].value as number;
+    const d = new Date(label);
 
-            // Generate points BACKWARDS from NOW
-            const dataPoints = new Array(points);
-
-            for (let i = points - 1; i >= 0; i--) {
-                const time = now - (points - 1 - i) * 24 * 3600 * 1000;
-
-                dataPoints[i] = {
-                    date: time,
-                    price: Math.max(0.01, Math.min(0.99, price))
-                };
-
-                // Calculate price for PREVIOUS day
-                const randomChange = (Math.random() - 0.5) * 0.1;
-                price = price - randomChange;
-            }
-            return dataPoints;
-        }
-        return [];
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isLoading, data]); // Deliberately omit currentPrice so the random walk shape doesn't regenerate/flicker
-
-    if (isLoading) {
-        return <Skeleton className="h-[260px] w-full rounded-xl" />;
-    }
-
-    if (error) {
-        return (
-            <Card className="h-[260px] flex items-center justify-center border-dashed bg-muted/50">
-                <div className="text-center text-muted-foreground p-6">
-                    <AlertCircle className="h-8 w-8 mx-auto mb-2 opacity-50 text-destructive" />
-                    <p className="text-sm">Could not load chart data</p>
-                </div>
-            </Card>
-        );
-    }
-
-    // Format data for Recharts or generate mock data
-    let chartData = data?.map((point: any) => ({
-        date: point.t * 1000,
-        price: point.p,
-    })) || [];
-
-    if (chartData.length === 0 && mockChartData.length > 0) {
-        chartData = [...mockChartData];
-    }
-
-    // Always connect the very tip of the graph to the latest live price
-    if (chartData.length > 0 && currentPrice !== undefined) {
-        chartData.push({
-            date: Date.now(),
-            price: currentPrice
-        });
-    }
-
-    if (chartData.length === 0) {
-        return (
-            <Card className="h-[260px] flex items-center justify-center border-dashed bg-muted/50">
-                <p className="text-muted-foreground">No price history available</p>
-            </Card>
-        );
-    }
+    const dateStr = interval === '1h' || interval === '6h' || interval === '1d'
+        ? format(d, 'MMM d, h:mm a')
+        : format(d, 'MMM d, yyyy');
 
     return (
-        <Card className="border-none shadow-none bg-transparent">
-            <div className="h-[260px] w-full">
+        <div className="rounded-lg border border-[#2D2D2D] bg-[#1a1e23] px-3 py-2 shadow-xl text-[13px]">
+            <p className="text-[#6e747e] mb-0.5">{dateStr}</p>
+            <p className="font-bold text-white" style={{ color }}>
+                {(price * 100).toFixed(1)}%
+            </p>
+        </div>
+    );
+}
+
+// ── Pulsing Endpoint Dot ─────────────────────────────────────────────────
+
+function PulsingEndpointDot(props: any) {
+    const { cx, cy, index, dataLength, color } = props;
+    if (index !== dataLength - 1 || cx === undefined || cy === undefined) return null;
+    return (
+        <g>
+            {/* Outer pulse ring */}
+            <circle cx={cx} cy={cy} r={4} fill="none" stroke={color} strokeWidth={1.5}>
+                <animate attributeName="r" values="4;18" dur="1.8s" repeatCount="indefinite" />
+                <animate attributeName="stroke-opacity" values="0.8;0" dur="1.8s" repeatCount="indefinite" />
+            </circle>
+            {/* Inner pulse ring — staggered */}
+            <circle cx={cx} cy={cy} r={4} fill="none" stroke={color} strokeWidth={1}>
+                <animate attributeName="r" values="4;18" dur="1.8s" begin="0.7s" repeatCount="indefinite" />
+                <animate attributeName="stroke-opacity" values="0.5;0" dur="1.8s" begin="0.7s" repeatCount="indefinite" />
+            </circle>
+            {/* Solid center dot */}
+            <circle cx={cx} cy={cy} r={4} fill={color} stroke="#15191d" strokeWidth={2} />
+        </g>
+    );
+}
+
+// ── Component ──────────────────────────────────────────────────────────────
+
+export function MarketChart({
+    tokenId,
+    currentPrice,
+    color = '#2563EB',
+}: MarketChartProps) {
+    const [interval, setInterval] = useState<ChartInterval>('all');
+
+    const { data: rawPoints, isLoading } = useQuery({
+        queryKey: ['price-history', tokenId, interval],
+        queryFn: () => fetchPriceHistory(tokenId, interval),
+        staleTime: 60_000,
+        refetchInterval: 60_000,
+        enabled: !!tokenId,
+    });
+
+    // Build final chart data — append live price as last point
+    const chartData: ChartPoint[] = (() => {
+        const pts = rawPoints ?? [];
+        if (pts.length === 0) return [];
+        if (currentPrice !== undefined) {
+            return [...pts, { date: Date.now(), price: currentPrice }];
+        }
+        return pts;
+    })();
+
+    // Fixed 10%-increment Y-axis — matches Polymarket style
+    const prices = chartData.map(p => p.price);
+    const minP = prices.length ? Math.max(0, Math.min(...prices) - 0.04) : 0;
+    const maxP = prices.length ? Math.min(1, Math.max(...prices) + 0.04) : 1;
+
+
+    const handleIntervalChange = useCallback((v: ChartInterval) => {
+        setInterval(v);
+    }, []);
+
+    // ── Skeleton ────────────────────────────────────────────────────────────
+    if (isLoading) {
+        return (
+            <div className="h-[260px] w-full flex flex-col gap-3 animate-pulse px-1">
+                {/* Filter buttons skeleton */}
+                <div className="flex gap-2 justify-end">
+                    {INTERVALS.map(i => (
+                        <div key={i.value} className="h-[28px] w-[36px] rounded-[6px] bg-[#2a2e33]" />
+                    ))}
+                </div>
+                <div className="flex-1 rounded-xl bg-[#1a1e23]" />
+            </div>
+        );
+    }
+
+    // ── No data ─────────────────────────────────────────────────────────────
+    if (chartData.length === 0) {
+        return (
+            <div className="h-[260px] flex flex-col">
+                <IntervalBar interval={interval} onChange={handleIntervalChange} color={color} />
+                <div className="flex-1 flex items-center justify-center text-[#6e747e] text-[13px]">
+                    No price history available
+                </div>
+            </div>
+        );
+    }
+
+    // Gradient id must be unique per color to avoid cross-chart bleed
+    const gradientId = `chartFill-${tokenId.slice(-6)}`;
+
+    return (
+        <div className="h-[260px] flex flex-col select-none">
+            {/* ── Time Filter Buttons ── */}
+            <IntervalBar interval={interval} onChange={handleIntervalChange} color={color} />
+
+            {/* ── Chart ── */}
+            <div className="flex-1 min-h-0 mt-1">
                 <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={chartData}>
+                    <AreaChart
+                        data={chartData}
+                        // margin={{ top: 4, right: 8, bottom: 0, left: 0 }}
+                        margin={{ top: 10, right: 38, bottom: 20, left: 0 }}
+                    >
                         <defs>
-                            <linearGradient id="colorPrice" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor={color} stopOpacity={0.3} />
-                                <stop offset="95%" stopColor={color} stopOpacity={0} />
+                            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor={color} stopOpacity={0.25} />
+                                <stop offset="80%" stopColor={color} stopOpacity={0.03} />
+                                <stop offset="100%" stopColor={color} stopOpacity={0} />
                             </linearGradient>
                         </defs>
+
+                        <CartesianGrid
+                            horizontal={true}
+                            vertical={false}
+                            stroke="#ffffff"
+                            strokeOpacity={0.06}
+                            strokeDasharray="4 4"
+                        />
+
                         <XAxis
                             dataKey="date"
-                            tickFormatter={(tick) => format(new Date(tick), 'MMM d')}
-                            stroke="#525252"
-                            fontSize={12}
+                            type="number"
+                            scale="time"
+                            domain={['dataMin', 'dataMax']}
+                            tickFormatter={(v) => xTickFormat(v, interval)}
+                            stroke="#2D2D2D"
+                            tick={{ fill: '#6e747e', fontSize: 11 }}
                             tickLine={false}
                             axisLine={false}
-                            minTickGap={30}
+                            minTickGap={50}
                         />
+
                         <YAxis
                             orientation="right"
-                            domain={[0, 1]}
-                            tickFormatter={(tick) => `${Math.round(tick * 100)}%`}
-                            stroke="#525252"
-                            fontSize={12}
+                            domain={[minP, maxP]}
+                            tickFormatter={(v) => `${Math.round(v * 100)}%`}
+                            stroke="#2D2D2D"
+                            tick={{ fill: '#6e747e', fontSize: 11 }}
                             tickLine={false}
                             axisLine={false}
-                            // mirror={true}
-                            width={40}
+                            width={36}
+                            tickCount={5}
                         />
+
                         <Tooltip
-                            content={({ active, payload, label }) => {
-                                if (active && payload && payload.length) {
-                                    return (
-                                        <div className="bg-background border rounded-lg p-2 shadow-lg text-sm">
-                                            <p className="text-muted-foreground mb-1">{format(new Date(label as number), 'MMM d, h:mm a')}</p>
-                                            <p className="font-bold text-primary">
-                                                {Math.round((payload[0].value as number) * 100)}%
-                                            </p>
-                                        </div>
-                                    );
-                                }
-                                return null;
+                            content={
+                                <ChartTooltip interval={interval} color={color} />
+                            }
+                            cursor={{
+                                stroke: '#2D2D2D',
+                                strokeWidth: 1,
+                                strokeDasharray: '4 2',
                             }}
                         />
+
                         <Area
                             type="monotone"
                             dataKey="price"
                             stroke={color}
                             strokeWidth={2}
                             fillOpacity={1}
-                            fill="url(#colorPrice)"
+                            fill={`url(#${gradientId})`}
+                            dot={<PulsingEndpointDot color={color} dataLength={chartData.length} />}
+                            activeDot={{ r: 5, fill: color, stroke: '#15191d', strokeWidth: 2 }}
+                            isAnimationActive={false}
                         />
                     </AreaChart>
                 </ResponsiveContainer>
             </div>
-        </Card>
+        </div>
+    );
+}
+
+// ── Time Filter Bar ────────────────────────────────────────────────────────
+
+function IntervalBar({
+    interval,
+    onChange,
+    color,
+}: {
+    interval: ChartInterval;
+    onChange: (v: ChartInterval) => void;
+    color: string;
+}) {
+    return (
+        <div className="flex items-center gap-1 justify-end pb-1">
+            {INTERVALS.map(({ label, value }) => {
+                const isActive = interval === value;
+                return (
+                    <button
+                        key={value}
+                        onClick={() => onChange(value)}
+                        className={`px-2 py-1 rounded-[5px] text-[11px] font-bold transition-colors ${isActive
+                            ? 'text-white'
+                            : 'text-[#6e747e] hover:text-[#c4c7cc] hover:bg-[#22262b]'
+                            }`}
+                        style={isActive ? { backgroundColor: `${color}22`, color } : undefined}
+                    >
+                        {label}
+                    </button>
+                );
+            })}
+        </div>
     );
 }
