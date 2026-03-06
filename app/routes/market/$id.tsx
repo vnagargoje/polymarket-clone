@@ -34,13 +34,29 @@ export default function MarketPage() {
     const [marketAmount, setMarketAmount] = useState<string>('');
 
     // Order Book tabs — keep side in sync with trade panel
-    const [activeTab, setActiveTab] = useState<'orderbook' | 'graph'>('orderbook');
+    const [activeTab, setActiveTab] = useState<'orderbook' | 'graph' | 'resolution'>('orderbook');
     const [orderBookSide, setOrderBookSide] = useState<'YES' | 'NO'>('YES');
     // Dedicated state for which outcome's order book to show (independent of trade panel activeOutcome)
     const [orderBookOutcomeId, setOrderBookOutcomeId] = useState<string | null>(null);
 
     // Chart interval — lifted here so the footer row can render filter buttons
     const [chartInterval, setChartInterval] = useState<ChartInterval>('all');
+
+    // Sticky Shrinking Header State
+    const [isCompactHeader, setIsCompactHeader] = useState(false);
+
+    useEffect(() => {
+        const handleScroll = () => {
+            if (window.scrollY > 150) {
+                setIsCompactHeader(true);
+            } else {
+                setIsCompactHeader(false);
+            }
+        };
+
+        window.addEventListener('scroll', handleScroll, { passive: true });
+        return () => window.removeEventListener('scroll', handleScroll);
+    }, []);
 
     // Sync order book side whenever trade panel side changes
     useEffect(() => {
@@ -248,49 +264,75 @@ export default function MarketPage() {
     }
 
     return (
-        <main className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8">
+        <main className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8 relative">
 
+            {/* Separate Fixed Sticky Header for smooth scrolling transition */}
+            <div
+                className={`fixed top-[96px] left-0 right-0 z-50 pointer-events-none transition-all duration-300 ease-in-out ${isCompactHeader ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-4"
+                    }`}
+            >
+                <div className="container max-w-screen-xl mx-auto px-4 md:px-6 lg:px-8 flex gap-8">
+                    {/* Left Column Background applied here */}
+                    <div className="flex-1 min-w-0 flex items-center gap-3 bg-background/95 backdrop-blur-md border-b border-[#2D2D2D]/50 shadow-sm pointer-events-auto py-3 px-4 md:px-0 -mx-4 md:mx-0">
+                        {market.image && (
+                            <img src={market.image} alt={market.title} className="w-8 h-8 rounded-md object-cover flex-shrink-0" />
+                        )}
+                        <h1 className="font-bold text-[#e1e4e8] text-[16px] truncate leading-tight">
+                            {market.title}
+                        </h1>
+                    </div>
+                    {/* Transparent Placeholder to skip the right column area */}
+                    <div className="w-full lg:w-[340px] xl:w-[350px] shrink-0 hidden lg:block" />
+                </div>
+            </div>
 
             <div className="flex flex-col lg:flex-row gap-8">
                 {/* Left Column: Market Info, Chart, Outcomes List */}
                 <div className="flex-1 min-w-0 space-y-8">
-                    {/* Header */}
-
-                    <div className="flex items-start gap-4">
-                        {market.image && (
-                            <img src={market.image} alt={market.title} className="w-16 h-16 rounded-md object-cover flex-shrink-0" />
-                        )}
-                        <div className="flex-1 min-w-0">
-                            <h1 className="text-2xl md:text-3xl font-bold leading-tight mb-2">{market.title}</h1>
-                            {market.category && (
-                                <div className="flex flex-wrap items-center gap-3 text-sm">
-                                    <Badge variant="secondary" className="bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 border-0">
-                                        {market.category}
-                                    </Badge>
-                                </div>
+                    {/* Standard Normal Header - Static, never changes height */}
+                    <div className="flex flex-col gap-4 relative">
+                        <div className="flex items-start gap-4">
+                            {market.image && (
+                                <img
+                                    src={market.image}
+                                    alt={market.title}
+                                    className="w-16 h-16 rounded-md object-cover flex-shrink-0"
+                                />
                             )}
-                        </div>
-                    </div>
-
-                    {/* Inline Outcomes Summary — colors match chart lines */}
-                    {chartOutcomes.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-4 text-[13px] font-medium text-[#c4c7cc]">
-                            {chartOutcomes.slice(0, 4).map(outcome => {
-                                const percentage = (outcome.currentPrice || 0) * 100;
-                                const displayPercentage = percentage % 1 === 0 ? percentage.toFixed(0) : percentage.toFixed(1);
-                                return (
-                                    <div key={outcome.id} className="flex items-center gap-2">
-                                        <div
-                                            className="w-[7px] h-[7px] rounded-full shrink-0"
-                                            style={{ backgroundColor: outcome.color }}
-                                        />
-                                        <span className="text-[#8d949e]">{outcome.name}</span>
-                                        <span className="font-bold text-[#e1e4e8]">{displayPercentage}%</span>
+                            <div className="flex-1 min-w-0">
+                                <h1 className="font-bold leading-tight text-[#e1e4e8] text-2xl md:text-3xl mb-2">
+                                    {market.title}
+                                </h1>
+                                {market.category && (
+                                    <div className="flex flex-wrap items-center gap-3 text-sm mt-1">
+                                        <Badge variant="secondary" className="bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 border-0">
+                                            {market.category}
+                                        </Badge>
                                     </div>
-                                );
-                            })}
+                                )}
+                            </div>
                         </div>
-                    )}
+
+                        {/* Inline Outcomes Summary */}
+                        {chartOutcomes.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-2 text-[13px] font-medium text-[#c4c7cc]">
+                                {chartOutcomes.slice(0, 4).map(outcome => {
+                                    const percentage = (outcome.currentPrice || 0) * 100;
+                                    const displayPercentage = percentage % 1 === 0 ? percentage.toFixed(0) : percentage.toFixed(1);
+                                    return (
+                                        <div key={outcome.id} className="flex items-center gap-2">
+                                            <div
+                                                className="w-[7px] h-[7px] rounded-full shrink-0"
+                                                style={{ backgroundColor: outcome.color }}
+                                            />
+                                            <span className="text-[#8d949e]">{outcome.name}</span>
+                                            <span className="font-bold text-[#e1e4e8]">{displayPercentage}%</span>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
 
                     {/* Multi-Outcome Price Chart + Polymarket-style footer */}
                     <div className="space-y-0">
@@ -502,7 +544,7 @@ export default function MarketPage() {
                                                             {/* Tabs row and Segmented Toggle */}
                                                             <div className="flex items-center justify-between border-b border-[#2D2D2D] px-4">
                                                                 <div className="flex items-center">
-                                                                    {(['orderbook', 'graph'] as const).map(tab => (
+                                                                    {(['orderbook', 'graph', 'resolution'] as const).map(tab => (
                                                                         <button
                                                                             key={tab}
                                                                             onClick={(e) => { e.stopPropagation(); setActiveTab(tab); }}
@@ -559,6 +601,22 @@ export default function MarketPage() {
                                                                             currentPrice={outcome.price}
                                                                             color="#2563EB"
                                                                         />
+                                                                    </div>
+                                                                )}
+                                                                {activeTab === 'resolution' && (
+                                                                    <div className="py-2 text-[#c4c7cc] text-[13px] leading-relaxed">
+                                                                        {market?.resolutionSource && (
+                                                                            <div className="mb-4">
+                                                                                <div className="text-[#6e747e] text-[11px] font-bold uppercase mb-1">Resolution Source</div>
+                                                                                <div className="font-medium bg-[#1a1e23] p-2.5 rounded border border-[#2D2D2D]/60 break-all text-[12px]">
+                                                                                    {market.resolutionSource}
+                                                                                </div>
+                                                                            </div>
+                                                                        )}
+                                                                        <div className="text-[#6e747e] text-[11px] font-bold uppercase mb-1">Rules</div>
+                                                                        <div className="whitespace-pre-wrap bg-[#1a1e23]/30 p-3.5 rounded border border-[#2D2D2D]/40 text-[12px]">
+                                                                            {market?.rules || market?.description || "No specific rules provided for this market."}
+                                                                        </div>
                                                                     </div>
                                                                 )}
                                                             </div>
