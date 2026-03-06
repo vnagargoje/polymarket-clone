@@ -102,7 +102,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
                 endDate: event.endDate || event.markets?.[0]?.endDate,
                 active: event.active,
                 image: event.image,
-                outcomes: transformedOutcomes
+                outcomes: transformedOutcomes,
+                resolutionSource: event.resolutionSource,
+                rules: event.rules
             };
         });
 
