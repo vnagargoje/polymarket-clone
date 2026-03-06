@@ -9,6 +9,8 @@ export interface Market {
     active: boolean;
     image?: string;
     clobTokenIds?: string[];
+    resolutionSource?: string;
+    rules?: string;
 }
 
 export interface Outcome {
