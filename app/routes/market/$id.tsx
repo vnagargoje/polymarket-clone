@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useParams } from 'react-router';
 import { getMarket, getMarketOutcomes } from '~/services/api/markets';
 import { Badge } from '~/components/ui/badge';
@@ -7,9 +7,12 @@ import { Button } from '~/components/ui/button';
 import { Card } from '~/components/ui/card';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert';
-import { AlertCircle, TrendingUp, Clock, ChevronDown, Info, Trophy } from 'lucide-react';
+import { AlertCircle, TrendingUp, Clock, ChevronDown, Info } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { MarketChart } from '~/components/market/market-chart';
+import { MultiOutcomeChart, OUTCOME_COLORS, IntervalBar } from '~/components/market/multi-outcome-chart';
+import type { OutcomeSeries, ChartInterval } from '~/components/market/multi-outcome-chart';
+import { OrderBook } from '~/components/market/order-book';
 
 export default function MarketPage() {
     const { id } = useParams<{ id: string }>();
@@ -29,6 +32,20 @@ export default function MarketPage() {
     const [orderType, setOrderType] = useState<'Limit' | 'Market'>('Limit');
     const [showOrderTypeMenu, setShowOrderTypeMenu] = useState(false);
     const [marketAmount, setMarketAmount] = useState<string>('');
+
+    // Order Book tabs — keep side in sync with trade panel
+    const [activeTab, setActiveTab] = useState<'orderbook' | 'graph'>('orderbook');
+    const [orderBookSide, setOrderBookSide] = useState<'YES' | 'NO'>('YES');
+    // Dedicated state for which outcome's order book to show (independent of trade panel activeOutcome)
+    const [orderBookOutcomeId, setOrderBookOutcomeId] = useState<string | null>(null);
+
+    // Chart interval — lifted here so the footer row can render filter buttons
+    const [chartInterval, setChartInterval] = useState<ChartInterval>('all');
+
+    // Sync order book side whenever trade panel side changes
+    useEffect(() => {
+        setOrderBookSide(side);
+    }, [side]);
 
     const {
         data: market,
@@ -128,16 +145,20 @@ export default function MarketPage() {
 
     useEffect(() => {
         if (outcomesWithLivePrices && outcomesWithLivePrices.length > 0) {
+            // Replicate the exact sort order used for rendering the list
+            const sortedList = [...outcomesWithLivePrices].sort((a, b) => (b.price || 0) - (a.price || 0));
             const isBinaryEnv = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+
+            // The top outcome on the screen is the first item in the sorted list
             const defaultOutcome = isBinaryEnv
-                ? outcomesWithLivePrices.find(o => o.name === 'Yes') || outcomesWithLivePrices[0]
-                : outcomesWithLivePrices[0];
+                ? sortedList.find(o => o.name === 'Yes') || sortedList[0]
+                : sortedList[0];
 
             // If nothing selected at all yet, populate initial default
             if (!selectedOutcomeId) {
                 setSelectedOutcomeId(defaultOutcome.id);
                 setPrevSelectedId(defaultOutcome.id);
-                const p = defaultOutcome.price;
+                const p = defaultOutcome.price || 0;
                 const baseP = side === 'YES' ? p : (1 - p);
                 setLimitPrice(baseP.toFixed(3));
             }
@@ -145,8 +166,8 @@ export default function MarketPage() {
             else if (selectedOutcomeId !== prevSelectedId) {
                 setPrevSelectedId(selectedOutcomeId);
                 const current = isBinaryEnv
-                    ? outcomesWithLivePrices.find(o => o.name === 'Yes') || outcomesWithLivePrices.find(o => o.id === selectedOutcomeId)
-                    : outcomesWithLivePrices.find(o => o.id === selectedOutcomeId);
+                    ? sortedList.find(o => o.name === 'Yes') || sortedList.find(o => o.id === selectedOutcomeId)
+                    : sortedList.find(o => o.id === selectedOutcomeId);
 
                 if (current) {
                     const p = side === 'YES' ? current.price : (1 - current.price);
@@ -156,8 +177,31 @@ export default function MarketPage() {
         }
     }, [outcomesWithLivePrices, selectedOutcomeId, side, tradeType, outcomes, prevSelectedId]);
 
+    // Outcomes for the top multi-line chart (top 5, same color order as legend dots)
+    const chartOutcomes: OutcomeSeries[] = useMemo(() => {
+        if (!outcomesWithLivePrices) return [];
+        const isBin = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+        return outcomesWithLivePrices
+            .filter(o => {
+                if (isBin && o.name === 'No') return false;
+                if (o.name === 'Other') return false;
+                if (o.name.startsWith('Person ')) return false;
+                return !!o.clobTokenId;
+            })
+            .sort((a, b) => (b.price || 0) - (a.price || 0))
+            .slice(0, 4)
+            .map((o, i) => ({
+                id: o.id,
+                name: (isBin && o.name === 'Yes') ? (market?.title ?? 'Yes') : o.name,
+                clobTokenId: o.clobTokenId!,
+                color: OUTCOME_COLORS[i] ?? '#6baaf5',
+                currentPrice: o.price,
+            }));
+    }, [outcomesWithLivePrices, outcomes, market]);
+
     // Force activeOutcome to Yes if binary, else use selected / first
     const isBinaryMain = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+
     const activeOutcome = isBinaryMain
         ? outcomesWithLivePrices?.find((o: any) => o.name === 'Yes') || outcomesWithLivePrices?.[0]
         : outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId) || outcomesWithLivePrices?.[0];
@@ -228,102 +272,101 @@ export default function MarketPage() {
                         </div>
                     </div>
 
-                    {/* Inline Outcomes Summary (Above Chart) */}
-                    {outcomesWithLivePrices && outcomesWithLivePrices.length > 0 && (
+                    {/* Inline Outcomes Summary — colors match chart lines */}
+                    {chartOutcomes.length > 0 && (
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-4 text-[13px] font-medium text-[#c4c7cc]">
-                            {outcomesWithLivePrices
-                                .sort((a, b) => (b.price || 0) - (a.price || 0))
-                                .slice(0, 4)
-                                .map((outcome, index) => {
-                                    // Funly cycle through colors for the dots like the screenshot
-                                    const dotColors = ['bg-[#6baaf5]', 'bg-[#1e5ee1]', 'bg-[#f4ac1c]', 'bg-[#d97706]'];
-                                    const dotColorClass = dotColors[index % dotColors.length];
-                                    const percentage = (outcome.price || 0) * 100;
-
-                                    // Format percentage with 1 decimal place exactly like main website
-                                    const displayPercentage = percentage % 1 === 0 ? percentage.toFixed(0) : percentage.toFixed(1);
-
-                                    return (
-                                        <div key={outcome.id} className="flex items-center gap-2">
-                                            <div className={`w-[7px] h-[7px] rounded-full ${dotColorClass}`} />
-                                            <span className="text-[#8d949e]">{outcome.name}</span>
-                                            <span className="font-bold text-[#e1e4e8]">{displayPercentage}%</span>
-                                        </div>
-                                    );
-                                })}
+                            {chartOutcomes.slice(0, 4).map(outcome => {
+                                const percentage = (outcome.currentPrice || 0) * 100;
+                                const displayPercentage = percentage % 1 === 0 ? percentage.toFixed(0) : percentage.toFixed(1);
+                                return (
+                                    <div key={outcome.id} className="flex items-center gap-2">
+                                        <div
+                                            className="w-[7px] h-[7px] rounded-full shrink-0"
+                                            style={{ backgroundColor: outcome.color }}
+                                        />
+                                        <span className="text-[#8d949e]">{outcome.name}</span>
+                                        <span className="font-bold text-[#e1e4e8]">{displayPercentage}%</span>
+                                    </div>
+                                );
+                            })}
                         </div>
                     )}
 
-                    {/* Chart */}
-                    <div className="h-[260px]">
-                        {market.clobTokenIds && market.clobTokenIds.length > 0 ? (() => {
-                            // Find the "Main" Outcome for the Chart
-                            // In a Binary market, this is typically the "Yes" outcome.
-                            // We want the chart to be static regardless of which side user is betting on.
-                            const yesOutcome = outcomes?.find(o => o.name === 'Yes');
-                            const isBinary = outcomes?.length === 2 && !!yesOutcome;
-
-                            // If Binary, force "Yes" outcome. Otherwise use active selection.
-                            const chartOutcome = isBinary ? yesOutcome : activeOutcome;
-                            // Fallback to first token ID if outcome not found (shouldn't happen if data correct)
-                            const chartMarketId = chartOutcome?.id || market.clobTokenIds[0];
-                            const chartPrice = chartOutcome?.price;
-
-                            return (
-                                <MarketChart
-                                    marketId={chartMarketId}
-                                    color="#2563EB"
-                                    currentPrice={chartPrice}
+                    {/* Multi-Outcome Price Chart + Polymarket-style footer */}
+                    <div className="space-y-0">
+                        {/* Chart fills a fixed height */}
+                        <div className="h-[260px]">
+                            {chartOutcomes.length > 0 ? (
+                                <MultiOutcomeChart
+                                    outcomes={chartOutcomes}
+                                    interval={chartInterval}
+                                    onIntervalChange={setChartInterval}
                                 />
-                            );
-                        })() : (
-                            <Card className="h-full flex items-center justify-center border-dashed bg-muted/50">
-                                <TrendingUp className="h-10 w-10 opacity-50" />
-                            </Card>
-                        )}
-                    </div>
-
-
-                    {/* Outcomes List (Moved to Left) */}
-                    <div className="space-y-4">
-                        <div className="flex justify-between items-center text-[13px] font-bold text-[#8d949e]">
-                            <div className="flex items-center gap-3">
-                                <div className="flex items-center gap-1.5">
-                                    <Trophy className="w-4 h-4 text-[#8d949e]" />
-                                    <span className="text-[#8d949e]">${(market.volume || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 3 })} Vol.</span>
-                                </div>
-                                <div className="w-[1px] h-[12px] bg-[#2D2D2D] mx-1"></div>
-                                <div className="flex items-center gap-1.5">
-                                    <Clock className="w-4 h-4 text-[#8d949e]" />
-                                    <span className="text-[#8d949e]">{market.endDate ? new Date(market.endDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'N/A'}</span>
-                                </div>
-                            </div>
+                            ) : (
+                                <Card className="h-full flex items-center justify-center border-dashed bg-muted/50">
+                                    <TrendingUp className="h-10 w-10 opacity-50" />
+                                </Card>
+                            )}
                         </div>
-                        <div className="space-y-3">
-                            {outcomesWithLivePrices && outcomesWithLivePrices.length > 0 ? (
-                                outcomesWithLivePrices
-                                    .filter((outcome) => {
-                                        const isBinary = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
-                                        if (isBinary && outcome.name === 'No') return false;
-                                        if (outcome.name.startsWith('Person ')) return false;
-                                        if (outcome.name === 'Other') return false;
-                                        return true;
-                                    })
-                                    .sort((a, b) => (b.price || 0) - (a.price || 0)) // Sort by price (highest first)
-                                    .map((outcome) => {
-                                        const isSelected = outcome.id === activeOutcome?.id;
-                                        const originalOutcome = outcomes?.find(o => o.id === outcome.id);
-                                        const currentPrice = outcome.price || 0;
-                                        const originalPrice = originalOutcome?.price || currentPrice;
-                                        const priceChange = currentPrice - originalPrice;
-                                        const priceChangePercent = originalPrice > 0 ? (priceChange / originalPrice) * 100 : 0;
-                                        const isBinaryYes = outcomes?.length === 2 && outcome.name === 'Yes';
-                                        const displayName = isBinaryYes ? market?.title || 'Yes' : outcome.name;
 
-                                        return (
+                        {/* ── Footer Row: Volume + Date LEFT │ Time Filters RIGHT ── */}
+                        <div className="flex items-center justify-between pt-2 pb-1">
+                            {/* Left: Volume + Date */}
+                            <div className="flex items-center gap-3 text-[12px] font-medium text-[#8d949e]">
+                                <span className="font-bold text-[#c4c7cc]">
+                                    ${(market.volume || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })} Vol.
+                                </span>
+                                {market.endDate && (
+                                    <>
+                                        <span className="text-[#3a3f47]">│</span>
+                                        <span className="flex items-center gap-1">
+                                            <Clock className="w-3 h-3" />
+                                            {new Date(market.endDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                        </span>
+                                    </>
+                                )}
+                            </div>
+
+                            {/* Right: Interval filter buttons */}
+                            {chartOutcomes.length > 0 && (
+                                <IntervalBar interval={chartInterval} onChange={setChartInterval} />
+                            )}
+                        </div>
+                    </div>
+                    {/* Outcomes List (Moved to Left) */}
+                    <div className="space-y-3">
+                        {outcomesWithLivePrices && outcomesWithLivePrices.length > 0 ? (
+                            outcomesWithLivePrices
+                                .filter((outcome) => {
+                                    const isBinary = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+                                    if (isBinary && outcome.name === 'No') return false;
+                                    if (outcome.name.startsWith('Person ')) return false;
+                                    if (outcome.name === 'Other') return false;
+                                    return true;
+                                })
+                                .sort((a, b) => (b.price || 0) - (a.price || 0)) // Sort by price (highest first)
+                                .map((outcome) => {
+                                    const isSelected = outcome.id === activeOutcome?.id;
+                                    const originalOutcome = outcomes?.find(o => o.id === outcome.id);
+                                    const currentPrice = outcome.price || 0;
+                                    const originalPrice = originalOutcome?.price || currentPrice;
+                                    const priceChange = currentPrice - originalPrice;
+                                    const priceChangePercent = originalPrice > 0 ? (priceChange / originalPrice) * 100 : 0;
+                                    const isBinaryYes = outcomes?.length === 2 && outcome.name === 'Yes';
+                                    const displayName = isBinaryYes ? market?.title || 'Yes' : outcome.name;
+
+                                    return (
+                                        <React.Fragment key={outcome.id}>
                                             <div
-                                                key={outcome.id}
-                                                onClick={() => setSelectedOutcomeId(outcome.id)}
+                                                onClick={() => {
+                                                    // Toggle: same outcome collapses, different opens new
+                                                    if (orderBookOutcomeId === outcome.id) {
+                                                        setOrderBookOutcomeId(null);
+                                                    } else {
+                                                        setOrderBookOutcomeId(outcome.id);
+                                                        setSelectedOutcomeId(outcome.id);
+                                                    }
+                                                }}
                                                 className={`flex items-center justify-between py-[14px] border-b border-[#2D2D2D] transition-colors cursor-pointer group ${isSelected ? 'bg-[#2a2e33]/50' : 'hover:bg-[#2a2e33]/30'}`}
                                             >
                                                 {/* Left: Name + Volume */}
@@ -384,6 +427,7 @@ export default function MarketPage() {
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
                                                                         setSelectedOutcomeId(outcome.id);
+                                                                        setOrderBookOutcomeId(outcome.id);
                                                                         setSide('YES');
                                                                         setTradeType('BUY');
                                                                         setLimitPrice(currentPrice.toFixed(3));
@@ -397,6 +441,7 @@ export default function MarketPage() {
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
                                                                         setSelectedOutcomeId(outcome.id);
+                                                                        setOrderBookOutcomeId(outcome.id);
                                                                         setSide('NO');
                                                                         setTradeType('BUY');
                                                                         setLimitPrice((1 - currentPrice).toFixed(3));
@@ -413,6 +458,7 @@ export default function MarketPage() {
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
                                                                         setSelectedOutcomeId(outcome.id);
+                                                                        setOrderBookOutcomeId(outcome.id);
                                                                         setSide('YES');
                                                                         setTradeType('SELL');
                                                                         setLimitPrice(currentPrice.toFixed(3));
@@ -426,6 +472,7 @@ export default function MarketPage() {
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
                                                                         setSelectedOutcomeId(outcome.id);
+                                                                        setOrderBookOutcomeId(outcome.id);
                                                                         setSide('NO');
                                                                         setTradeType('SELL');
                                                                         setLimitPrice((1 - currentPrice).toFixed(3));
@@ -439,16 +486,95 @@ export default function MarketPage() {
                                                     })()}
                                                 </div>
                                             </div>
-                                        );
-                                    })
-                            ) : (
-                                <div className="text-center text-muted-foreground py-8">
-                                    Loading outcomes...
-                                </div>
-                            )}
-                        </div>
-                    </div>
 
+                                            {/* ── Inline Accordion Order Book ── */}
+                                            <AnimatePresence initial={false}>
+                                                {orderBookOutcomeId === outcome.id && outcome.clobTokenId && (
+                                                    <motion.div
+                                                        key={`ob-${outcome.id}`}
+                                                        initial={{ height: 0, opacity: 0 }}
+                                                        animate={{ height: 'auto', opacity: 1 }}
+                                                        exit={{ height: 0, opacity: 0 }}
+                                                        transition={{ duration: 0.22, ease: 'easeInOut' }}
+                                                        className="overflow-hidden"
+                                                    >
+                                                        <div className="border-b border-[#2D2D2D] bg-[#15191d]">
+                                                            {/* Tabs row and Segmented Toggle */}
+                                                            <div className="flex items-center justify-between border-b border-[#2D2D2D] px-4">
+                                                                <div className="flex items-center">
+                                                                    {(['orderbook', 'graph'] as const).map(tab => (
+                                                                        <button
+                                                                            key={tab}
+                                                                            onClick={(e) => { e.stopPropagation(); setActiveTab(tab); }}
+                                                                            className={`py-3 mr-6 text-[13px] font-bold border-b-2 transition-colors ${activeTab === tab
+                                                                                ? 'border-white text-white'
+                                                                                : 'border-transparent text-[#6e747e] hover:text-[#c4c7cc]'
+                                                                                }`}
+                                                                        >
+                                                                            {tab === 'orderbook' ? 'Order Book' : tab.charAt(0).toUpperCase() + tab.slice(1)}
+                                                                        </button>
+                                                                    ))}
+                                                                </div>
+
+                                                                {/* YES / NO Pill Toggle */}
+                                                                {activeTab === 'orderbook' && (
+                                                                    <div
+                                                                        className="flex items-center p-1 rounded-md border border-white/5 bg-[rgba(255,255,255,0.04)]"
+                                                                        onClick={e => e.stopPropagation()}
+                                                                    >
+                                                                        <button
+                                                                            onClick={() => setOrderBookSide('YES')}
+                                                                            className={`text-[12px] font-bold px-4 py-[2px] rounded-md transition-colors ${orderBookSide === 'YES'
+                                                                                ? 'bg-[#1f7a4f] text-white'
+                                                                                : 'bg-transparent text-[#6e747e] hover:text-[#c4c7cc]'
+                                                                                }`}
+                                                                        >
+                                                                            YES
+                                                                        </button>
+                                                                        <button
+                                                                            onClick={() => setOrderBookSide('NO')}
+                                                                            className={`text-[12px] font-bold px-4 py-[2px] rounded-md transition-colors ${orderBookSide === 'NO'
+                                                                                ? 'bg-[#e2293f] text-white'
+                                                                                : 'bg-transparent text-[#6e747e] hover:text-[#c4c7cc]'
+                                                                                }`}
+                                                                        >
+                                                                            NO
+                                                                        </button>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+
+                                                            {/* Tab content */}
+                                                            <div className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                                                                {activeTab === 'orderbook' && (
+                                                                    <OrderBook
+                                                                        tokenId={outcome.clobTokenId}
+                                                                        side={orderBookSide}
+                                                                    />
+                                                                )}
+                                                                {activeTab === 'graph' && (
+                                                                    <div className="py-2" onClick={e => e.stopPropagation()}>
+                                                                        <MarketChart
+                                                                            tokenId={outcome.clobTokenId}
+                                                                            currentPrice={outcome.price}
+                                                                            color="#2563EB"
+                                                                        />
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </motion.div>
+                                                )}
+                                            </AnimatePresence>
+                                        </React.Fragment>
+                                    );
+                                })
+                        ) : (
+                            <div className="text-center text-muted-foreground py-8">
+                                Loading outcomes...
+                            </div>
+                        )}
+                    </div>
                 </div>
 
                 {/* Right Column: Dynamic Trade Panel */}
@@ -778,8 +904,8 @@ export default function MarketPage() {
                         </div>
                     </Card>
                 </div>
-            </div >
-        </main >
+            </div>
+        </main>
     );
 }
 
