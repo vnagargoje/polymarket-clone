@@ -62,13 +62,12 @@ export function Navbar() {
             <header className="sticky top-0 z-50 w-full border-b border-border/40 bg-[#121418]">
                 {/* Top Row: Logo, Search, Auth */}
                 <div className="container max-w-screen-xl mx-auto flex h-14 items-center px-4 md:px-6 lg:px-8 gap-4">
-                    <Link to="/" className="flex items-center gap-2 mr-4">
-                        <span className="text-xl font-semibold tracking-tight text-foreground flex items-center gap-2">
-                            {/* Polymarket Logo - Stylized 'P' / Cube outline */}
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-6 h-6">
-                                <path d="M12 2L2 7l10 5 10-5-10-5zm0 9l2.5-1.25L12 8.5l-2.5 1.25L12 11zm0 2.5l-5-2.5-5 2.5L12 22l10-8.5-5-2.5-5 2.5z" />
-                            </svg>
-                            Polymarket
+                    <Link to="/" className="flex items-center gap-3 mr-4 hover:opacity-90 transition-opacity">
+                        <div className="flex items-center justify-center w-[36px] h-[36px] rounded-[10px] bg-blue-500 text-white font-bold text-xl leading-none">
+                            S
+                        </div>
+                        <span className="text-[22px] font-black tracking-[0.02em] text-foreground uppercase">
+                            SURGE
                         </span>
                     </Link>
 
@@ -123,22 +122,23 @@ export function Navbar() {
 
                         <div
                             ref={scrollRef}
-                            className="flex items-center h-10 px-4 md:px-6 lg:px-8 overflow-x-auto no-scrollbar gap-6 text-[13px] text-muted-foreground font-medium"
+                            className="flex items-center h-10 px-4 md:px-6 lg:px-8 overflow-x-auto no-scrollbar gap-1 text-[13px] text-muted-foreground font-medium"
                         >
                             {(categories && categories.length > 0) ? (
                                 categories.map((cat) => {
                                     const isActive = filter.category === cat.slug;
                                     const isTrending = cat.slug === '';
+                                    const isActuallyActive = (isActive && !isTrending) || (!filter.category && isTrending);
                                     return (
                                         <button
                                             key={cat.slug || 'trending'}
                                             onClick={() => handleCategoryClick(cat.slug)}
-                                            className={`flex items-center gap-1.5 whitespace-nowrap transition-colors ${(isActive && !isTrending) || (!filter.category && isTrending)
-                                                ? 'text-foreground'
+                                            className={`flex items-center px-4 py-1 rounded-full whitespace-nowrap transition-colors ${isActuallyActive
+                                                ? 'bg-blue-500 text-white font-semibold'
                                                 : 'hover:text-foreground'
                                                 }`}
                                         >
-                                            {isTrending && <span className="text-blue-500">↗</span>} {cat.label}
+                                            {cat.label}
                                         </button>
                                     );
                                 })
