@@ -1,7 +1,6 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { useState, useCallback } from 'react';
 import {
     AreaChart,
     Area,
@@ -36,29 +35,10 @@ interface MarketChartProps {
     color?: string;
 }
 
-// ── Constants ──────────────────────────────────────────────────────────────
-
-const INTERVALS: { label: string; value: ChartInterval }[] = [
-    { label: '1H', value: '1h' },
-    { label: '6H', value: '6h' },
-    { label: '1D', value: '1d' },
-    { label: '1W', value: '1w' },
-    { label: '1M', value: '1m' },
-    { label: 'ALL', value: 'all' },
-];
-
-// X-axis date format per interval
-function xTickFormat(timestamp: number, interval: ChartInterval): string {
+// X-axis date format
+function xTickFormat(timestamp: number): string {
     const d = new Date(timestamp);
-    switch (interval) {
-        case '1h': return format(d, 'h:mm a');
-        case '6h': return format(d, 'h:mm a');
-        case '1d': return format(d, 'h a');
-        case '1w': return format(d, 'EEE');
-        case '1m': return format(d, 'MMM d');
-        case 'all': return format(d, 'MMM');
-        default: return format(d, 'MMM d');
-    }
+    return format(d, 'MMM');
 }
 
 // ── Fetch ──────────────────────────────────────────────────────────────────
@@ -82,22 +62,18 @@ function ChartTooltip({
     active,
     payload,
     label,
-    interval,
     color,
 }: {
     active?: boolean;
     payload?: any[];
     label?: number;
-    interval: ChartInterval;
     color: string;
 }) {
     if (!active || !payload?.length || label === undefined) return null;
     const price = payload[0].value as number;
     const d = new Date(label);
 
-    const dateStr = interval === '1h' || interval === '6h' || interval === '1d'
-        ? format(d, 'MMM d, h:mm a')
-        : format(d, 'MMM d, yyyy');
+    const dateStr = format(d, 'MMM d, yyyy');
 
     return (
         <div className="rounded-lg border border-[#2D2D2D] bg-[#1a1e23] px-3 py-2 shadow-xl text-[13px]">
@@ -139,11 +115,9 @@ export function MarketChart({
     currentPrice,
     color = '#2563EB',
 }: MarketChartProps) {
-    const [interval, setInterval] = useState<ChartInterval>('all');
-
     const { data: rawPoints, isLoading } = useQuery({
-        queryKey: ['price-history', tokenId, interval],
-        queryFn: () => fetchPriceHistory(tokenId, interval),
+        queryKey: ['price-history', tokenId, 'all'],
+        queryFn: () => fetchPriceHistory(tokenId, 'all'),
         staleTime: 60_000,
         refetchInterval: 60_000,
         enabled: !!tokenId,
@@ -164,21 +138,10 @@ export function MarketChart({
     const minP = prices.length ? Math.max(0, Math.min(...prices) - 0.04) : 0;
     const maxP = prices.length ? Math.min(1, Math.max(...prices) + 0.04) : 1;
 
-
-    const handleIntervalChange = useCallback((v: ChartInterval) => {
-        setInterval(v);
-    }, []);
-
     // ── Skeleton ────────────────────────────────────────────────────────────
     if (isLoading) {
         return (
             <div className="h-[260px] w-full flex flex-col gap-3 animate-pulse px-1">
-                {/* Filter buttons skeleton */}
-                <div className="flex gap-2 justify-end">
-                    {INTERVALS.map(i => (
-                        <div key={i.value} className="h-[28px] w-[36px] rounded-[6px] bg-[#2a2e33]" />
-                    ))}
-                </div>
                 <div className="flex-1 rounded-xl bg-[#1a1e23]" />
             </div>
         );
@@ -188,7 +151,6 @@ export function MarketChart({
     if (chartData.length === 0) {
         return (
             <div className="h-[260px] flex flex-col">
-                <IntervalBar interval={interval} onChange={handleIntervalChange} color={color} />
                 <div className="flex-1 flex items-center justify-center text-[#6e747e] text-[13px]">
                     No price history available
                 </div>
@@ -201,9 +163,6 @@ export function MarketChart({
 
     return (
         <div className="h-[260px] flex flex-col select-none">
-            {/* ── Time Filter Buttons ── */}
-            <IntervalBar interval={interval} onChange={handleIntervalChange} color={color} />
-
             {/* ── Chart ── */}
             <div className="flex-1 min-h-0 mt-1">
                 <ResponsiveContainer width="100%" height="100%">
@@ -233,7 +192,7 @@ export function MarketChart({
                             type="number"
                             scale="time"
                             domain={['dataMin', 'dataMax']}
-                            tickFormatter={(v) => xTickFormat(v, interval)}
+                            tickFormatter={(v) => xTickFormat(v)}
                             stroke="#2D2D2D"
                             tick={{ fill: '#6e747e', fontSize: 11 }}
                             tickLine={false}
@@ -255,7 +214,7 @@ export function MarketChart({
 
                         <Tooltip
                             content={
-                                <ChartTooltip interval={interval} color={color} />
+                                <ChartTooltip color={color} />
                             }
                             cursor={{
                                 stroke: '#2D2D2D',
@@ -278,39 +237,6 @@ export function MarketChart({
                     </AreaChart>
                 </ResponsiveContainer>
             </div>
-        </div>
-    );
-}
-
-// ── Time Filter Bar ────────────────────────────────────────────────────────
-
-function IntervalBar({
-    interval,
-    onChange,
-    color,
-}: {
-    interval: ChartInterval;
-    onChange: (v: ChartInterval) => void;
-    color: string;
-}) {
-    return (
-        <div className="flex items-center gap-1 justify-end pb-1">
-            {INTERVALS.map(({ label, value }) => {
-                const isActive = interval === value;
-                return (
-                    <button
-                        key={value}
-                        onClick={() => onChange(value)}
-                        className={`px-2 py-1 rounded-[5px] text-[11px] font-bold transition-colors ${isActive
-                            ? 'text-white'
-                            : 'text-[#6e747e] hover:text-[#c4c7cc] hover:bg-[#22262b]'
-                            }`}
-                        style={isActive ? { backgroundColor: `${color}22`, color } : undefined}
-                    >
-                        {label}
-                    </button>
-                );
-            })}
         </div>
     );
 }
