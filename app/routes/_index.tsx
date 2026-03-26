@@ -21,7 +21,7 @@ export default function Home() {
         status,
         refetch,
     } = useInfiniteQuery({
-        queryKey: ['markets', filter, Math.floor(Date.now() / 2000)], // Cache-bust every 2s
+        queryKey: ['markets', filter],
         queryFn: ({ pageParam = 0 }) =>
             getMarkets({
                 limit: 150,
@@ -35,14 +35,12 @@ export default function Home() {
             if (!lastPage || !lastPage.data || lastPage.data.length < 70) return undefined;
             return allPages.length * 70; // Next offset
         },
-        staleTime: 0, // Always fresh
-        refetchInterval: 2000, // Poll every 2 seconds for live price updates
+        staleTime: 1000,
+        refetchInterval: 3000,
     });
 
     return (
         <main className="container max-w-screen-xl mx-auto py-6 px-4 md:px-6 lg:px-8">
-
-
             {status === 'pending' ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                     {Array.from({ length: 12 }).map((_, i) => (
@@ -58,6 +56,9 @@ export default function Home() {
                 </div>
             ) : (
                 <>
+                    <div className="flex items-center gap-2 mb-6">
+                        <h2 className="text-xl font-bold text-white">All markets</h2>
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 mb-8">
                         {data.pages.map((page) =>
                             page.data.map((market) => (
