@@ -11,12 +11,14 @@ import { LoginModal } from '~/components/auth/login-modal';
 import { useStore } from '~/stores/useStore';
 import { WalletButton } from '~/components/wallet/wallet-button';
 import { useAccount } from 'wagmi';
+import { OnboardingModal } from '~/components/auth/onboarding-modal';
 
 export function Navbar() {
     const { filter, setFilter, user, logout } = useStore();
     const { isConnected: wagmiConnected } = useAccount();
-    const [mounted, setMounted] = useState(false);
     const [isAuthOpen, setIsAuthOpen] = useState(false);
+    const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+    const [mounted, setMounted] = useState(false);
 
     useEffect(() => {
         setMounted(true);
@@ -85,10 +87,13 @@ export function Navbar() {
 
                     <div className="flex items-center gap-4 ml-auto text-[14px] font-medium text-muted-foreground">
                         {(!isConnected && !user.email) && (
-                            <Link to="/how-it-works" className="flex items-center gap-1.5 hover:text-foreground transition-colors hidden md:flex text-blue-500 hover:text-blue-400">
+                            <button 
+                                onClick={() => setIsOnboardingOpen(true)}
+                                className="flex items-center gap-1.5 hover:text-foreground transition-colors hidden md:flex text-blue-500 hover:text-blue-400"
+                            >
                                 <Info className="w-4 h-4" />
                                 How it works
-                            </Link>
+                            </button>
                         )}
 
                         {(!isConnected && !user.email) && (
@@ -180,6 +185,11 @@ export function Navbar() {
                 </div>
             </header>
             <LoginModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+            <OnboardingModal 
+                isOpen={isOnboardingOpen} 
+                onClose={() => setIsOnboardingOpen(false)} 
+                onComplete={() => setIsOnboardingOpen(false)} 
+            />
         </>
     );
 }
