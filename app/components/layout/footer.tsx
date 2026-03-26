@@ -1,8 +1,12 @@
 import { Link } from 'react-router';
 import { Globe } from 'lucide-react';
+import { useState } from 'react';
+import { OnboardingModal } from '~/components/auth/onboarding-modal';
 
 export function Footer() {
+    const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
     return (
+        <>
         <footer className="w-full bg-[#15191d] border-t border-white/10 mt-auto">
             {/* Top section: Columns */}
             <div className="container max-w-screen-xl mx-auto px-4 md:px-6 lg:px-8 py-[60px] pb-[30px] grid grid-cols-1 md:grid-cols-4 gap-12 md:gap-8 text-[14px]">
@@ -49,7 +53,14 @@ export function Footer() {
                 <div className="flex flex-col gap-6">
                     <h3 className="text-white font-bold text-[13px] uppercase tracking-widest">Platform</h3>
                     <ul className="flex flex-col gap-4">
-                        <li><Link to="#" className="text-[#8B93A5] hover:text-white transition-colors">How it works</Link></li>
+                        <li>
+                            <button 
+                                onClick={() => setIsOnboardingOpen(true)}
+                                className="text-[#8B93A5] hover:text-white transition-colors text-left"
+                            >
+                                How it works
+                            </button>
+                        </li>
                         <li><Link to="#" className="text-[#8B93A5] hover:text-white transition-colors">Trading Rules</Link></li>
                         <li><Link to="#" className="text-[#8B93A5] hover:text-white transition-colors">API Documentation</Link></li>
                         <li><Link to="#" className="text-[#8B93A5] hover:text-white transition-colors">Fee Schedule</Link></li>
@@ -96,5 +107,11 @@ export function Footer() {
                 </div>
             </div>
         </footer>
+        <OnboardingModal 
+            isOpen={isOnboardingOpen} 
+            onClose={() => setIsOnboardingOpen(false)} 
+            onComplete={() => setIsOnboardingOpen(false)} 
+        />
+        </>
     );
 }
