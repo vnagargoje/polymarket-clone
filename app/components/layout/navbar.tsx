@@ -7,12 +7,22 @@ import { Info, Menu, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Button } from '~/components/ui/button';
 import { SearchBar } from './search-bar';
-import { AuthModal } from '~/components/auth/auth-modal';
+import { LoginModal } from '~/components/auth/login-modal';
 import { useStore } from '~/stores/useStore';
+import { WalletButton } from '~/components/wallet/wallet-button';
+import { useAccount } from 'wagmi';
 
 export function Navbar() {
-    const { filter, setFilter } = useStore();
+    const { filter, setFilter, user, logout } = useStore();
+    const { isConnected: wagmiConnected } = useAccount();
+    const [mounted, setMounted] = useState(false);
     const [isAuthOpen, setIsAuthOpen] = useState(false);
+
+    useEffect(() => {
+        setMounted(true);
+    }, []);
+
+    const isConnected = mounted ? wagmiConnected : false;
     const navigate = useNavigate();
     const location = useLocation();
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -74,16 +84,32 @@ export function Navbar() {
                     <SearchBar />
 
                     <div className="flex items-center gap-4 ml-auto text-[14px] font-medium text-muted-foreground">
-                        <Link to="#" className="flex items-center gap-1.5 hover:text-foreground transition-colors hidden md:flex text-blue-500 hover:text-blue-400">
-                            <Info className="w-4 h-4" />
-                            How it works
-                        </Link>
+                        {(!isConnected && !user.email) && (
+                            <Link to="/how-it-works" className="flex items-center gap-1.5 hover:text-foreground transition-colors hidden md:flex text-blue-500 hover:text-blue-400">
+                                <Info className="w-4 h-4" />
+                                How it works
+                            </Link>
+                        )}
 
-                        <div className="h-4 w-[1px] bg-border/40 mx-2 hidden md:block"></div>
+                        {(!isConnected && !user.email) && (
+                            <div className="h-4 w-[1px] bg-border/40 mx-2 hidden md:block"></div>
+                        )}
 
-                        <div className="flex items-center gap-2">
-                            <Button onClick={() => setIsAuthOpen(true)} variant="ghost" className="text-foreground hover:bg-transparent hover:text-blue-500 transition-colors px-2 h-auto text-[14px] font-medium">Log In</Button>
-                            <Button onClick={() => setIsAuthOpen(true)} size="sm" className="bg-blue-600 hover:bg-blue-700 text-white rounded-[6px] h-9 px-5 text-[14px] font-semibold transition-colors">Sign Up</Button>
+                        <div className="flex items-center gap-3">
+                            <WalletButton />
+                            {(!isConnected && !user.email) && (
+                                <>
+                                    <div className="h-4 w-[1px] bg-border/40 mx-1 hidden md:block"></div>
+                                    <Button onClick={() => setIsAuthOpen(true)} variant="ghost" className="text-foreground hover:bg-transparent hover:text-blue-500 transition-colors px-2 h-auto text-[14px] font-medium">Log In</Button>
+                                    <Button onClick={() => setIsAuthOpen(true)} size="sm" className="bg-blue-600 hover:bg-blue-700 text-white rounded-[6px] h-9 px-5 text-[14px] font-semibold transition-colors">Sign Up</Button>
+                                </>
+                            )}
+                            {user.email && (
+                                <div className="flex items-center gap-3">
+                                    <span className="text-foreground font-semibold">{user.email}</span>
+                                    <Button onClick={logout} variant="outline" size="sm" className="h-8 px-3 text-[12px] border-[#2a2d35] hover:bg-[#1c1f26]">Log Out</Button>
+                                </div>
+                            )}
                         </div>
 
                         <Button variant="ghost" size="icon" className="md:hidden">
@@ -153,7 +179,7 @@ export function Navbar() {
                     </div>
                 </div>
             </header>
-            <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+            <LoginModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
         </>
     );
 }
