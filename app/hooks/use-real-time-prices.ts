@@ -12,7 +12,7 @@ type MarketMessage = {
 
 type PriceMap = Record<string, number>;
 
-const CLOB_WS_URL = 'wss://ws-subscriptions-clob.polymarket.com/ws/market';
+const CLOB_WS_URL = 'wss://ws-subscriptions-clob.polymarket.com';
 
 export function useRealTimePrices(tokenIds: string[] = []) {
     const [prices, setPrices] = useState<PriceMap>({});
@@ -35,10 +35,11 @@ export function useRealTimePrices(tokenIds: string[] = []) {
             console.log('CLOB WebSocket Connected');
             isConnected.current = true;
 
-            // Subscribe to market updates for all token IDs
+            // Subscribe to market updates using the correct format
             const msg = {
-                assets_ids: tokenIds,
-                type: "market"
+                type: 'subscribe',
+                channel: 'market',
+                token_ids: tokenIds
             };
             ws.send(JSON.stringify(msg));
         };
@@ -101,6 +102,23 @@ export function useRealTimePrices(tokenIds: string[] = []) {
             connect();
         }
 
+        // --- Polling Fallback ---
+        // If WebSocket fails (e.g. geo-blocked), poll as a backup every 15s
+        const pollInterval = setInterval(async () => {
+            if (!isConnected.current && tokenIds.length > 0) {
+                try {
+                    const idsParam = tokenIds.join(',');
+                    const response = await fetch(`/api/live-price/${idsParam}`);
+                    if (response.ok) {
+                        const newPrices = await response.json();
+                        setPrices(prev => ({ ...prev, ...newPrices }));
+                    }
+                } catch (err) {
+                    // Silently fail polling
+                }
+            }
+        }, 15000);
+
         return () => {
             if (wsRef.current) {
                 wsRef.current.close();
@@ -108,8 +126,9 @@ export function useRealTimePrices(tokenIds: string[] = []) {
             if (retryTimeoutRef.current) {
                 clearTimeout(retryTimeoutRef.current);
             }
+            clearInterval(pollInterval);
         };
-    }, [connect, tokenIds.length]);
+    }, [connect, tokenIdsString]);
 
     return prices;
 }
