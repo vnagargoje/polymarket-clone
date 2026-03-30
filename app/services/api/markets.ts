@@ -9,6 +9,7 @@ export const getMarkets = async (params: {
     category?: string;
     search?: string;
     sortBy?: string;
+    liveCrypto?: boolean;
 }) => {
     // Call our own Next.js API route
     const { data } = await api.get<ApiResponse<Market[]>>('/markets', { params });
@@ -25,10 +26,6 @@ export const getMarket = async (id: string) => {
     return data;
 };
 
-// export const getMarketOutcomes = async (id: string) => {
-//     const { data } = await api.get(`/markets/${id}`);
-//     return data.outcomes;
-// };
 export const getMarketOutcomes = async (id: string): Promise<Outcome[]> => {
     const { data } = await api.get<Market>(`/markets/${id}`);
     return data.outcomes;

@@ -22,6 +22,9 @@ type Pages = {
   "/api/markets": {
     params: {};
   };
+  "/api/categories": {
+    params: {};
+  };
   "/api/markets/:id": {
     params: {
       "id": string;
@@ -37,12 +40,17 @@ type Pages = {
       "tokenId": string;
     };
   };
+  "/api/orderbook/:tokenId": {
+    params: {
+      "tokenId": string;
+    };
+  };
 };
 
 type RouteFiles = {
   "root.tsx": {
     id: "root";
-    page: "/" | "/market/:id" | "/api/markets" | "/api/markets/:id" | "/api/price-history/:tokenId" | "/api/live-price/:tokenId";
+    page: "/" | "/market/:id" | "/api/markets" | "/api/categories" | "/api/markets/:id" | "/api/price-history/:tokenId" | "/api/live-price/:tokenId" | "/api/orderbook/:tokenId";
   };
   "routes/_index.tsx": {
     id: "routes/_index";
@@ -56,6 +64,10 @@ type RouteFiles = {
     id: "routes/api/markets/loader";
     page: "/api/markets";
   };
+  "routes/api/categories/loader.ts": {
+    id: "routes/api/categories/loader";
+    page: "/api/categories";
+  };
   "routes/api/markets/$id.tsx": {
     id: "routes/api/markets/$id";
     page: "/api/markets/:id";
@@ -68,6 +80,10 @@ type RouteFiles = {
     id: "routes/api/live-price/$tokenId";
     page: "/api/live-price/:tokenId";
   };
+  "routes/api/orderbook/$tokenId.tsx": {
+    id: "routes/api/orderbook/$tokenId";
+    page: "/api/orderbook/:tokenId";
+  };
 };
 
 type RouteModules = {
@@ -75,7 +91,9 @@ type RouteModules = {
   "routes/_index": typeof import("./app/routes/_index.tsx");
   "routes/market/$id": typeof import("./app/routes/market/$id.tsx");
   "routes/api/markets/loader": typeof import("./app/routes/api/markets/loader.ts");
+  "routes/api/categories/loader": typeof import("./app/routes/api/categories/loader.ts");
   "routes/api/markets/$id": typeof import("./app/routes/api/markets/$id.tsx");
   "routes/api/price-history/$tokenId": typeof import("./app/routes/api/price-history/$tokenId.tsx");
   "routes/api/live-price/$tokenId": typeof import("./app/routes/api/live-price/$tokenId.tsx");
+  "routes/api/orderbook/$tokenId": typeof import("./app/routes/api/orderbook/$tokenId.tsx");
 };

@@ -9,70 +9,59 @@ export async function loader({ params }: LoaderFunctionArgs) {
         return Response.json({ error: "Token ID is required" }, { status: 400 });
     }
 
-    let price = 0;
+    const tokenIds = tokenId.split(',');
+    const results: Record<string, number | null> = {};
 
-    try {
-        // 1. Try Midpoint
-        try {
-            const response = await fetch(
-                `${CLOB_API_URL}/midpoint?token_id=${tokenId}`,
-                {
-                    headers: {
-                        'Accept': 'application/json',
-                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+    const fetchPriceForToken = async (id: string) => {
+        let price: number | null = null;
+        const maxRetries = 2;
+        let attempt = 0;
+
+        const headers = {
+            'Accept': 'application/json',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+            'Origin': 'https://polymarket.com',
+            'Referer': 'https://polymarket.com/',
+        };
+
+        while (attempt < maxRetries && price === null) {
+            try {
+                // 1. Try Midpoint
+                const midRes = await fetch(`${CLOB_API_URL}/midpoint?token_id=${id}`, { headers });
+                if (midRes.ok) {
+                    const data = await midRes.json();
+                    if (data.mid) price = Number(data.mid);
+                }
+
+                // 2. Try Last Trade Price if midpoint failed
+                if (price === null || price === 0) {
+                    const lastRes = await fetch(`${CLOB_API_URL}/last-trade-price?token_id=${id}`, { headers });
+                    if (lastRes.ok) {
+                        const data = await lastRes.json();
+                        if (data.price) price = Number(data.price);
                     }
                 }
-            );
-            if (response.ok) {
-                const data = await response.json();
-                price = Number(data.mid || 0);
+
+                // 3. Try Book if still failed
+                if (price === null || price === 0) {
+                    const bookRes = await fetch(`${CLOB_API_URL}/book?token_id=${id}`, { headers });
+                    if (bookRes.ok) {
+                        const data = await bookRes.json();
+                        if (data.asks?.[0]?.price) price = Number(data.asks[0].price);
+                    }
+                }
+            } catch (e) {
+                attempt++;
+                if (attempt < maxRetries) await new Promise(r => setTimeout(r, 500));
             }
-        } catch (e) {
-            console.warn(`Midpoint fetch failed for ${tokenId}`);
         }
+        return price;
+    };
 
-        // 2. Fallback: If midpoint is 0 (or failed), fetch Last Trade Price
-        if (price === 0) {
-            try {
-                const lastTradeResponse = await fetch(
-                    `${CLOB_API_URL}/last-trade-price?token_id=${tokenId}`,
-                    { headers: { 'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' } }
-                );
-                if (lastTradeResponse.ok) {
-                    const lastTradeData = await lastTradeResponse.json();
-                    if (lastTradeData.price) {
-                        price = Number(lastTradeData.price);
-                    }
-                }
-            } catch (e) { }
-        }
+    // Fetch all in parallel
+    await Promise.all(tokenIds.map(async (id) => {
+        results[id] = await fetchPriceForToken(id);
+    }));
 
-        // 3. Double Fallback: If still 0, fetch Orderbook Best Ask
-        if (price === 0) {
-            try {
-                const bookResponse = await fetch(
-                    `${CLOB_API_URL}/book?token_id=${tokenId}`,
-                    { headers: { 'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' } }
-                );
-                if (bookResponse.ok) {
-                    const bookData = await bookResponse.json();
-                    // Use best ask if available (lowest sell price)
-                    if (bookData.asks && bookData.asks.length > 0) {
-                        price = Number(bookData.asks[0].price);
-                    }
-                }
-            } catch (e) { }
-        }
-
-        return Response.json({
-            // If price is still 0, return null to use Gamma fallback
-            price: price > 0 ? price : null,
-            timestamp: Date.now()
-        });
-
-    } catch (error) {
-        console.error("Error fetching live price:", error);
-        // Return null instead of 500 to fallback gracefully
-        return Response.json({ price: null, timestamp: Date.now() });
-    }
+    return Response.json(results);
 }

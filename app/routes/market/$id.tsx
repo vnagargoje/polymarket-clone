@@ -13,6 +13,7 @@ import { MarketChart } from '~/components/market/market-chart';
 import { MultiOutcomeChart, OUTCOME_COLORS, IntervalBar } from '~/components/market/multi-outcome-chart';
 import type { OutcomeSeries, ChartInterval } from '~/components/market/multi-outcome-chart';
 import { OrderBook } from '~/components/market/order-book';
+import { useRealTimePrices } from '~/hooks/use-real-time-prices';
 
 export default function MarketPage() {
     const { id } = useParams<{ id: string }>();
@@ -82,56 +83,35 @@ export default function MarketPage() {
         staleTime: 60000, // Outcome structure doesn't change
     });
 
-    // NEW: Fetch live prices from CLOB API every second
-    const {
-        data: livePrices,
-        isLoading: isLivePricesLoading,
-    } = useQuery({
-        queryKey: ['live-prices', market?.clobTokenIds],
-        queryFn: async () => {
-            if (!market?.clobTokenIds || market.clobTokenIds.length === 0) {
-                return null;
-            }
+    // Live WebSocket prices for all outcomes
+    const livePrices = useRealTimePrices(market?.clobTokenIds || []);
+    const isLivePricesLoading = false; // WebSocket hook is self-managing
 
-            // Fetch prices for all CLOB tokens with cache-busting
-            const timestamp = Date.now();
-            const pricePromises = market.clobTokenIds.map(async (tokenId: string) => {
-                try {
-                    const response = await fetch(`/api/live-price/${tokenId}?t=${timestamp}`, {
-                        cache: 'no-store',
-                        headers: {
-                            'Cache-Control': 'no-cache, no-store, must-revalidate',
-                            'Pragma': 'no-cache'
-                        }
-                    });
-                    if (!response.ok) throw new Error('Failed to fetch');
-                    const data = await response.json();
-                    return { tokenId, price: data.price };
-                } catch (error) {
-                    console.error(`Error fetching price for ${tokenId}:`, error);
-                    return { tokenId, price: null };
+    // Countdown Timer for Short-duration Markets
+    const [timeLeft, setTimeLeft] = useState<string>('');
+    useEffect(() => {
+        if (!market?.endDate) return;
+        const updateTimer = () => {
+            const now = new Date();
+            const end = new Date(market.endDate);
+            const diff = end.getTime() - now.getTime();
+            if (diff <= 0) {
+                setTimeLeft('Ended');
+            } else {
+                const hours = Math.floor(diff / (1000 * 60 * 60));
+                const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+                const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+                if (hours > 0) {
+                    setTimeLeft(`${hours}h ${minutes}m ${seconds}s remaining`);
+                } else {
+                    setTimeLeft(`${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')} remaining`);
                 }
-            });
-
-            const prices = await Promise.all(pricePromises);
-            const priceMap = prices.reduce((acc, { tokenId, price }) => {
-                if (price !== null) acc[tokenId] = price;
-                return acc;
-            }, {} as Record<string, number>);
-
-
-
-            // IMPORTANT: Return a NEW object every time to force React re-render
-            // Add timestamp to force new reference even if prices are same
-            return {
-                ...priceMap,
-                _timestamp: Date.now() // Force new object reference
-            };
-        },
-        enabled: !!market?.clobTokenIds && market.clobTokenIds.length > 0,
-        refetchInterval: 15000, // Poll every 15 seconds instead of 0.5 seconds to prevent spam
-        staleTime: 10000,
-    });
+            }
+        };
+        updateTimer();
+        const timer = setInterval(updateTimer, 1000);
+        return () => clearInterval(timer);
+    }, [market?.endDate]);
 
 
     // Merge live prices with outcomes
@@ -308,6 +288,12 @@ export default function MarketPage() {
                                         <Badge variant="secondary" className="bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 border-0">
                                             {market.category}
                                         </Badge>
+                                        {/* {timeLeft && (
+                                            <div className="flex items-center gap-1.5 text-blue-400 font-bold bg-blue-500/5 px-2 py-0.5 rounded-md border border-blue-500/20">
+                                                <Clock className="w-3.5 h-3.5" />
+                                                <span>{timeLeft}</span>
+                                            </div>
+                                        )} */}
                                     </div>
                                 )}
                             </div>

@@ -48,8 +48,8 @@ export function OrderBook({ tokenId, side }: OrderBookProps) {
     const { data, isLoading, refetch, isFetching } = useQuery<OrderBookData>({
         queryKey: ['orderbook', tokenId],
         queryFn: () => fetchOrderBook(tokenId),
-        refetchInterval: 15000,
-        staleTime: 10000,
+        refetchInterval: 2000,
+        staleTime: 1000,
         enabled: !!tokenId,
     });
 

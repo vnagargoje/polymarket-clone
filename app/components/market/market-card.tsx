@@ -1,10 +1,12 @@
 'use client';
 
 import { Link } from 'react-router';
+import { useState, useEffect } from 'react';
+import { useRealTimePrices } from '~/hooks/use-real-time-prices';
 import { Market } from '~/types';
 import { motion } from 'framer-motion';
-import { formatNumber } from '~/utils/utils';
-import { BarChart3, RefreshCw, Gift, Bookmark } from 'lucide-react';
+import { formatNumber, cn } from '~/utils/utils';
+import { BarChart3, RefreshCw, Gift, Bookmark, Clock } from 'lucide-react';
 
 function ProbabilityRing({ probability }: { probability: number }) {
     const r = 25;
@@ -56,21 +58,31 @@ function ProbabilityRing({ probability }: { probability: number }) {
 
 interface MarketCardProps {
     market: Market;
+    enableLiveUpdates?: boolean;
 }
 
-export function MarketCard({ market }: MarketCardProps) {
+export function MarketCard({ market, enableLiveUpdates = false }: MarketCardProps) {
+    const livePrices = useRealTimePrices(enableLiveUpdates ? market.clobTokenIds || [] : []);
+
+    // Merge live prices into outcomes
+    const outcomesWithLive = market.outcomes.map(o => {
+        const livePrice = o.clobTokenId ? livePrices[o.clobTokenId] : null;
+        return livePrice ? { ...o, price: livePrice } : o;
+    });
+
     // Check if it's a binary market (Yes/No)
-    const isBinary = market.outcomes.length === 2 &&
-        market.outcomes.some(o => ['yes', 'no'].includes(o.name.toLowerCase()));
+    const isBinary = outcomesWithLive.length === 2 &&
+        outcomesWithLive.some(o => ['yes', 'no'].includes(o.name.toLowerCase()));
 
     // Filter and sort outcomes for non-binary markets, and slice up to max 5 items
-    const outcomesToShow = market.outcomes
+    const outcomesToShow = outcomesWithLive
         .filter(outcome => !outcome.name.startsWith('Person ') && outcome.name !== 'Other' && outcome.name !== 'Driver')
         .sort((a, b) => (b.price || 0) - (a.price || 0))
         .slice(0, 5);
 
-    const yesOutcome = isBinary ? (market.outcomes.find(o => o.name.toLowerCase() === 'yes') || market.outcomes[0]) : null;
+    const yesOutcome = isBinary ? (outcomesWithLive.find(o => o.name.toLowerCase() === 'yes') || outcomesWithLive[0]) : null;
     const probability = yesOutcome ? yesOutcome.price : 0;
+
 
     return (
         <motion.div
@@ -117,7 +129,7 @@ export function MarketCard({ market }: MarketCardProps) {
                                     // Handle Yes click
                                 }}
                             >
-                                Yes
+                                {market.title.toLowerCase().includes('up') ? 'Bet Up' : 'Yes'}
                             </button>
                             <button
                                 className="flex-1 py-2 text-sm font-bold rounded bg-[#522929]/30 text-[#E85D5D] hover:bg-[#522929]/50 transition-colors border border-[#E85D5D]/10 text-center"
@@ -126,7 +138,7 @@ export function MarketCard({ market }: MarketCardProps) {
                                     // Handle No click
                                 }}
                             >
-                                No
+                                {market.title.toLowerCase().includes('down') ? 'Bet Down' : 'No'}
                             </button>
                         </div>
                     ) : (
