@@ -1,7 +1,6 @@
 'use client';
 
 import { Link } from 'react-router';
-import { useState, useEffect } from 'react';
 import { useRealTimePrices } from '~/hooks/use-real-time-prices';
 import { Market } from '~/types';
 import { motion } from 'framer-motion';

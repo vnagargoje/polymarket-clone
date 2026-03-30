@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 
 interface AppState {
     filter: {
@@ -9,33 +10,83 @@ interface AppState {
     user: {
         email: string | null;
     };
+    trading: {
+        isProxyDeployed: boolean;
+        isApiEnabled: boolean;
+        isTokensApproved: boolean;
+        proxyAddress: string | null;
+        apiKeys: {
+            apiKey: string;
+            secret: string;
+            passphrase: string;
+        } | null;
+        isTermsAccepted: boolean;
+    };
     setFilter: (key: keyof AppState['filter'], value: string | null) => void;
     login: (email: string) => void;
     logout: () => void;
     resetFilters: () => void;
     isSidebarOpen: boolean;
     toggleSidebar: () => void;
+    setTradingState: (key: keyof AppState['trading'], value: any) => void;
+    setTermsAccepted: (accepted: boolean) => void;
+    resetTradingState: () => void;
 }
 
-export const useStore = create<AppState>((set) => ({
-    filter: {
-        category: null,
-        search: '',
-        sortBy: 'volume',
-    },
-    user: {
-        email: null,
-    },
-    setFilter: (key, value) =>
-        set((state) => ({
-            filter: { ...state.filter, [key]: value },
-        })),
-    login: (email) => set({ user: { email } }),
-    logout: () => set({ user: { email: null } }),
-    resetFilters: () =>
-        set({
-            filter: { category: null, search: '', sortBy: 'volume' },
+export const useStore = create<AppState>()(
+    persist(
+        (set) => ({
+            filter: {
+                category: null,
+                search: '',
+                sortBy: 'volume',
+            },
+            user: {
+                email: null,
+            },
+            trading: {
+                isProxyDeployed: false,
+                isApiEnabled: false,
+                isTokensApproved: false,
+                proxyAddress: null,
+                apiKeys: null,
+                isTermsAccepted: false,
+            },
+            setFilter: (key, value) =>
+                set((state) => ({
+                    filter: { ...state.filter, [key]: value },
+                })),
+            login: (email) => set({ user: { email } }),
+            logout: () => set({ user: { email: null } }),
+            resetFilters: () =>
+                set({
+                    filter: { category: null, search: '', sortBy: 'volume' },
+                }),
+            isSidebarOpen: false,
+            toggleSidebar: () => set((state) => ({ isSidebarOpen: !state.isSidebarOpen })),
+            setTradingState: (key, value) =>
+                set((state) => ({
+                    trading: { ...state.trading, [key]: value },
+                })),
+            setTermsAccepted: (accepted) =>
+                set((state) => ({
+                    trading: { ...state.trading, isTermsAccepted: accepted },
+                })),
+            resetTradingState: () =>
+                set({
+                    trading: {
+                        isProxyDeployed: false,
+                        isApiEnabled: false,
+                        isTokensApproved: false,
+                        proxyAddress: null,
+                        apiKeys: null,
+                        isTermsAccepted: false,
+                    },
+                }),
         }),
-    isSidebarOpen: false,
-    toggleSidebar: () => set((state) => ({ isSidebarOpen: !state.isSidebarOpen })),
-}));
+        {
+            name: 'polymarket-trading-storage',
+            partialize: (state) => ({ trading: state.trading }), // Only persist trading state
+        }
+    )
+);

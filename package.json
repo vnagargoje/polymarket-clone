@@ -2,6 +2,7 @@
   "name": "polymarket-web",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "build": "react-router build",
     "dev": "react-router dev",
@@ -29,7 +30,6 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
-    "ethers": "^6.16.0",
     "framer-motion": "^12.34.0",
     "isbot": "^5.1.35",
     "lucide-react": "^0.563.0",

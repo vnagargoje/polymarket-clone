@@ -14,6 +14,10 @@ import { MultiOutcomeChart, OUTCOME_COLORS, IntervalBar } from '~/components/mar
 import type { OutcomeSeries, ChartInterval } from '~/components/market/multi-outcome-chart';
 import { OrderBook } from '~/components/market/order-book';
 import { useRealTimePrices } from '~/hooks/use-real-time-prices';
+import { useStore } from '~/stores/useStore';
+import { EnableTradingModal } from '~/components/Modals/EnableTradingModal';
+import { TermsModal } from '~/components/Modals/TermsModal';
+import { toast } from '~/hooks/use-toast';
 
 export default function MarketPage() {
     const { id } = useParams<{ id: string }>();
@@ -33,6 +37,8 @@ export default function MarketPage() {
     const [orderType, setOrderType] = useState<'Limit' | 'Market'>('Limit');
     const [showOrderTypeMenu, setShowOrderTypeMenu] = useState(false);
     const [marketAmount, setMarketAmount] = useState<string>('');
+    const [isEnableTradingModalOpen, setIsEnableTradingModalOpen] = useState(false);
+    const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
 
     // Order Book tabs — keep side in sync with trade panel
     const [activeTab, setActiveTab] = useState<'orderbook' | 'graph' | 'resolution'>('orderbook');
@@ -112,6 +118,28 @@ export default function MarketPage() {
         const timer = setInterval(updateTimer, 1000);
         return () => clearInterval(timer);
     }, [market?.endDate]);
+
+    const { trading } = useStore();
+
+    const handleTradeClick = () => {
+        // 1. Check Terms
+        if (!trading.isTermsAccepted) {
+            setIsTermsModalOpen(true);
+            return;
+        }
+
+        // 2. Check Enabling
+        if (!trading.isProxyDeployed || !trading.isApiEnabled || !trading.isTokensApproved) {
+            setIsEnableTradingModalOpen(true);
+            return;
+        }
+
+        // 3. Trade Execution
+        toast({
+            title: "Trade Submitted",
+            description: `Placing ${tradeType} ${side} order for ${orderType === 'Limit' ? shares : marketAmount} shares...`,
+        });
+    };
 
 
     // Merge live prices with outcomes
@@ -937,8 +965,17 @@ export default function MarketPage() {
                             )}
 
                             <div className="pt-2 pb-4">
-                                <Button className="w-full h-[48px] text-[16px] font-bold bg-[#0094FF] hover:bg-[#0080EA] text-white rounded-[8px]">
-                                    Trade
+                                {(!shares || parseFloat(shares) <= 0) && (
+                                    <div className="flex items-center justify-center gap-2 mb-4 text-[#FF9500] text-[13.5px] font-bold">
+                                        <AlertCircle className="w-4 h-4" />
+                                        <span>Invalid share quantity</span>
+                                    </div>
+                                )}
+                                <Button 
+                                    onClick={handleTradeClick}
+                                    className="w-full h-[48px] text-[16px] font-bold bg-[#0094FF] hover:bg-[#0080EA] text-white rounded-[8px]"
+                                >
+                                    {tradeType === 'BUY' ? `Buy ${side}` : `Sell ${side}`}
                                 </Button>
                             </div>
                         </div>
@@ -949,6 +986,23 @@ export default function MarketPage() {
                     </Card>
                 </div>
             </div>
+            
+            <TermsModal 
+                isOpen={isTermsModalOpen} 
+                onClose={() => setIsTermsModalOpen(false)}
+                onAccept={() => {
+                    setIsTermsModalOpen(false);
+                    // Automatically trigger the next modal
+                    if (!trading.isProxyDeployed || !trading.isApiEnabled || !trading.isTokensApproved) {
+                        setIsEnableTradingModalOpen(true);
+                    }
+                }}
+            />
+
+            <EnableTradingModal 
+                isOpen={isEnableTradingModalOpen} 
+                onClose={() => setIsEnableTradingModalOpen(false)} 
+            />
         </main>
     );
 }
