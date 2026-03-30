@@ -20,6 +20,7 @@ const isDev = typeof process !== 'undefined' && process.env.NODE_ENV === 'develo
 
 export function links() {
     return [
+        { rel: "icon", href: "/favicon.png", type: "image/png" },
         { rel: "preconnect", href: "https://fonts.googleapis.com" },
         {
             rel: "preconnect",
