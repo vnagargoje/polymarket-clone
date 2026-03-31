@@ -18,6 +18,7 @@ import { useStore } from '~/stores/useStore';
 import { EnableTradingModal } from '~/components/Modals/EnableTradingModal';
 import { TermsModal } from '~/components/Modals/TermsModal';
 import { toast } from '~/hooks/use-toast';
+import { CategoryBar } from '~/components/layout/category-bar';
 
 export default function MarketPage() {
     const { id } = useParams<{ id: string }>();
@@ -272,11 +273,13 @@ export default function MarketPage() {
     }
 
     return (
-        <main className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8 relative">
+        <div className="min-h-screen bg-[#0d0e12]">
+            <CategoryBar />
+            <main className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8 relative">
 
             {/* Separate Fixed Sticky Header for smooth scrolling transition */}
             <div
-                className={`fixed top-[96px] left-0 right-0 z-50 pointer-events-none transition-all duration-300 ease-in-out ${isCompactHeader ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-4"
+                className={`fixed top-[122px] left-0 right-0 z-50 pointer-events-none transition-all duration-300 ease-in-out ${isCompactHeader ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-4"
                     }`}
             >
                 <div className="container max-w-screen-xl mx-auto px-4 md:px-6 lg:px-8 flex gap-8">
@@ -651,7 +654,7 @@ export default function MarketPage() {
 
                 {/* Right Column: Dynamic Trade Panel */}
                 <div className="w-full lg:w-[340px] xl:w-[350px] shrink-0 space-y-6">
-                    <Card className="sticky top-24 border-[#2D2D2D] shadow-2xl bg-[#1e2025] text-white overflow-hidden rounded-[16px]">
+                    <Card className="sticky top-[138px] border-[#2D2D2D] shadow-2xl bg-[#1e2025] text-white overflow-hidden rounded-[16px]">
                         <div className="p-4 bg-[#1a1b20]">
                             <div className="flex items-center gap-3">
                                 {activeOutcome && (
@@ -1004,7 +1007,8 @@ export default function MarketPage() {
                 onClose={() => setIsEnableTradingModalOpen(false)} 
             />
         </main>
-    );
+    </div>
+);
 }
 
 function MarketDetailsSkeleton() {
