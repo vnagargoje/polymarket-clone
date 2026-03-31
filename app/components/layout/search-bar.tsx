@@ -2,12 +2,11 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
-import { Search, X, TrendingUp } from 'lucide-react';
+import { Search, X, TrendingUp, Zap, History } from 'lucide-react';
 import { Input } from '~/components/ui/input';
 import { useStore } from '~/stores/useStore';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '~/components/ui/tabs';
+import { cn } from '~/utils/utils';
 
-// Define the shape of search results based on Gamma API
 interface SearchEvent {
     id: string;
     title: string;
@@ -23,8 +22,27 @@ interface SearchProfile {
     avatar?: string;
 }
 
+const parseData = (data: any) => {
+    if (!data) return [];
+    if (typeof data === 'string') {
+        try {
+            return JSON.parse(data);
+        } catch (e) {
+            return [];
+        }
+    }
+    return data;
+};
+
 export function SearchBar() {
-    const { filter, setFilter } = useStore();
+    const {
+        filter,
+        setFilter,
+        recentSearches,
+        addRecentSearch,
+        removeRecentSearch
+    } = useStore();
+
     const [searchValue, setSearchValue] = useState(filter.search || '');
     const [isFocused, setIsFocused] = useState(false);
     const [activeTab, setActiveTab] = useState<'events' | 'profiles'>('events');
@@ -35,7 +53,6 @@ export function SearchBar() {
     const wrapperRef = useRef<HTMLDivElement>(null);
     const navigate = useNavigate();
 
-    // Handle outside click to close dropdown
     useEffect(() => {
         function handleClickOutside(event: MouseEvent) {
             if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
@@ -46,7 +63,6 @@ export function SearchBar() {
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
-    // Fetch from Polymarket Gamma API
     useEffect(() => {
         if (!searchValue.trim()) {
             setEvents([]);
@@ -60,210 +76,196 @@ export function SearchBar() {
             setLoading(true);
             setFilter('search', searchValue);
             try {
-                // Using the exact Polymarket Search API as observed
-                const res = await fetch(`https://gamma-api.polymarket.com/search-v2?q=${encodeURIComponent(searchValue)}&optimized=true&limit_per_type=6&type=events&search_tags=true&search_profiles=true&cache=true`);
+                // Use our local search proxy to avoid CORS/Geo-blocking
+                const res = await fetch(`/api/search?q=${encodeURIComponent(searchValue)}`);
                 if (!res.ok) throw new Error('Network response was not ok');
                 const data = await res.json();
 
+                // Polymarket Search API result structure: { events: [], profiles: [] }
                 if (data.events) {
                     setEvents(data.events);
+                } else {
+                    setEvents([]);
                 }
+
                 if (data.profiles) {
                     setProfiles(data.profiles);
+                } else {
+                    setProfiles([]);
                 }
             } catch (err) {
                 console.error("Search API error", err);
+                setEvents([]);
+                setProfiles([]);
             } finally {
                 setLoading(false);
             }
-        }, 300); // 300ms debounce
+        }, 300);
 
         return () => clearTimeout(timeoutId);
     }, [searchValue, setFilter]);
 
+    const navigateToEvent = (event: SearchEvent) => {
+        setIsFocused(false);
+        addRecentSearch(event);
+        navigate(`/market/${event.id}`);
+    };
+
+    const handleRemoveFromRecent = (e: React.MouseEvent, id: string) => {
+        e.stopPropagation();
+        removeRecentSearch(id);
+    };
+
     const handleClear = () => {
         setSearchValue('');
-        setIsFocused(true); // Keep focus when clearing
+        setIsFocused(true);
     };
 
-    const navigateToEvent = (eventId: string) => {
-        setIsFocused(false);
-        navigate(`/market/${eventId}`);
-    };
-
-    const showDropdown = isFocused && searchValue.trim().length > 0;
+    const showDropdown = isFocused;
+    const isSearchEmpty = searchValue.trim().length === 0;
 
     return (
-        <div className="flex-1 max-w-xl">
-            <div className="relative group" ref={wrapperRef}>
-                <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground group-focus-within:text-foreground transition-colors z-10" />
+        <div className="flex-1 max-w-xl group/search">
+            <div className="relative" ref={wrapperRef}>
+                <div className={cn(
+                    "relative flex items-center transition-all duration-300 rounded-2xl border bg-[#1a1c22] overflow-hidden",
+                    isFocused ? "border-surge-purple ring-4 ring-surge-purple/10 shadow-[0_0_20px_rgba(124,58,237,0.1)]" : "border-border/40 hover:border-border/60"
+                )}>
+                    <Search className={cn(
+                        "ml-4 h-4 w-4 transition-colors",
+                        isFocused ? "text-surge-purple" : "text-muted-foreground"
+                    )} />
 
-                <Input
-                    type="text"
-                    placeholder="Search polymarkets..."
-                    className="w-full bg-secondary/30 border-secondary/30 focus:border-border focus:bg-background focus-visible:ring-0 pl-10 pr-8 h-10 text-sm rounded-lg placeholder:text-muted-foreground/50 transition-all relative z-10"
-                    value={searchValue}
-                    onChange={(e) => setSearchValue(e.target.value)}
-                    onFocus={() => setIsFocused(true)}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                            setIsFocused(false);
-                            // Navigate to search results page? We might not have one locally, but this matches enter behavior
-                        } else if (e.key === 'Escape') {
-                            setIsFocused(false);
-                        }
-                    }}
-                />
+                    <Input
+                        type="text"
+                        placeholder="Search polymarkets..."
+                        className="w-full bg-transparent border-none focus-visible:ring-0 focus-visible:ring-offset-0 h-11 text-[14px] font-medium placeholder:text-muted-foreground/40 text-foreground outline-none"
+                        value={searchValue}
+                        onChange={(e) => setSearchValue(e.target.value)}
+                        onFocus={() => setIsFocused(true)}
+                    />
 
-                {searchValue ? (
-                    <button
-                        onClick={handleClear}
-                        className="absolute right-3 top-2.5 z-10 text-muted-foreground hover:text-foreground transition-colors p-0.5 rounded-sm hover:bg-secondary"
-                    >
-                        <X className="h-4 w-4" />
-                        <span className="sr-only">Clear search</span>
-                    </button>
-                ) : (
-                    <div className="absolute right-3 top-2.5 z-10 text-xs text-muted-foreground/60 border border-muted-foreground/20 rounded px-1.5 py-0.5 pointer-events-none">/</div>
-                )}
+                    {searchValue && (
+                        <button
+                            onClick={handleClear}
+                            className="mr-3 p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-white/5 transition-all"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    )}
 
-                {/* Search Results Dropdown */}
+                    {!searchValue && (
+                        <div className="mr-4 flex items-center gap-1 opacity-40">
+                            <span className="text-[10px] font-black border border-border/60 rounded px-1.5 py-0.5">⌘</span>
+                            <span className="text-[10px] font-black border border-border/60 rounded px-1.5 py-0.5">K</span>
+                        </div>
+                    )}
+                </div>
+
                 {showDropdown && (
-                    <div className="absolute top-full left-0 right-0 mt-2 bg-[#1C1C1E] border border-border/40 rounded-xl shadow-2xl overflow-hidden z-50 text-white">
-                        <Tabs defaultValue="events" value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
-                            <div className="px-4 pt-3 border-b border-white/10">
-                                <TabsList className="bg-transparent h-auto p-0 flex gap-4 w-full">
-                                    <TabsTrigger
-                                        value="events"
-                                        className="rounded-none bg-transparent p-0 pb-2 border-b-2 border-transparent data-[state=active]:border-white data-[state=active]:bg-transparent data-[state=active]:text-white text-muted-foreground hover:text-white/80 transition-colors"
-                                    >
-                                        Markets
-                                    </TabsTrigger>
-                                    <TabsTrigger
-                                        value="profiles"
-                                        className="rounded-none bg-transparent p-0 pb-2 border-b-2 border-transparent data-[state=active]:border-white data-[state=active]:bg-transparent data-[state=active]:text-white text-muted-foreground hover:text-white/80 transition-colors"
-                                    >
-                                        Profiles
-                                    </TabsTrigger>
-                                </TabsList>
+                    <div className="absolute top-full left-0 right-0 mt-3 bg-[#111218] border border-border/50 rounded-2xl shadow-2xl overflow-hidden z-[100] animate-in fade-in slide-in-from-top-2 duration-300">
+                        {loading && (
+                            <div className="absolute top-2 right-4">
+                                <div className="w-4 h-4 border-2 border-surge-purple border-t-transparent rounded-full animate-spin" />
                             </div>
+                        )}
 
-                            <div className="max-h-[60vh] overflow-y-auto no-scrollbar py-2">
-                                <TabsContent value="events" className="m-0 border-none outline-none">
-                                    {loading ? (
-                                        <div className="p-4 text-center text-sm text-muted-foreground">Searching...</div>
-                                    ) : events.length > 0 ? (
-                                        <div className="flex flex-col">
-                                            {/* Featured Top Result */}
-                                            {events[0] && (
-                                                <div
-                                                    className="p-4 mx-2 rounded-lg bg-amber-50 dark:bg-[#2C271C] border border-amber-200/20 cursor-pointer group hover:opacity-90 transition-opacity mb-2"
-                                                    onClick={() => navigateToEvent(events[0].id)}
-                                                >
-                                                    <div className="flex items-start gap-3">
-                                                        {events[0].image ? (
-                                                            <img src={events[0].image} alt="" className="w-10 h-10 rounded-md object-cover bg-white/5" />
-                                                        ) : (
-                                                            <div className="w-10 h-10 rounded-md bg-amber-500/20 flex items-center justify-center">
-                                                                <TrendingUp className="w-5 h-5 text-amber-500" />
+                        <div className="max-h-[70vh] overflow-y-auto overflow-x-hidden p-2 no-scrollbar">
+                            {isSearchEmpty ? (
+                                <div className="space-y-6 py-2 px-1">
+
+
+                                    {/* Recent Section */}
+                                    {recentSearches.length > 0 && (
+                                        <div className="pt-2">
+                                            <div className="px-3 py-1.5 text-[11px] font-black uppercase tracking-widest text-muted-foreground/50 mb-1">Recent</div>
+                                            <div className="space-y-1">
+                                                {recentSearches.map((item) => (
+                                                    <div
+                                                        key={item.id}
+                                                        onClick={() => navigateToEvent(item)}
+                                                        className="flex items-center gap-3 px-3 py-2 hover:bg-white/[0.03] rounded-xl cursor-pointer transition-all group"
+                                                    >
+                                                        <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/5 flex items-center justify-center overflow-hidden shrink-0 group-hover:border-surge-purple/30 transition-all">
+                                                            {item.image ? <img src={item.image} className="w-full h-full object-cover" alt="" /> : <History className="text-muted-foreground w-4 h-4" />}
+                                                        </div>
+                                                        <div className="flex-1 text-[14px] font-bold text-foreground/90 truncate group-hover:text-surge-blue transition-colors">{item.title}</div>
+                                                        <button
+                                                            onClick={(e) => handleRemoveFromRecent(e, item.id)}
+                                                            className="p-1.5 rounded-lg text-muted-foreground/40 hover:text-surge-red hover:bg-surge-red/10 border border-transparent hover:border-surge-red/20 opacity-0 group-hover:opacity-100 transition-all"
+                                                        >
+                                                            <X className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="space-y-1">
+                                    {events.length > 0 ? (
+                                        <>
+                                            {/* Top Result Elegant Style */}
+                                            <div
+                                                className="p-4 m-1 rounded-xl bg-gradient-to-br from-surge-purple/10 to-transparent border border-surge-purple/20 cursor-pointer group hover:border-surge-purple/40 transition-all mb-2"
+                                                onClick={() => navigateToEvent(events[0])}
+                                            >
+                                                <div className="flex items-center gap-4">
+                                                    <div className="w-12 h-12 rounded-xl bg-surge-purple/20 flex items-center justify-center overflow-hidden shrink-0 border border-surge-purple/30">
+                                                        {events[0].image ? <img src={events[0].image} className="w-full h-full object-cover" alt="" /> : <Zap className="text-surge-purple w-6 h-6" />}
+                                                    </div>
+                                                    <div className="flex-1 min-w-0">
+                                                        <div className="flex items-center gap-2 mb-1">
+                                                            <span className="text-[10px] font-black uppercase tracking-tighter bg-surge-purple/20 text-surge-purple px-2 py-0.5 rounded leading-none">Featured</span>
+                                                        </div>
+                                                        <h3 className="text-[15px] font-bold text-foreground leading-snug truncate">{events[0].title}</h3>
+                                                        {events[0].markets?.[0] && (
+                                                            <div className="flex items-center gap-2 mt-1.5 overflow-hidden no-scrollbar">
+                                                                {parseData(events[0].markets?.[0]?.outcomes).slice(0, 3).map((outcome: string, i: number) => {
+                                                                    const prices = parseData(events[0].markets?.[0]?.outcomePrices);
+                                                                    return (
+                                                                        <div key={i} className="flex items-center gap-1.5 shrink-0 px-2 py-1 rounded-md bg-white/5 border border-white/5">
+                                                                            <span className="text-[11px] font-bold text-muted-foreground truncate max-w-[80px]">{outcome}</span>
+                                                                            <span className="text-[11px] font-black text-foreground">{Math.round((prices[i] || 0) * 100)}%</span>
+                                                                        </div>
+                                                                    );
+                                                                })}
                                                             </div>
                                                         )}
-                                                        <div className="flex-1 min-w-0">
-                                                            <h3 className="text-[15px] font-semibold text-amber-900 dark:text-amber-100 leading-tight mb-1">{events[0].title}</h3>
-                                                            {events[0].markets && events[0].markets.length > 0 && events[0].markets[0].outcomes && (
-                                                                <div className="flex items-center gap-2 text-xs font-medium dark:text-amber-200/80">
-                                                                    <span>
-                                                                        {events[0].markets[0].outcomes.find((o: any) => o === 'Yes') ? (
-                                                                            `${Math.round(parseFloat(events[0].markets[0].outcomePrices[events[0].markets[0].outcomes.indexOf('Yes')]) * 100)}% chance`
-                                                                        ) : events[0].markets[0].groupItemTitle || ''}
-                                                                    </span>
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                        <div className="w-6 h-6 rounded-full bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center flex-shrink-0 group-hover:bg-amber-500/20 transition-colors">
-                                                            <span className="text-amber-600 dark:text-amber-400 text-xs font-black">→</span>
-                                                        </div>
+                                                    </div>
+                                                    <div className="w-8 h-8 rounded-full border border-surge-purple/30 flex items-center justify-center text-surge-purple opacity-0 group-hover:opacity-100 transition-all translate-x-2 group-hover:translate-x-0">
+                                                        <TrendingUp className="w-4 h-4" />
                                                     </div>
                                                 </div>
-                                            )}
+                                            </div>
 
-                                            {/* Other Results Rows */}
+                                            {/* List Results */}
                                             {events.slice(1).map(event => (
                                                 <div
                                                     key={event.id}
-                                                    className="flex items-center gap-3 px-4 py-3 hover:bg-white/5 cursor-pointer transition-colors"
-                                                    onClick={() => navigateToEvent(event.id)}
+                                                    onClick={() => navigateToEvent(event)}
+                                                    className="flex items-center gap-3 px-4 py-3 hover:bg-white/[0.03] rounded-xl cursor-pointer transition-all group"
                                                 >
-                                                    {event.image ? (
-                                                        <img src={event.image} alt="" className="w-8 h-8 rounded shrink-0 object-cover bg-white/5" />
-                                                    ) : (
-                                                        <div className="w-8 h-8 rounded bg-white/10 flex items-center justify-center shrink-0">
-                                                            <TrendingUp className="w-4 h-4 text-white/50" />
-                                                        </div>
-                                                    )}
-                                                    <div className="flex-1 min-w-0 pr-4">
-                                                        <div className="text-[14px] font-medium text-white truncate">{event.title}</div>
+                                                    <div className="w-9 h-9 rounded-lg bg-white/5 border border-white/5 flex items-center justify-center overflow-hidden shrink-0 group-hover:border-surge-purple/30 transition-all">
+                                                        {event.image ? <img src={event.image} className="w-full h-full object-cover" alt="" /> : <TrendingUp className="text-muted-foreground w-4 h-4" />}
                                                     </div>
-                                                    {event.markets && event.markets.length > 0 && event.markets[0].outcomes && (
-                                                        <div className="text-[14px] font-bold text-white shrink-0">
-                                                            {event.markets[0].outcomes.includes('Yes') ? (
-                                                                `${Math.round(parseFloat(event.markets[0].outcomePrices[event.markets[0].outcomes.indexOf('Yes')]) * 100)}%`
-                                                            ) : 'Trade'}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            ))}
-
-                                            <button
-                                                className="w-full text-left px-4 py-3 mt-1 text-sm text-blue-400 hover:text-blue-300 hover:bg-white/5 transition-colors font-medium border-t border-white/10"
-                                                onClick={() => {
-                                                    setIsFocused(false);
-                                                    setFilter('search', searchValue);
-                                                }}
-                                            >
-                                                See all results →
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        <div className="p-8 text-center text-sm text-muted-foreground">
-                                            No markets found for "{searchValue}"
-                                        </div>
-                                    )}
-                                </TabsContent>
-
-                                <TabsContent value="profiles" className="m-0 border-none outline-none">
-                                    {loading ? (
-                                        <div className="p-4 text-center text-sm text-muted-foreground">Searching...</div>
-                                    ) : profiles.length > 0 ? (
-                                        <div className="flex flex-col pb-2">
-                                            {profiles.map(profile => (
-                                                <div
-                                                    key={profile.id}
-                                                    className="flex items-center gap-3 px-4 py-3 hover:bg-white/5 cursor-pointer transition-colors"
-                                                // On realistic app we would route to profile
-                                                >
-                                                    {profile.avatar ? (
-                                                        <img src={profile.avatar} alt="" className="w-8 h-8 rounded-full shrink-0 object-cover bg-white/5" />
-                                                    ) : (
-                                                        <div className="w-8 h-8 rounded-full bg-blue-500/20 flex items-center justify-center shrink-0">
-                                                            <span className="text-blue-400 text-xs font-bold">{profile.name?.charAt(0) || profile.username?.charAt(0) || '?'}</span>
-                                                        </div>
-                                                    )}
                                                     <div className="flex-1 min-w-0">
-                                                        <div className="text-[14px] font-medium text-white truncate">{profile.name || profile.username}</div>
-                                                        <div className="text-xs text-muted-foreground truncate">@{profile.username}</div>
+                                                        <div className="text-[14px] font-bold text-foreground truncate group-hover:text-surge-blue transition-colors">{event.title}</div>
+                                                        <div className="text-[11px] text-muted-foreground font-medium uppercase tracking-wider">
+                                                            {(event.markets && event.markets[0]) ? `${Math.round(parseFloat(parseData(event.markets[0].outcomePrices)[0] || '0') * 100)}% Chance` : 'Active Market'}
+                                                        </div>
+                                                    </div>
+                                                    <div className="text-surge-purple opacity-0 group-hover:opacity-100 transition-all">
+                                                        <Zap size={14} className="fill-current" />
                                                     </div>
                                                 </div>
                                             ))}
-                                        </div>
-                                    ) : (
-                                        <div className="p-8 text-center text-sm text-muted-foreground">
-                                            No profiles found for "{searchValue}"
-                                        </div>
-                                    )}
-                                </TabsContent>
-                            </div>
-                        </Tabs>
+                                        </>
+                                    ) : !loading && <div className="p-12 text-center text-muted-foreground font-bold italic">No results found</div>}
+                                </div>
+                            )}
+                        </div>
                     </div>
                 )}
             </div>
