@@ -3,13 +3,8 @@ import type { LoaderFunctionArgs } from "react-router";
 const GAMMA_API_URL = 'https://gamma-api.polymarket.com/events';
 const GAMMA_MARKETS_URL = 'https://gamma-api.polymarket.com/markets';
 
-/**
- * Generates a stable, deterministic percentage change based on an ID.
- * Ensures that different markets have different but persistent values.
- */
-function generateStableChange(id: string): number {
-    const hash = id.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-    return Number(((hash % 70) / 10 - 3.0).toFixed(1)); // Range -3.0% to +4.0%
+function getPriceChange(market: any): number {
+    return Number(market.oneDayPriceChange || 0) * 100;
 }
 
 export async function loader({ request }: LoaderFunctionArgs) {
@@ -104,11 +99,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
                     const transformedOutcomes = outcomes.map((name: string, i: number) => ({
                         id: `${m.id}-${i}`,
-                        name,
+                        name: name.trim() || `Outcome ${i + 1}`,
                         price: Number(prices[i] || 0),
                         volume: 0,
                         clobTokenId: clobTokenIds[i] || null,
-                        percentChange: generateStableChange(`${m.id}-${i}`)
+                        percentChange: getPriceChange(m)
                     }));
 
                     return {
@@ -125,7 +120,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
                         clobTokenIds: clobTokenIds.filter((id: string) => !!id),
                         resolutionSource: m.resolutionSource,
                         rules: m.rules,
-                        percentChange: generateStableChange(m.id)
+                        percentChange: getPriceChange(m)
                     };
                 });
         } else {
@@ -148,11 +143,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
                         return {
                             id: market.id || `${event.id}-${index}`,
-                            name: market.groupItemTitle || market.title || mapOutcomes[targetIndex] || `Outcome ${index + 1}`,
+                            name: (market.groupItemTitle || market.title || mapOutcomes[targetIndex] || '').trim() || `Outcome ${index + 1}`,
                             price: Number(mapPrices[targetIndex] || 0),
                             volume: Number(market.volume) || 0,
                             clobTokenId: clobTokenIds[targetIndex] || null,
-                            percentChange: generateStableChange(market.id || `${event.id}-${index}`)
+                            percentChange: getPriceChange(market)
                         };
                     });
                     const calcVol = validMarkets.reduce((acc: number, m: any) => acc + (Number(m.volume) || 0), 0);
@@ -165,11 +160,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
                     transformedOutcomes = outcomes.map((outcome: string, index: number) => ({
                         id: `${mainMarket?.id}-${index}`,
-                        name: outcome,
+                        name: (outcome || '').trim() || `Outcome ${index + 1}`,
                         price: Number(outcomePrices[index] || 0),
                         volume: 0,
                         clobTokenId: clobTokenIds[index] || null,
-                        percentChange: generateStableChange(`${mainMarket?.id}-${index}`)
+                        percentChange: getPriceChange(mainMarket || { oneDayPriceChange: 0 })
                     }));
                     totalVolume = totalVolume || Number(mainMarket?.volume) || 0;
                 }
@@ -191,7 +186,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
                     clobTokenIds: allClobTokenIds,
                     resolutionSource: event.resolutionSource,
                     rules: event.rules,
-                    percentChange: generateStableChange(event.id)
+                    percentChange: getPriceChange(event.markets?.[0] || event),
                 };
             });
         }
