@@ -1,42 +1,51 @@
 @import "tailwindcss";
 
 @theme {
-    --font-sans: 'Inter', sans-serif;
+    --font-sans: 'Inter', 'Outfit', sans-serif;
 
-    --color-background: #15191d;
+    --color-background: #0d0e12;
     --color-foreground: hsl(210 40% 98%);
 
-    --color-card: hsl(222.2 84% 4.9%);
+    --color-card: #16171d;
     --color-card-foreground: hsl(210 40% 98%);
 
-    --color-popover: hsl(222.2 84% 4.9%);
+    --color-popover: #16171d;
     --color-popover-foreground: hsl(210 40% 98%);
 
-    --color-primary: hsl(210 40% 98%);
-    --color-primary-foreground: hsl(222.2 47.4% 11.2%);
+    --color-primary: #7c3aed;
+    --color-primary-foreground: #ffffff;
 
-    --color-secondary: hsl(217.2 32.6% 17.5%);
-    --color-secondary-foreground: hsl(210 40% 98%);
+    --color-secondary: #6366f1;
+    --color-secondary-foreground: #ffffff;
 
-    --color-muted: hsl(217.2 32.6% 17.5%);
-    --color-muted-foreground: hsl(215 20.2% 65.1%);
+    --color-muted: #24262f;
+    --color-muted-foreground: #94a3b8;
 
-    --color-accent: hsl(217.2 32.6% 17.5%);
-    --color-accent-foreground: hsl(210 40% 98%);
+    --color-accent: #a855f7;
+    --color-accent-foreground: #ffffff;
 
-    --color-destructive: hsl(0 62.8% 30.6%);
-    --color-destructive-foreground: hsl(210 40% 98%);
+    --color-success: #10b981;
+    --color-destructive: #ef4444;
+    --color-warning: #f59e0b;
 
-    --color-border: hsl(217.2 32.6% 17.5%);
-    --color-input: hsl(217.2 32.6% 17.5%);
-    --color-ring: hsl(212.7 26.8% 83.9%);
+    --color-border: #24262f;
+    --color-input: #1e2028;
+    --color-ring: #7c3aed;
 
-    --radius-lg: 0.5rem;
-    --radius-md: calc(0.5rem - 2px);
-    --radius-sm: calc(0.5rem - 4px);
+    --radius-lg: 0.75rem;
+    --radius-md: 0.5rem;
+    --radius-sm: 0.25rem;
 
     --animate-accordion-down: accordion-down 0.2s ease-out;
     --animate-accordion-up: accordion-up 0.2s ease-out;
+    --animate-pulse-slow: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+
+    /* Custom SURGE Colors */
+    --color-surge-purple: #7c3aed;
+    --color-surge-blue: #6366f1;
+    --color-surge-green: #10b981;
+    --color-surge-red: #ef4444;
+    --color-surge-gold: #f59e0b;
 
     @keyframes accordion-down {
         from {
@@ -57,27 +66,51 @@
             height: 0
         }
     }
+
+    @keyframes scale-bounce {
+        0% {
+            opacity: 0;
+            transform: scale(0.95) translateY(-10px);
+        }
+
+        70% {
+            opacity: 1;
+            transform: scale(1.02) translateY(2px);
+        }
+
+        100% {
+            opacity: 1;
+            transform: scale(1) translateY(0);
+        }
+    }
+
+    --animate-bounce-in: scale-bounce 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
+
 
 /* Base styles */
 @layer base {
     * {
-        @apply border-border;
+        border-color: var(--color-border);
     }
 
     body {
-        @apply bg-background text-foreground;
+        background-color: var(--color-background);
+        color: var(--color-foreground);
     }
 }
 
 /* Utility: hide scrollbar but keep scroll functionality */
 @layer utilities {
     .no-scrollbar {
-        scrollbar-width: none; /* Firefox */
-        -ms-overflow-style: none; /* IE/Edge */
+        scrollbar-width: none;
+        /* Firefox */
+        -ms-overflow-style: none;
+        /* IE/Edge */
     }
 
     .no-scrollbar::-webkit-scrollbar {
-        display: none; /* Chrome, Safari, Opera */
+        display: none;
+        /* Chrome, Safari, Opera */
     }
 }

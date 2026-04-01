@@ -11,6 +11,7 @@ export interface Market {
     clobTokenIds?: string[];
     resolutionSource?: string;
     rules?: string;
+    percentChange?: number;
 }
 
 export interface Outcome {
@@ -20,6 +21,7 @@ export interface Outcome {
     volume: number;
     image?: string;
     clobTokenId?: string; // CLOB token ID for live price fetching
+    percentChange?: number;
 }
 
 export interface MarketFilter {

@@ -1,195 +1,119 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
-import { getCategories } from '~/services/api/markets';
-import { Link, useNavigate, useLocation } from 'react-router';
-import { Info, Menu, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useState, useRef, useEffect, useCallback } from 'react';
-import { Button } from '~/components/ui/button';
-import { SearchBar } from './search-bar';
-import { LoginModal } from '~/components/auth/login-modal';
-import { useStore } from '~/stores/useStore';
-import { WalletButton } from '~/components/wallet/wallet-button';
+import { Link, useLocation } from 'react-router';
+import { LayoutGrid, Briefcase, Bell } from 'lucide-react';
+import { useState, useEffect } from 'react';
 import { useAccount } from 'wagmi';
-import { OnboardingModal } from '~/components/auth/onboarding-modal';
+import { useConnectModal } from '@rainbow-me/rainbowkit';
+import { Button } from '~/components/ui/button';
+import { useStore } from '~/stores/useStore';
+import { WalletPill } from './wallet-pill';
+import { SearchBar } from './search-bar';
+import { UserDropdown } from './user-dropdown';
+import { cn } from '~/utils/utils';
 
 export function Navbar() {
-    const { filter, setFilter, user, logout } = useStore();
-    const { isConnected: wagmiConnected } = useAccount();
-    const [isAuthOpen, setIsAuthOpen] = useState(false);
-    const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+    const { user, filter, setFilter } = useStore();
+    const { isConnected } = useAccount();
+    const { openConnectModal } = useConnectModal();
     const [mounted, setMounted] = useState(false);
+    const location = useLocation();
 
     useEffect(() => {
         setMounted(true);
     }, []);
 
-    const isConnected = mounted ? wagmiConnected : false;
-    const navigate = useNavigate();
-    const location = useLocation();
-    const scrollRef = useRef<HTMLDivElement>(null);
-    const [canScrollLeft, setCanScrollLeft] = useState(false);
-    const [canScrollRight, setCanScrollRight] = useState(false);
-
-    const { data: categories } = useQuery({
-        queryKey: ['categories'],
-        queryFn: getCategories,
-        staleTime: 1000 * 60 * 30, // 30 mins
-    });
-
-    const updateScrollState = useCallback(() => {
-        const el = scrollRef.current;
-        if (!el) return;
-        setCanScrollLeft(el.scrollLeft > 4);
-        setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-    }, []);
-
-    useEffect(() => {
-        const el = scrollRef.current;
-        if (!el) return;
-        updateScrollState();
-        el.addEventListener('scroll', updateScrollState, { passive: true });
-        const ro = new ResizeObserver(updateScrollState);
-        ro.observe(el);
-        return () => {
-            el.removeEventListener('scroll', updateScrollState);
-            ro.disconnect();
-        };
-    }, [categories, updateScrollState]);
-
-    const scrollBy = (dir: 'left' | 'right') => {
-        scrollRef.current?.scrollBy({ left: dir === 'right' ? 200 : -200, behavior: 'smooth' });
-    };
-
-    // When category is clicked: set filter + navigate to home if not already there
-    const handleCategoryClick = (slug: string) => {
-        setFilter('category', slug);
-        if (location.pathname !== '/') {
-            navigate('/');
-        }
-    };
+    const activeTab = location.pathname === '/portfolio' ? 'portfolio' : 'polls';
 
     return (
-        <>
-            <header className="sticky top-0 z-50 w-full border-b border-border/40 bg-[#121418]">
-                {/* Top Row: Logo, Search, Auth */}
-                <div className="container max-w-screen-xl mx-auto flex h-14 items-center px-4 md:px-6 lg:px-8 gap-4">
-                    <Link to="/" className="flex items-center gap-3 mr-4 hover:opacity-90 transition-opacity">
-                        <div className="flex items-center justify-center w-[36px] h-[36px] rounded-[10px] bg-blue-500 text-white font-bold text-xl leading-none">
-                            S
-                        </div>
-                        <span className="text-[22px] font-black tracking-[0.02em] text-foreground uppercase">
-                            SURGE
-                        </span>
-                    </Link>
+        <header className="sticky top-0 z-50 w-full border-b border-border/30 bg-[#0d0e12] backdrop-blur-md">
+            <div className="container max-w-screen-xl mx-auto flex h-16 items-center px-4 md:px-6 lg:px-8 gap-8">
 
-                    <SearchBar />
-
-                    <div className="flex items-center gap-4 ml-auto text-[14px] font-medium text-muted-foreground">
-                        {(!isConnected && !user.email) && (
-                            <button 
-                                onClick={() => setIsOnboardingOpen(true)}
-                                className="flex items-center gap-1.5 hover:text-foreground transition-colors hidden md:flex text-blue-500 hover:text-blue-400"
-                            >
-                                <Info className="w-4 h-4" />
-                                How it works
-                            </button>
-                        )}
-
-                        {(!isConnected && !user.email) && (
-                            <div className="h-4 w-[1px] bg-border/40 mx-2 hidden md:block"></div>
-                        )}
-
-                        <div className="flex items-center gap-3">
-                            <WalletButton />
-                            {(!isConnected && !user.email) && (
-                                <>
-                                    <div className="h-4 w-[1px] bg-border/40 mx-1 hidden md:block"></div>
-                                    <Button onClick={() => setIsAuthOpen(true)} variant="ghost" className="text-foreground hover:bg-transparent hover:text-blue-500 transition-colors px-2 h-auto text-[14px] font-medium">Log In</Button>
-                                    <Button onClick={() => setIsAuthOpen(true)} size="sm" className="bg-blue-600 hover:bg-blue-700 text-white rounded-[6px] h-9 px-5 text-[14px] font-semibold transition-colors">Sign Up</Button>
-                                </>
-                            )}
-                            {user.email && (
-                                <div className="flex items-center gap-3">
-                                    <span className="text-foreground font-semibold">{user.email}</span>
-                                    <Button onClick={logout} variant="outline" size="sm" className="h-8 px-3 text-[12px] border-[#2a2d35] hover:bg-[#1c1f26]">Log Out</Button>
-                                </div>
-                            )}
-                        </div>
-
-                        <Button variant="ghost" size="icon" className="md:hidden">
-                            <Menu className="w-5 h-5" />
-                        </Button>
-                        <Button variant="ghost" size="icon" className="hidden md:flex text-muted-foreground hover:text-foreground">
-                            <Menu className="w-5 h-5" />
-                        </Button>
+                {/* Logo Section */}
+                <Link to="/" className="flex items-center gap-2 group">
+                    <div className="relative flex items-center justify-center w-10 h-10 rounded-xl overflow-hidden shadow-lg shadow-surge-purple/10 transition-transform group-hover:scale-105">
+                        <img
+                            src="/favicon.png"
+                            alt="Surge Logo"
+                            className="w-full h-full object-cover"
+                        />
+                        <div className="absolute inset-0 rounded-xl animate-pulse-slow bg-surge-purple/5 blur-sm" />
                     </div>
-                </div>
+                    <span className="text-[20px] font-black tracking-tight text-foreground uppercase">
+                        SURGE
+                    </span>
+                </Link>
 
-                {/* Bottom Row: Categories with scroll arrows */}
-                <div className="border-t border-border/30">
-                    <div className="container max-w-screen-xl mx-auto relative">
-                        {/* Left fade + arrow — inside container bounds */}
-                        {canScrollLeft && (
-                            <button
-                                onClick={() => scrollBy('left')}
-                                className="absolute left-0 top-0 h-full z-10 flex items-center pl-1 pr-4 bg-gradient-to-r from-[#121418] via-[#121418]/80 to-transparent"
-                                aria-label="Scroll categories left"
-                            >
-                                <ChevronLeft className="w-4 h-4 text-muted-foreground hover:text-foreground transition-colors" />
-                            </button>
-                        )}
-
-                        {/* Right fade + arrow — inside container bounds */}
-                        {canScrollRight && (
-                            <button
-                                onClick={() => scrollBy('right')}
-                                className="absolute right-0 top-0 h-full z-10 flex items-center pr-1 pl-4 bg-gradient-to-l from-[#121418] via-[#121418]/80 to-transparent"
-                                aria-label="Scroll categories right"
-                            >
-                                <ChevronRight className="w-4 h-4 text-muted-foreground hover:text-foreground transition-colors" />
-                            </button>
-                        )}
-
-                        <div
-                            ref={scrollRef}
-                            className="flex items-center h-10 px-4 md:px-6 lg:px-8 overflow-x-auto no-scrollbar gap-1 text-[13px] text-muted-foreground font-medium"
+                {/* Navigation Tabs */}
+                <nav className="flex items-center gap-1 bg-[#1a1c22] border border-border/50 rounded-xl p-1">
+                    <Link to="/">
+                        <Button
+                            variant={activeTab === 'polls' ? 'default' : 'ghost'}
+                            size="sm"
+                            className={cn(
+                                "rounded-lg gap-2 h-9 px-4 text-[13px] font-bold transition-all",
+                                activeTab === 'polls' ? "bg-[#312e81]/30 text-surge-blue border border-surge-blue/20" : "text-muted-foreground hover:text-foreground"
+                            )}
                         >
-                            {(categories && categories.length > 0) ? (
-                                categories.map((cat) => {
-                                    const isActive = filter.category === cat.slug;
-                                    const isTrending = cat.slug === '';
-                                    const isActuallyActive = (isActive && !isTrending) || (!filter.category && isTrending);
-                                    return (
-                                        <button
-                                            key={cat.slug || 'trending'}
-                                            onClick={() => handleCategoryClick(cat.slug)}
-                                            className={`flex items-center px-4 py-1 rounded-full whitespace-nowrap transition-colors ${isActuallyActive
-                                                ? 'bg-blue-500 text-white font-semibold'
-                                                : 'hover:text-foreground'
-                                                }`}
-                                        >
-                                            {cat.label}
-                                        </button>
-                                    );
-                                })
-                            ) : (
-                                <div className="animate-pulse flex gap-6">
-                                    {[...Array(12)].map((_, i) => (
-                                        <div key={i} className="h-4 bg-border/40 rounded w-16"></div>
-                                    ))}
-                                </div>
+                            <LayoutGrid className="w-4 h-4" />
+                            Polls
+                            <div className="w-1.5 h-1.5 rounded-full bg-surge-red shadow-sm shadow-surge-red/40" />
+                        </Button>
+                    </Link>
+                    <Link to="/portfolio">
+                        <Button
+                            variant={activeTab === 'portfolio' ? 'default' : 'ghost'}
+                            size="sm"
+                            className={cn(
+                                "rounded-lg gap-2 h-9 px-4 text-[13px] font-bold transition-all",
+                                activeTab === 'portfolio' ? "bg-[#312e81]/30 text-surge-blue border border-surge-blue/20" : "text-muted-foreground hover:text-foreground"
                             )}
-                        </div>
-                    </div>
+                        >
+                            <Briefcase className="w-4 h-4" />
+                            Portfolio
+                        </Button>
+                    </Link>
+                </nav>
+
+                {/* Search Bar - Integrated styling */}
+                <div className="flex-1 max-w-lg hidden lg:block">
+                    <SearchBar />
                 </div>
-            </header>
-            <LoginModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
-            <OnboardingModal 
-                isOpen={isOnboardingOpen} 
-                onClose={() => setIsOnboardingOpen(false)} 
-                onComplete={() => setIsOnboardingOpen(false)} 
-            />
-        </>
+
+                {/* Right Actions - Logic for Login/Signup Transition */}
+                <div className="flex items-center gap-3 ml-auto">
+                    {mounted && isConnected ? (
+                        <>
+                            <WalletPill />
+
+                            <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground relative">
+                                <Bell className="w-5 h-5" />
+                                <div className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-surge-red" />
+                            </Button>
+
+                            <UserDropdown />
+                        </>
+                    ) : mounted ? (
+                        <div className="flex items-center gap-2">
+                            <Button
+                                variant="ghost"
+                                className="text-foreground font-bold hover:bg-white/5 h-10 px-4"
+                                onClick={openConnectModal}
+                            >
+                                Log in
+                            </Button>
+                            <Button
+                                className="bg-surge-purple hover:bg-surge-purple/90 text-white rounded-lg h-10 px-6 font-bold shadow-lg shadow-surge-purple/20 transition-all"
+                                onClick={openConnectModal}
+                            >
+                                Sign up
+                            </Button>
+                        </div>
+                    ) : (
+                        <div className="h-10 w-24 bg-muted/20 animate-pulse rounded-lg" />
+                    )}
+                </div>
+            </div>
+        </header>
     );
 }

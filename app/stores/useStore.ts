@@ -22,6 +22,9 @@ interface AppState {
         } | null;
         isTermsAccepted: boolean;
     };
+    recentSearches: any[];
+    addRecentSearch: (item: any) => void;
+    removeRecentSearch: (id: string) => void;
     setFilter: (key: keyof AppState['filter'], value: string | null) => void;
     login: (email: string) => void;
     logout: () => void;
@@ -52,6 +55,18 @@ export const useStore = create<AppState>()(
                 apiKeys: null,
                 isTermsAccepted: false,
             },
+            recentSearches: [],
+            addRecentSearch: (item) =>
+                set((state) => {
+                    const filtered = state.recentSearches.filter((s) => s.id !== item.id);
+                    return {
+                        recentSearches: [item, ...filtered].slice(0, 5),
+                    };
+                }),
+            removeRecentSearch: (id) =>
+                set((state) => ({
+                    recentSearches: state.recentSearches.filter((s) => s.id !== id),
+                })),
             setFilter: (key, value) =>
                 set((state) => ({
                     filter: { ...state.filter, [key]: value },
@@ -86,7 +101,10 @@ export const useStore = create<AppState>()(
         }),
         {
             name: 'polymarket-trading-storage',
-            partialize: (state) => ({ trading: state.trading }), // Only persist trading state
+            partialize: (state) => ({
+                trading: state.trading,
+                recentSearches: state.recentSearches
+            }), // Persist trading and search history
         }
     )
 );
