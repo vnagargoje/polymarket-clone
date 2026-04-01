@@ -7,7 +7,8 @@ import { Button } from '~/components/ui/button';
 import { Card } from '~/components/ui/card';
 import { Skeleton } from '~/components/ui/skeleton';
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert';
-import { AlertCircle, TrendingUp, Clock, ChevronDown, Info } from 'lucide-react';
+import { AlertCircle, TrendingUp, Clock, ChevronDown, Info, Activity as ActivityIcon } from 'lucide-react';
+import { cn } from '~/utils/utils';
 import { AnimatePresence, motion } from 'framer-motion';
 import { MarketChart } from '~/components/market/market-chart';
 import { MultiOutcomeChart, OUTCOME_COLORS, IntervalBar } from '~/components/market/multi-outcome-chart';
@@ -19,6 +20,7 @@ import { EnableTradingModal } from '~/components/Modals/EnableTradingModal';
 import { TermsModal } from '~/components/Modals/TermsModal';
 import { toast } from '~/hooks/use-toast';
 import { CategoryBar } from '~/components/layout/category-bar';
+import { CommentSection } from '~/components/market/comment-section';
 
 export default function MarketPage() {
     const { id } = useParams<{ id: string }>();
@@ -405,264 +407,333 @@ export default function MarketPage() {
                                 )}
                             </div>
                         </div>
-                        {/* Outcomes List (Moved to Left) */}
-                        <div className="space-y-3">
+                        {/* Outcomes List (Figma Replacement) */}
+                        <div className="rounded-2xl border border-white/5 bg-[#16171d] overflow-hidden shadow-2xl relative">
+                            {/* Table Header */}
+                            <div className="px-6 py-4 border-b border-white/5 flex items-center justify-between text-[11px] font-black uppercase tracking-[0.15em] text-muted-foreground/60">
+                                <span>Option</span>
+                                <span className="mr-[220px]">Probability</span>
+                            </div>
+
                             {outcomesWithLivePrices && outcomesWithLivePrices.length > 0 ? (
-                                outcomesWithLivePrices
-                                    .filter((outcome) => {
-                                        const isBinary = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
-                                        if (isBinary && outcome.name === 'No') return false;
-                                        if (outcome.name.startsWith('Person ')) return false;
-                                        if (outcome.name === 'Other') return false;
-                                        return true;
-                                    })
-                                    .sort((a, b) => (b.price || 0) - (a.price || 0)) // Sort by price (highest first)
-                                    .map((outcome) => {
-                                        const isSelected = outcome.id === activeOutcome?.id;
-                                        const originalOutcome = outcomes?.find(o => o.id === outcome.id);
-                                        const currentPrice = outcome.price || 0;
-                                        const originalPrice = originalOutcome?.price || currentPrice;
-                                        const priceChange = currentPrice - originalPrice;
-                                        const priceChangePercent = originalPrice > 0 ? (priceChange / originalPrice) * 100 : 0;
-                                        const isBinaryYes = outcomes?.length === 2 && outcome.name === 'Yes';
-                                        const displayName = isBinaryYes ? market?.title || 'Yes' : outcome.name;
+                                <div className="divide-y divide-white/5">
+                                    {outcomesWithLivePrices
+                                        .filter((outcome) => {
+                                            const isBinary = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+                                            if (isBinary && outcome.name === 'No') return false;
+                                            if (outcome.name.startsWith('Person ')) return false;
+                                            if (outcome.name === 'Other') return false;
+                                            return true;
+                                        })
+                                        .sort((a, b) => (b.price || 0) - (a.price || 0)) // Sort by price (highest first)
+                                        .map((outcome) => {
+                                            const isSelected = outcome.id === activeOutcome?.id;
+                                            const originalOutcome = outcomes?.find(o => o.id === outcome.id);
+                                            const currentPrice = outcome.price || 0;
+                                            const originalPrice = originalOutcome?.price || currentPrice;
+                                            const priceChange = currentPrice - originalPrice;
+                                            const priceChangePercent = originalPrice > 0 ? (priceChange / originalPrice) * 100 : 0;
+                                            const isBinaryYes = outcomes?.length === 2 && outcome.name === 'Yes';
+                                            const displayName = isBinaryYes ? market?.title || 'Yes' : outcome.name;
 
-                                        return (
-                                            <React.Fragment key={outcome.id}>
-                                                <div
-                                                    onClick={() => {
-                                                        // Toggle: same outcome collapses, different opens new
-                                                        if (orderBookOutcomeId === outcome.id) {
-                                                            setOrderBookOutcomeId(null);
-                                                        } else {
-                                                            setOrderBookOutcomeId(outcome.id);
-                                                            setSelectedOutcomeId(outcome.id);
-                                                        }
-                                                    }}
-                                                    className={`flex items-center justify-between py-[14px] border-b border-[#2D2D2D] transition-colors cursor-pointer group ${isSelected ? 'bg-[#2a2e33]/50' : 'hover:bg-[#2a2e33]/30'}`}
-                                                >
-                                                    {/* Left: Name + Volume */}
-                                                    <div className="flex-1 min-w-0 pl-1 flex items-center gap-3">
-                                                        {outcome.image ? (
-                                                            <div className="w-10 h-10 bg-white overflow-hidden rounded-md flex items-center justify-center relative shrink-0">
-                                                                <img src={outcome.image} alt={displayName} className="w-full h-full object-cover" />
-                                                            </div>
-                                                        ) : (
-                                                            <div className="w-10 h-10 rounded-md bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-white text-[13px] font-bold flex-shrink-0">
-                                                                {displayName.substring(0, 1).toUpperCase()}
-                                                            </div>
+                                            return (
+                                                <React.Fragment key={outcome.id}>
+                                                    <div
+                                                        onClick={() => {
+                                                            // Toggle: same outcome collapses, different opens new
+                                                            if (orderBookOutcomeId === outcome.id) {
+                                                                setOrderBookOutcomeId(null);
+                                                            } else {
+                                                                setOrderBookOutcomeId(outcome.id);
+                                                                setSelectedOutcomeId(outcome.id);
+                                                            }
+                                                        }}
+                                                        className={cn(
+                                                            "relative px-6 py-5 transition-all duration-300 cursor-pointer group",
+                                                            isSelected ? "bg-white/[0.04]" : "hover:bg-white/[0.02]"
                                                         )}
-                                                        <div>
-                                                            <div className="font-bold text-[16px] text-[#e1e4e8] mb-0.5 max-w-[280px] truncate" title={displayName}>{displayName}</div>
-                                                            <div className="text-[13px] font-medium text-[#6e747e]">
-                                                                ${(originalOutcome?.volume || 0).toLocaleString()} Vol.
-                                                            </div>
-                                                        </div>
-                                                    </div>
+                                                    >
+                                                        {/* Active Left Border Indicator */}
+                                                        {isSelected && (
+                                                            <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-surge-purple shadow-[0_0_15px_rgba(147,51,234,0.5)]" />
+                                                        )}
 
-                                                    {/* Center: Percentage + Change Inline */}
-                                                    <div className="flex items-center justify-end w-[90px] shrink-0 mr-8">
-                                                        <div className="flex items-center justify-end gap-2">
-                                                            <div className={`text-[28px] font-bold ${Math.round(currentPrice * 100) === 0 && currentPrice > 0 ? 'text-[#8d949e]' : 'text-[#e1e4e8]'}`}>
-                                                                {Math.round(currentPrice * 100) === 0 && currentPrice > 0 ? '<1%' : `${Math.round(currentPrice * 100)}%`}
-                                                            </div>
-                                                            {priceChangePercent !== 0 && (
-                                                                <div className={`text-[12px] font-bold flex items-center ${priceChangePercent > 0 ? 'text-[#3b9f62]' : 'text-[#e2293f]'}`}>
-                                                                    <span className="text-[9px] mr-0.5 leading-none">{priceChangePercent > 0 ? '▲' : '▼'}</span>
-                                                                    {Math.abs(priceChangePercent).toFixed(0)}%
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    </div>
-
-                                                    {/* Right: Buy/Sell Buttons */}
-                                                    <div className="flex gap-2 pr-2 shrink-0">
-                                                        {(() => {
-                                                            const isYesActive = isSelected && side === 'YES';
-                                                            const isNoActive = isSelected && side === 'NO';
-
-                                                            const yesBaseClass = "font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px] transition-colors";
-                                                            const noBaseClass = "font-bold rounded-[6px] h-[36px] w-[114px] px-0 border-0 flex items-center justify-center text-[13px] transition-colors";
-
-                                                            const yesClass = isYesActive
-                                                                ? "bg-[#3b9f62] hover:bg-[#348c56] text-white"
-                                                                : "bg-[#3b9f62]/15 hover:bg-[#3b9f62]/25 text-[#3b9f62]";
-
-                                                            const noClass = isNoActive
-                                                                ? "bg-[#e2293f] hover:bg-[#c22033] text-white"
-                                                                : "bg-[#e2293f]/15 hover:bg-[#e2293f]/25 text-[#e2293f]";
-
-                                                            return tradeType === 'BUY' ? (
-                                                                <>
-                                                                    <Button
-                                                                        size="sm"
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            setSelectedOutcomeId(outcome.id);
-                                                                            setOrderBookOutcomeId(outcome.id);
-                                                                            setSide('YES');
-                                                                            setTradeType('BUY');
-                                                                            setLimitPrice(currentPrice.toFixed(3));
-                                                                        }}
-                                                                        className={`${yesBaseClass} ${yesClass}`}
-                                                                    >
-                                                                        Buy Yes {Number((currentPrice * 100).toFixed(1))}¢
-                                                                    </Button>
-                                                                    <Button
-                                                                        size="sm"
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            setSelectedOutcomeId(outcome.id);
-                                                                            setOrderBookOutcomeId(outcome.id);
-                                                                            setSide('NO');
-                                                                            setTradeType('BUY');
-                                                                            setLimitPrice((1 - currentPrice).toFixed(3));
-                                                                        }}
-                                                                        className={`${noBaseClass} ${noClass}`}
-                                                                    >
-                                                                        Buy No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
-                                                                    </Button>
-                                                                </>
-                                                            ) : (
-                                                                <>
-                                                                    <Button
-                                                                        size="sm"
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            setSelectedOutcomeId(outcome.id);
-                                                                            setOrderBookOutcomeId(outcome.id);
-                                                                            setSide('YES');
-                                                                            setTradeType('SELL');
-                                                                            setLimitPrice(currentPrice.toFixed(3));
-                                                                        }}
-                                                                        className={`${yesBaseClass} ${yesClass}`}
-                                                                    >
-                                                                        Sell Yes {Number((currentPrice * 100).toFixed(1))}¢
-                                                                    </Button>
-                                                                    <Button
-                                                                        size="sm"
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            setSelectedOutcomeId(outcome.id);
-                                                                            setOrderBookOutcomeId(outcome.id);
-                                                                            setSide('NO');
-                                                                            setTradeType('SELL');
-                                                                            setLimitPrice((1 - currentPrice).toFixed(3));
-                                                                        }}
-                                                                        className={`${noBaseClass} ${noClass}`}
-                                                                    >
-                                                                        Sell No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
-                                                                    </Button>
-                                                                </>
-                                                            );
-                                                        })()}
-                                                    </div>
-                                                </div>
-
-                                                {/* ── Inline Accordion Order Book ── */}
-                                                <AnimatePresence initial={false}>
-                                                    {orderBookOutcomeId === outcome.id && outcome.clobTokenId && (
-                                                        <motion.div
-                                                            key={`ob-${outcome.id}`}
-                                                            initial={{ height: 0, opacity: 0 }}
-                                                            animate={{ height: 'auto', opacity: 1 }}
-                                                            exit={{ height: 0, opacity: 0 }}
-                                                            transition={{ duration: 0.22, ease: 'easeInOut' }}
-                                                            className="overflow-hidden"
-                                                        >
-                                                            <div className="border-b border-[#2D2D2D] bg-[#15191d]">
-                                                                {/* Tabs row and Segmented Toggle */}
-                                                                <div className="flex items-center justify-between border-b border-[#2D2D2D] px-4">
-                                                                    <div className="flex items-center">
-                                                                        {(['orderbook', 'graph', 'resolution'] as const).map(tab => (
-                                                                            <button
-                                                                                key={tab}
-                                                                                onClick={(e) => { e.stopPropagation(); setActiveTab(tab); }}
-                                                                                className={`py-3 mr-6 text-[13px] font-bold border-b-2 transition-colors ${activeTab === tab
-                                                                                    ? 'border-white text-white'
-                                                                                    : 'border-transparent text-[#6e747e] hover:text-[#c4c7cc]'
-                                                                                    }`}
-                                                                            >
-                                                                                {tab === 'orderbook' ? 'Order Book' : tab.charAt(0).toUpperCase() + tab.slice(1)}
-                                                                            </button>
-                                                                        ))}
+                                                        <div className="flex items-center justify-between">
+                                                            {/* Left: Image + Name + Volume (Option Column) */}
+                                                            <div className="flex items-center gap-4 flex-1 min-w-0">
+                                                                {outcome.image ? (
+                                                                    <div className="w-10 h-10 bg-white/5 rounded-xl overflow-hidden shrink-0 shadow-lg border border-white/5">
+                                                                        <img src={outcome.image} alt={displayName} className="w-full h-full object-cover" />
                                                                     </div>
+                                                                ) : (
+                                                                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-surge-purple/20 to-surge-blue/20 flex items-center justify-center text-surge-purple text-[13px] font-black shrink-0 border border-surge-purple/20 shadow-inner">
+                                                                        {displayName.substring(0, 1).toUpperCase()}
+                                                                    </div>
+                                                                )}
+                                                                <div className="min-w-0">
+                                                                    <div className="font-semibold text-[16px] text-foreground tracking-tight truncate leading-tight mb-1 group-hover:text-white transition-colors">
+                                                                        {displayName}
+                                                                    </div>
+                                                                    <div className="text-[12px] text-muted-foreground/60 tracking-wider">
+                                                                        ${(originalOutcome?.volume || 0).toLocaleString()} VOL.
+                                                                    </div>
+                                                                </div>
+                                                            </div>
 
-                                                                    {/* YES / NO Pill Toggle */}
-                                                                    {activeTab === 'orderbook' && (
-                                                                        <div
-                                                                            className="flex items-center p-1 rounded-md border border-white/5 bg-[rgba(255,255,255,0.04)]"
-                                                                            onClick={e => e.stopPropagation()}
-                                                                        >
-                                                                            <button
-                                                                                onClick={() => setOrderBookSide('YES')}
-                                                                                className={`text-[12px] font-bold px-4 py-[2px] rounded-md transition-colors ${orderBookSide === 'YES'
-                                                                                    ? 'bg-[#1f7a4f] text-white'
-                                                                                    : 'bg-transparent text-[#6e747e] hover:text-[#c4c7cc]'
-                                                                                    }`}
-                                                                            >
-                                                                                YES
-                                                                            </button>
-                                                                            <button
-                                                                                onClick={() => setOrderBookSide('NO')}
-                                                                                className={`text-[12px] font-bold px-4 py-[2px] rounded-md transition-colors ${orderBookSide === 'NO'
-                                                                                    ? 'bg-[#e2293f] text-white'
-                                                                                    : 'bg-transparent text-[#6e747e] hover:text-[#c4c7cc]'
-                                                                                    }`}
-                                                                            >
-                                                                                NO
-                                                                            </button>
-                                                                        </div>
-                                                                    )}
+                                                            {/* Right Section: Probability + Buy Buttons */}
+                                                            <div className="flex items-center gap-12">
+                                                                {/* Probability Column */}
+                                                                <div className="w-[124px]">
+                                                                    <div className="flex items-baseline justify-between mb-0.5">
+                                                                        <span className="text-[24px] font-black text-foreground tracking-tighter">
+                                                                            {Math.round(currentPrice * 100)}%
+                                                                        </span>
+                                                                        {priceChangePercent !== 0 && (
+                                                                            <div className={cn(
+                                                                                "flex items-center gap-0.5 text-[11px] font-black bg-white/[0.03] px-1.5 py-0.5 rounded ml-2",
+                                                                                priceChangePercent > 0 ? "text-surge-green" : "text-surge-red"
+                                                                            )}>
+                                                                                <span className="text-[9px]">{priceChangePercent > 0 ? '▲' : '▼'}</span>
+                                                                                {Math.abs(priceChangePercent).toFixed(0)}%
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                    {/* Horizontal Progress Bar (Figma) */}
+                                                                    <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden flex shadow-inner">
+                                                                        <motion.div
+                                                                            initial={{ width: 0 }}
+                                                                            animate={{ width: `${currentPrice * 100}%` }}
+                                                                            transition={{ duration: 1, ease: "easeOut" }}
+                                                                            className="h-full bg-surge-purple rounded-full shadow-[0_0_8px_rgba(147,51,234,0.3)]"
+                                                                        />
+                                                                    </div>
                                                                 </div>
 
-                                                                {/* Tab content */}
-                                                                <div className="px-4 py-3" onClick={e => e.stopPropagation()}>
-                                                                    {activeTab === 'orderbook' && (
-                                                                        <OrderBook
-                                                                            tokenId={outcome.clobTokenId}
-                                                                            side={orderBookSide}
-                                                                        />
-                                                                    )}
-                                                                    {activeTab === 'graph' && (
-                                                                        <div className="py-2" onClick={e => e.stopPropagation()}>
-                                                                            <MarketChart
-                                                                                tokenId={outcome.clobTokenId}
-                                                                                currentPrice={outcome.price}
-                                                                                color="#2563EB"
-                                                                            />
+                                                                {/* Buy Buttons */}
+                                                                <div className="flex gap-2.5 shrink-0">
+                                                                    {(() => {
+                                                                        const isYesActive = isSelected && side === 'YES';
+                                                                        const isNoActive = isSelected && side === 'NO';
+
+                                                                        const commonBtn = "h-11 w-[124px] rounded-xl text-[13px] tracking-wider transition-all duration-300 border flex items-center justify-center";
+
+                                                                        return tradeType === 'BUY' ? (
+                                                                            <>
+                                                                                <Button
+                                                                                    size="sm"
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        setSelectedOutcomeId(outcome.id);
+                                                                                        setOrderBookOutcomeId(outcome.id);
+                                                                                        setSide('YES');
+                                                                                        setTradeType('BUY');
+                                                                                        setLimitPrice(currentPrice.toFixed(3));
+                                                                                    }}
+                                                                                    className={cn(
+                                                                                        commonBtn,
+                                                                                        isYesActive
+                                                                                            ? "bg-surge-green border-surge-green text-[#031A0B] shadow-[0_0_20px_rgba(59,159,98,0.4)]"
+                                                                                            : "bg-surge-green/10 border-surge-green/20 text-surge-green hover:bg-surge-green/20"
+                                                                                    )}
+                                                                                >
+                                                                                    Buy Yes {Number((currentPrice * 100).toFixed(1))}¢
+                                                                                </Button>
+                                                                                <Button
+                                                                                    size="sm"
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        setSelectedOutcomeId(outcome.id);
+                                                                                        setOrderBookOutcomeId(outcome.id);
+                                                                                        setSide('NO');
+                                                                                        setTradeType('BUY');
+                                                                                        setLimitPrice((1 - currentPrice).toFixed(3));
+                                                                                    }}
+                                                                                    className={cn(
+                                                                                        commonBtn,
+                                                                                        isNoActive
+                                                                                            ? "bg-surge-red border-surge-red text-white shadow-[0_0_20px_rgba(226,41,63,0.4)]"
+                                                                                            : "bg-surge-red/10 border-surge-red/20 text-surge-red hover:bg-surge-red/20"
+                                                                                    )}
+                                                                                >
+                                                                                    Buy No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
+                                                                                </Button>
+                                                                            </>
+                                                                        ) : (
+                                                                            <>
+                                                                                <Button
+                                                                                    size="sm"
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        setSelectedOutcomeId(outcome.id);
+                                                                                        setOrderBookOutcomeId(outcome.id);
+                                                                                        setSide('YES');
+                                                                                        setTradeType('SELL');
+                                                                                        setLimitPrice(currentPrice.toFixed(3));
+                                                                                    }}
+                                                                                    className={cn(
+                                                                                        commonBtn,
+                                                                                        isYesActive
+                                                                                            ? "bg-surge-green border-surge-green text-white shadow-[0_0_20px_rgba(59,159,98,0.4)]"
+                                                                                            : "bg-surge-green/10 border-surge-green/20 text-surge-green hover:bg-surge-green/20"
+                                                                                    )}
+                                                                                >
+                                                                                    Sell Yes {Number((currentPrice * 100).toFixed(1))}¢
+                                                                                </Button>
+                                                                                <Button
+                                                                                    size="sm"
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        setSelectedOutcomeId(outcome.id);
+                                                                                        setOrderBookOutcomeId(outcome.id);
+                                                                                        setSide('NO');
+                                                                                        setTradeType('SELL');
+                                                                                        setLimitPrice((1 - currentPrice).toFixed(3));
+                                                                                    }}
+                                                                                    className={cn(
+                                                                                        commonBtn,
+                                                                                        isNoActive
+                                                                                            ? "bg-surge-red border-surge-red text-white shadow-[0_0_20px_rgba(226,41,63,0.4)]"
+                                                                                            : "bg-surge-red/10 border-surge-red/20 text-surge-red hover:bg-surge-red/20"
+                                                                                    )}
+                                                                                >
+                                                                                    Sell No {Number(((1 - currentPrice) * 100).toFixed(1))}¢
+                                                                                </Button>
+                                                                            </>
+                                                                        );
+                                                                    })()}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        {/* ── Inline Accordion Order Book (Inside Figma Row) ── */}
+                                                        <AnimatePresence initial={false}>
+                                                            {orderBookOutcomeId === outcome.id && outcome.clobTokenId && (
+                                                                <motion.div
+                                                                    key={`ob-${outcome.id}`}
+                                                                    initial={{ height: 0, opacity: 0 }}
+                                                                    animate={{ height: 'auto', opacity: 1, marginTop: 24 }}
+                                                                    exit={{ height: 0, opacity: 0, marginTop: 0 }}
+                                                                    transition={{ duration: 0.3, ease: 'easeInOut' }}
+                                                                    className="overflow-hidden bg-[#1a1b20] rounded-xl border border-white/5"
+                                                                >
+                                                                    <div className="bg-[#15191d]/50">
+                                                                        {/* Tabs row and Segmented Toggle */}
+                                                                        <div className="flex items-center justify-between border-b border-white/5 px-4 h-12">
+                                                                            <div className="flex items-center gap-6 h-full">
+                                                                                {(['orderbook', 'graph', 'resolution'] as const).map(tab => (
+                                                                                    <button
+                                                                                        key={tab}
+                                                                                        onClick={(e) => { e.stopPropagation(); setActiveTab(tab); }}
+                                                                                        className={cn(
+                                                                                            "h-full px-2 text-[12px] font-black uppercase tracking-widest border-b-2 transition-all relative top-[1px]",
+                                                                                            activeTab === tab
+                                                                                                ? "border-surge-purple text-white"
+                                                                                                : "border-transparent text-muted-foreground/60 hover:text-foreground"
+                                                                                        )}
+                                                                                    >
+                                                                                        {tab === 'orderbook' ? 'Order Book' : tab}
+                                                                                    </button>
+                                                                                ))}
+                                                                            </div>
+
+                                                                            {/* YES / NO Pill Toggle */}
+                                                                            {activeTab === 'orderbook' && (
+                                                                                <div
+                                                                                    className="flex items-center p-1 rounded-lg border border-white/5 bg-white/[0.03]"
+                                                                                    onClick={e => e.stopPropagation()}
+                                                                                >
+                                                                                    <button
+                                                                                        onClick={() => setOrderBookSide('YES')}
+                                                                                        className={cn(
+                                                                                            "text-[10px] font-black px-4 py-1 rounded-md transition-all uppercase tracking-widest",
+                                                                                            orderBookSide === 'YES'
+                                                                                                ? "bg-surge-green text-white shadow-lg"
+                                                                                                : "text-muted-foreground hover:text-foreground"
+                                                                                        )}
+                                                                                    >
+                                                                                        YES
+                                                                                    </button>
+                                                                                    <button
+                                                                                        onClick={() => setOrderBookSide('NO')}
+                                                                                        className={cn(
+                                                                                            "text-[10px] font-black px-4 py-1 rounded-md transition-all uppercase tracking-widest",
+                                                                                            orderBookSide === 'NO'
+                                                                                                ? "bg-surge-red text-white shadow-lg"
+                                                                                                : "text-muted-foreground hover:text-foreground"
+                                                                                        )}
+                                                                                    >
+                                                                                        NO
+                                                                                    </button>
+                                                                                </div>
+                                                                            )}
                                                                         </div>
-                                                                    )}
-                                                                    {activeTab === 'resolution' && (
-                                                                        <div className="py-2 text-[#c4c7cc] text-[13px] leading-relaxed">
-                                                                            {market?.resolutionSource && (
-                                                                                <div className="mb-4">
-                                                                                    <div className="text-[#6e747e] text-[11px] font-bold uppercase mb-1">Resolution Source</div>
-                                                                                    <div className="font-medium bg-[#1a1e23] p-2.5 rounded border border-[#2D2D2D]/60 break-all text-[12px]">
-                                                                                        {market.resolutionSource}
+
+                                                                        {/* Tab content */}
+                                                                        <div className="p-4" onClick={e => e.stopPropagation()}>
+                                                                            {activeTab === 'orderbook' && (
+                                                                                <OrderBook
+                                                                                    tokenId={outcome.clobTokenId}
+                                                                                    side={orderBookSide}
+                                                                                />
+                                                                            )}
+                                                                            {activeTab === 'graph' && (
+                                                                                <div className="py-2" onClick={e => e.stopPropagation()}>
+                                                                                    <MarketChart
+                                                                                        tokenId={outcome.clobTokenId}
+                                                                                        currentPrice={outcome.price}
+                                                                                        color="#9333ea"
+                                                                                    />
+                                                                                </div>
+                                                                            )}
+                                                                            {activeTab === 'resolution' && (
+                                                                                <div className="py-2 text-[#c4c7cc] text-[13px] leading-relaxed">
+                                                                                    {market?.resolutionSource && (
+                                                                                        <div className="mb-4">
+                                                                                            <div className="text-muted-foreground/60 text-[10px] font-black uppercase tracking-widest mb-1.5">Resolution Source</div>
+                                                                                            <div className="font-bold bg-white/[0.02] p-3 rounded-lg border border-white/5 break-all text-[12px] text-foreground">
+                                                                                                {market.resolutionSource}
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    )}
+                                                                                    <div className="text-muted-foreground/60 text-[10px] font-black uppercase tracking-widest mb-1.5">Rules</div>
+                                                                                    <div className="whitespace-pre-wrap bg-white/[0.02] p-4 rounded-lg border border-white/5 text-[12px] font-medium leading-relaxed">
+                                                                                        {market?.rules || market?.description || "No specific rules provided for this market."}
                                                                                     </div>
                                                                                 </div>
                                                                             )}
-                                                                            <div className="text-[#6e747e] text-[11px] font-bold uppercase mb-1">Rules</div>
-                                                                            <div className="whitespace-pre-wrap bg-[#1a1e23]/30 p-3.5 rounded border border-[#2D2D2D]/40 text-[12px]">
-                                                                                {market?.rules || market?.description || "No specific rules provided for this market."}
-                                                                            </div>
                                                                         </div>
-                                                                    )}
-                                                                </div>
-                                                            </div>
-                                                        </motion.div>
-                                                    )}
-                                                </AnimatePresence>
-                                            </React.Fragment>
-                                        );
-                                    })
+                                                                    </div>
+                                                                </motion.div>
+                                                            )}
+                                                        </AnimatePresence>
+                                                    </div>
+                                                </React.Fragment>
+                                            );
+                                        })}
+                                </div>
                             ) : (
-                                <div className="text-center text-muted-foreground py-8">
-                                    Loading outcomes...
+                                <div className="text-center text-muted-foreground/60 py-12 flex flex-col items-center gap-3">
+                                    <ActivityIcon className="w-8 h-8 opacity-20" />
+                                    <span className="text-[13px] font-bold">Loading outcomes...</span>
                                 </div>
                             )}
+
+                            {/* View Resolved Footer (Figma) */}
+                            <div className="px-6 py-4 bg-white/[0.01] border-t border-white/5 flex items-center justify-between group/footer cursor-pointer">
+                                <button className="flex items-center gap-2 text-[13px] font-bold text-muted-foreground group-hover/footer:text-foreground transition-colors">
+                                    <ChevronDown className="w-4 h-4 transition-transform group-hover/footer:rotate-[-5deg]" />
+                                    View resolved (1)
+                                </button>
+                            </div>
                         </div>
+
+                        {/* Comment Section (Tabs for Comments, Holders, Positions, Activity) */}
+                        <CommentSection
+                            marketId={market.id}
+                            eventId={market.eventId || market.id}
+                            commentCount={market.commentCount}
+                            liquidity={market.liquidity}
+                        />
                     </div>
 
                     {/* Right Column: Dynamic Trade Panel */}
