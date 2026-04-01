@@ -53,6 +53,8 @@ export default function MarketPage() {
     // Dedicated state for which outcome's order book to show (independent of trade panel activeOutcome)
     const [orderBookOutcomeId, setOrderBookOutcomeId] = useState<string | null>(null);
 
+    const [isOutcomesExpanded, setIsOutcomesExpanded] = useState(false);
+
     // Chart interval — lifted here so the footer row can render filter buttons
     const [chartInterval, setChartInterval] = useState<ChartInterval>('all');
 
@@ -426,6 +428,7 @@ export default function MarketPage() {
                                             return true;
                                         })
                                         .sort((a, b) => (b.price || 0) - (a.price || 0)) // Sort by price (highest first)
+                                        .slice(0, isOutcomesExpanded ? undefined : 4)
                                         .map((outcome) => {
                                             const isSelected = outcome.id === activeOutcome?.id;
                                             const originalOutcome = outcomes?.find(o => o.id === outcome.id);
@@ -718,13 +721,37 @@ export default function MarketPage() {
                                 </div>
                             )}
 
+                            {(() => {
+                                const allFiltered = outcomesWithLivePrices?.filter(o => {
+                                    const isBinary = outcomes?.length === 2 && !!outcomes?.find(ob => ob.name === 'Yes');
+                                    if (isBinary && o.name === 'No') return false;
+                                    if (o.name.startsWith('Person ')) return false;
+                                    if (o.name === 'Other') return false;
+                                    return true;
+                                }) || [];
+
+                                if (allFiltered.length <= 4) return null;
+
+                                return (
+                                    <div
+                                        className="px-6 py-4 bg-white/[0.01] border-t border-white/5 flex items-center justify-between group/more cursor-pointer"
+                                        onClick={() => setIsOutcomesExpanded(!isOutcomesExpanded)}
+                                    >
+                                        <button className="flex items-center gap-2 text-[13px] font-bold text-muted-foreground group-hover/more:text-foreground transition-colors">
+                                            <ChevronDown className={cn("w-4 h-4 transition-transform", isOutcomesExpanded ? "rotate-180" : "group-hover/more:rotate-[-5deg]")} />
+                                            {isOutcomesExpanded ? 'View less' : `View more (${allFiltered.length - 4})`}
+                                        </button>
+                                    </div>
+                                );
+                            })()}
+
                             {/* View Resolved Footer (Figma) */}
-                            <div className="px-6 py-4 bg-white/[0.01] border-t border-white/5 flex items-center justify-between group/footer cursor-pointer">
+                            {/* <div className="px-6 py-4 bg-white/[0.01] border-t border-white/5 flex items-center justify-between group/footer cursor-pointer">
                                 <button className="flex items-center gap-2 text-[13px] font-bold text-muted-foreground group-hover/footer:text-foreground transition-colors">
                                     <ChevronDown className="w-4 h-4 transition-transform group-hover/footer:rotate-[-5deg]" />
                                     View resolved (1)
                                 </button>
-                            </div>
+                            </div> */}
                         </div>
 
                         {/* Comment Section (Tabs for Comments, Holders, Positions, Activity) */}
