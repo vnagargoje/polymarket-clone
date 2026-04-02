@@ -1,0 +1,45 @@
+kind: pipeline
+type: digitalocean
+name: Build STAGING Polymarket Frontend
+
+token:
+  from_secret: DO_API_TOKEN
+
+server:
+  image: docker-20-04
+  size: s-2vcpu-4gb
+  region: nyc1
+
+steps:
+  - name: login
+    environment:
+      DO_USERNAME:
+        from_secret: DO_USERNAME
+      DO_API_TOKEN:
+        from_secret: DO_API_TOKEN
+    commands:
+      - "echo $DO_API_TOKEN | docker login registry.digitalocean.com --username $DO_USERNAME --password-stdin"
+
+  - name: build-and-push
+    commands:
+      - "docker buildx build --platform linux/amd64 . -t registry.digitalocean.com/fux/polymarket:${DRONE_COMMIT_SHA:0:10} -t registry.digitalocean.com/fux/polymarket:latest --push"
+
+  - name: deploy-to-droplet
+    image: appleboy/drone-ssh
+    settings:
+      host:
+        from_secret: DROPLET_IP
+      username:
+        from_secret: DO_USERNAME
+      password:
+        from_secret: DROPLET_PASSWORD
+      script:
+        - cd ~/polymarket
+        - docker compose pull
+        - docker compose up -d
+
+trigger:
+  event:
+    - push
+  branch:
+    - dev
