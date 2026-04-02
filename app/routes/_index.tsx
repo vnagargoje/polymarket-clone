@@ -41,6 +41,7 @@ export default function Home() {
 
     return (
         <div className="min-h-screen bg-[#0d0e12]">
+        <h1>Testing Drone</h1>
             <StatsBar />
             <CategoryBar />
 
