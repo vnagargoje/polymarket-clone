@@ -95,9 +95,9 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity }: C
     const visibleComments = isExpanded ? comments : comments?.slice(0, 4);
 
     return (
-        <div className="rounded-2xl border border-white/5 bg-[#16171d] overflow-hidden shadow-2xl mt-8">
+        <div className="rounded-2xl border border-white/5 bg-[#161a24] overflow-hidden shadow-2xl mt-8">
             {/* Tabs Header */}
-            <div className="flex items-center px-6 border-b border-white/5 h-14 bg-[#1a1b20]">
+            <div className="flex items-center px-6 border-b border-white/5 h-14 bg-[#161a24]">
                 <div className="flex items-center gap-8 h-full">
                     {tabs.map((tab) => (
                         <button
@@ -134,7 +134,7 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity }: C
                                 A
                             </div>
                             <div className="flex-1 relative group/input">
-                                <div className="bg-[#1a1b20] border border-white/5 rounded-[12px] p-1 transition-all duration-200 focus-within:border-surge-purple/40">
+                                <div className="bg-[#0e1116] border border-white/5 rounded-[12px] p-1 transition-all duration-200 focus-within:border-surge-purple/40">
                                     <textarea
                                         placeholder="Share your take..."
                                         className="w-full bg-transparent border-none px-4 py-3 min-h-[60px] text-[15px] focus:outline-none transition-colors resize-none placeholder:text-[#4F5B67]"
