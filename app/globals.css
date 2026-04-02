@@ -12,7 +12,7 @@
     --color-popover: #16171d;
     --color-popover-foreground: hsl(210 40% 98%);
 
-    --color-primary: #7c3aed;
+    --color-primary: #a855f7;
     --color-primary-foreground: #ffffff;
 
     --color-secondary: #6366f1;
@@ -24,13 +24,13 @@
     --color-accent: #a855f7;
     --color-accent-foreground: #ffffff;
 
-    --color-success: #10b981;
+    --color-success: #22c55e;
     --color-destructive: #ef4444;
     --color-warning: #f59e0b;
 
     --color-border: #24262f;
     --color-input: #1e2028;
-    --color-ring: #7c3aed;
+    --color-ring: #a855f7;
 
     --radius-lg: 0.75rem;
     --radius-md: 0.5rem;
@@ -41,9 +41,9 @@
     --animate-pulse-slow: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 
     /* Custom SURGE Colors */
-    --color-surge-purple: #7c3aed;
+    --color-surge-purple: #a855f7;
     --color-surge-blue: #6366f1;
-    --color-surge-green: #10b981;
+    --color-surge-green: #22c55e;
     --color-surge-red: #ef4444;
     --color-surge-gold: #f59e0b;
 
