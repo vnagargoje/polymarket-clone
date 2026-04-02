@@ -24,7 +24,7 @@ export default function Home() {
         queryKey: ['markets', filter],
         queryFn: ({ pageParam = 0 }) =>
             getMarkets({
-                limit: 50,
+                limit: 36,
                 offset: pageParam as number,
                 category: filter.category || undefined,
                 search: filter.search || undefined,
@@ -32,10 +32,10 @@ export default function Home() {
             }),
         initialPageParam: 0,
         getNextPageParam: (lastPage, allPages) => {
-            if (!lastPage || !lastPage.data || lastPage.data.length < 50) return undefined;
+            if (!lastPage || !lastPage.data || lastPage.data.length < 36) return undefined;
             // Check meta if available
             if (lastPage.meta && lastPage.meta.hasMore === false) return undefined;
-            return allPages.length * 50; // Next offset
+            return allPages.length * 36; // Next offset
         },
         staleTime: 2000,
         refetchInterval: 5000,
