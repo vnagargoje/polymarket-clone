@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
+import { Activity as ActivityIcon } from 'lucide-react';
 import { useMemo, useEffect, useRef } from 'react';
 
 interface OrderBookEntry {
@@ -12,6 +12,7 @@ interface OrderBookData {
     asks: OrderBookEntry[];
     market?: string;
     asset_id?: string;
+    error?: string;
 }
 
 interface OrderBookProps {
@@ -29,19 +30,17 @@ async function fetchOrderBook(tokenId: string): Promise<OrderBookData> {
 }
 
 function formatPrice(priceStr: string): string {
-    const p = parseFloat(priceStr) * 100;
-    return `${p.toFixed(1)}¢`;
+    const p = parseFloat(priceStr);
+    return `$${p.toFixed(3).replace(/\.?0+$/, '')}`;
 }
 
-/** Full-precision share display: 6,003,338.25 */
 function formatShares(sizeStr: string): string {
     const n = parseFloat(sizeStr);
     return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-/** Format a pre-computed cumulative dollar total */
-function formatTotal(cumTotal: number): string {
-    return '$' + cumTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function formatTotal(total: number): string {
+    return '$' + total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 export function OrderBook({ tokenId, side }: OrderBookProps) {
@@ -53,9 +52,11 @@ export function OrderBook({ tokenId, side }: OrderBookProps) {
         enabled: !!tokenId,
     });
 
-    const { asks, bids, lastPrice, spread, askCumTotals, bidCumTotals } = useMemo(() => {
-        if (!data) return { asks: [], bids: [], lastPrice: null, spread: null, askCumTotals: [] as number[], bidCumTotals: [] as number[] };
+    const { asks, bids, lastPrice, spread, midPrice, askCumSize, bidCumSize, askCumUsd, bidCumUsd } = useMemo(() => {
+        if (!data) return { asks: [], bids: [], lastPrice: null, spread: null, midPrice: null, askCumSize: [] as number[], bidCumSize: [] as number[], askCumUsd: [] as number[], bidCumUsd: [] as number[] };
 
+        // rawAsks: High -> Low (Spread is at the bottom of this list)
+        // rawBids: High -> Low (Spread is at the top of this list)
         let rawAsks = [...(data.asks || [])].sort((a, b) => parseFloat(b.price) - parseFloat(a.price));
         let rawBids = [...(data.bids || [])].sort((a, b) => parseFloat(b.price) - parseFloat(a.price));
 
@@ -66,133 +67,121 @@ export function OrderBook({ tokenId, side }: OrderBookProps) {
             rawBids = mirror(data.asks || []).sort((a, b) => parseFloat(b.price) - parseFloat(a.price));
         }
 
-        const topAsk = rawAsks.length ? parseFloat(rawAsks[rawAsks.length - 1].price) : null;
-        const topBid = rawBids.length ? parseFloat(rawBids[0].price) : null;
-        const lp = topBid ?? topAsk;
-        const sp = topAsk !== null && topBid !== null ? Math.abs(topAsk - topBid) : null;
+        const topAskPrice = rawAsks.length ? parseFloat(rawAsks[rawAsks.length - 1].price) : null;
+        const topBidPrice = rawBids.length ? parseFloat(rawBids[0].price) : null;
 
-        // Cumulative totals from cheapest order upward (backwards pass)
-        const askCumTotals: number[] = new Array(rawAsks.length);
-        let runningAsk = 0;
+        const lp = topBidPrice ?? topAskPrice;
+        const sp = topAskPrice !== null && topBidPrice !== null ? Math.abs(topAskPrice - topBidPrice) : null;
+        const mp = topAskPrice !== null && topBidPrice !== null ? (topAskPrice + topBidPrice) / 2 : null;
+
+        // Cumulative totals starting from the spread outwards
+        // ASKS (Summing from bottom to top)
+        const aCS = new Array(rawAsks.length);
+        const aCU = new Array(rawAsks.length);
+        let runningAskSize = 0;
+        let runningAskUsd = 0;
         for (let i = rawAsks.length - 1; i >= 0; i--) {
-            runningAsk += parseFloat(rawAsks[i].price) * parseFloat(rawAsks[i].size);
-            askCumTotals[i] = runningAsk;
+            const rowSize = parseFloat(rawAsks[i].size);
+            const rowPrice = parseFloat(rawAsks[i].price);
+            runningAskSize += rowSize;
+            runningAskUsd += rowSize * rowPrice;
+            aCS[i] = runningAskSize;
+            aCU[i] = runningAskUsd;
         }
 
-        const bidCumTotals: number[] = new Array(rawBids.length);
-        let runningBid = 0;
+        // BIDS (Summing from top to bottom)
+        const bCS = new Array(rawBids.length);
+        const bCU = new Array(rawBids.length);
+        let runningBidSize = 0;
+        let runningBidUsd = 0;
         for (let i = 0; i < rawBids.length; i++) {
-            runningBid += parseFloat(rawBids[i].price) * parseFloat(rawBids[i].size);
-            bidCumTotals[i] = runningBid;
+            const rowSize = parseFloat(rawBids[i].size);
+            const rowPrice = parseFloat(rawBids[i].price);
+            runningBidSize += rowSize;
+            runningBidUsd += rowSize * rowPrice;
+            bCS[i] = runningBidSize;
+            bCU[i] = runningBidUsd;
         }
 
-        return { asks: rawAsks, bids: rawBids, lastPrice: lp, spread: sp, askCumTotals, bidCumTotals };
+        return { asks: rawAsks, bids: rawBids, lastPrice: lp, spread: sp, midPrice: mp, askCumSize: aCS, bidCumSize: bCS, askCumUsd: aCU, bidCumUsd: bCU };
     }, [data, side]);
 
-    const maxAskCumTotal = askCumTotals.length > 0 ? askCumTotals[0] : 1;
-    const maxBidCumTotal = bidCumTotals.length > 0 ? bidCumTotals[0] : 1;
-    const hasData = asks.length > 0 || bids.length > 0;
+    const maxCumSize = Math.max(
+        askCumSize.length > 0 ? askCumSize[0] : 0,
+        bidCumSize.length > 0 ? bidCumSize[bidCumSize.length - 1] : 0,
+        1
+    );
 
     const scrollContainerRef = useRef<HTMLDivElement>(null);
-    const asksRef = useRef<HTMLDivElement>(null);
     const lastPriceRef = useRef<HTMLDivElement>(null);
+    const asksContainerRef = useRef<HTMLDivElement>(null);
 
-    // Auto-scroll to center the last price row on load/update
     useEffect(() => {
-        if (scrollContainerRef.current && lastPriceRef.current && asksRef.current && hasData) {
+        if (scrollContainerRef.current && lastPriceRef.current && asksContainerRef.current && asks.length > 0) {
             const timeoutId = setTimeout(() => {
                 const container = scrollContainerRef.current;
                 const target = lastPriceRef.current;
-                const asksContainer = asksRef.current;
+                const asksContainer = asksContainerRef.current;
                 if (!container || !target || !asksContainer) return;
 
-                // Use the static height of the asks block to find the exact flow position 
-                // of the last price row, avoiding bugs with sticky offsetTop.
                 const targetTop = asksContainer.offsetTop + asksContainer.offsetHeight;
                 const centerScroll = targetTop - (container.clientHeight / 2) + (target.clientHeight / 2);
                 container.scrollTop = centerScroll;
             }, 100);
             return () => clearTimeout(timeoutId);
         }
-    }, [tokenId, side, hasData]);
+    }, [tokenId, side, asks.length]);
 
-    if (isLoading) {
-        return (
-            <div className="space-y-1 py-4">
-                {[...Array(10)].map((_, i) => (
-                    <div key={i} className="flex gap-4 px-4 py-1 animate-pulse">
-                        <div className="h-4 bg-[#2a2e33] rounded w-12" />
-                        <div className="h-4 bg-[#2a2e33] rounded w-20 ml-auto" />
-                        <div className="h-4 bg-[#2a2e33] rounded w-20" />
-                    </div>
-                ))}
-            </div>
-        );
-    }
+    if (isLoading) return <div className="p-12 text-center text-muted-foreground/40 italic">Loading...</div>;
+
+    const hasData = asks.length > 0 || bids.length > 0;
 
     return (
-        <div className="text-[13px] font-medium">
-
-            {/* ── Column Header ── */}
-            <div className="flex items-center justify-between px-0 py-2 border-b border-[#2D2D2D] mb-1">
-                <span className="text-[11px] font-bold text-[#6e747e] uppercase tracking-wider flex items-center gap-2">
-                    Trade {side}
-                    <button
-                        onClick={() => refetch()}
-                        disabled={isFetching}
-                        className="text-[#6e747e] hover:text-white transition-colors"
-                        aria-label="Refresh order book"
-                    >
-                        <RefreshCw className={`w-3 h-3 ${isFetching ? 'animate-spin' : ''}`} />
-                    </button>
-                </span>
-                <div className="flex gap-2 text-[11px] font-bold text-[#6e747e] uppercase tracking-wider pr-1">
-                    <span className="w-[70px] text-right">Price</span>
-                    <span className="w-[100px] text-right">Shares</span>
-                    <span className="w-[110px] text-right">Total</span>
-                </div>
+        <div className="flex flex-col h-full bg-[#161a24] relative z-0">
+            {/* Table Header */}
+            <div className="grid grid-cols-3 px-6 py-2.5 border-b border-white/[0.04] text-[10px] font-black uppercase tracking-[0.10em] text-muted-foreground/30 shrink-0 bg-[#0e1116] z-40 relative">
+                <span className="text-left">Price</span>
+                <span className="text-center">Shares</span>
+                <span className="text-right">Total</span>
             </div>
 
-            {!hasData ? (
-                <div className="py-12 text-center text-[#6e747e]">No orders available</div>
+            {data?.error ? (
+                <div className="py-20 flex flex-col items-center justify-center text-[#e2293f]/40 italic text-[13px] px-8 text-center space-y-3">
+                    <ActivityIcon className="w-5 h-5 opacity-20" />
+                    <span>{data.error}</span>
+                    <button
+                        onClick={() => refetch()}
+                        className="mt-2 px-4 py-1.5 bg-white/5 hover:bg-white/10 rounded-md text-[10px] uppercase font-black tracking-widest transition-colors text-foreground/60 hover:text-foreground"
+                    >
+                        Retry Connection
+                    </button>
+                </div>
+            ) : !hasData ? (
+                <div className="py-12 text-center text-muted-foreground/40 italic text-[13px]">No orders available</div>
             ) : (
-                /*
-                 * Single scroll container: Asks → [sticky Last/Spread divider] → Bids
-                 * The divider has sticky top-0 so when asks scroll off the top,
-                 * the divider pins itself and bids continue scrolling underneath — matching Polymarket.
-                 */
-                <div ref={scrollContainerRef} className="relative overflow-y-auto overflow-x-hidden no-scrollbar" style={{ maxHeight: '320px' }}>
-
-                    {/* ASKS — red, high→low */}
-                    <div className="relative" ref={asksRef}>
-                        <div className="absolute left-1 bottom-1.5 z-10">
-                            <span className="bg-[#e2293f] text-white text-[10px] font-bold px-1.5 py-0.5 rounded">
-                                Asks
-                            </span>
+                <div
+                    ref={scrollContainerRef}
+                    className="relative overflow-y-auto no-scrollbar scroll-smooth flex flex-col"
+                    style={{ maxHeight: '440px' }}
+                >
+                    {/* ASKS */}
+                    <div ref={asksContainerRef} className="flex flex-col shrink-0">
+                        <div className="px-6 py-2 text-[9px] font-black uppercase tracking-[0.10em] text-[#ef4444]/60 sticky top-0 bg-[#161a24] backdrop-blur-md z-30 border-b border-white/[0.03]">
+                            Asks
                         </div>
-                        <div className="space-y-0">
+                        <div className="flex flex-col">
                             {asks.map((ask, i) => {
-                                const cumTotal = askCumTotals[i] ?? 0;
-                                const depthPct = Math.min(100, (cumTotal / maxAskCumTotal) * 100);
+                                const depthPct = Math.min(100, (askCumSize[i] / maxCumSize) * 100);
                                 return (
-                                    <div
-                                        key={i}
-                                        className="relative flex items-center justify-end h-[32px] hover:bg-[#e2293f]/5 cursor-pointer transition-colors"
-                                    >
+                                    <div key={`ask-${i}`} className="relative group cursor-pointer h-[32px] flex items-center px-6 hover:bg-white/[0.03] transition-colors">
                                         <div
-                                            className="absolute right-0 top-0 h-full bg-[#e2293f]/10"
+                                            className="absolute right-0 top-0 bottom-0 bg-[#ef4444]/10 transition-all duration-300"
                                             style={{ width: `${depthPct}%` }}
                                         />
-                                        <div className="relative z-10 flex gap-2 w-full justify-end items-center pr-1">
-                                            <span className="w-[70px] text-right text-[#e2293f] font-semibold">
-                                                {formatPrice(ask.price)}
-                                            </span>
-                                            <span className="w-[100px] text-right text-[#c4c7cc]">
-                                                {formatShares(ask.size)}
-                                            </span>
-                                            <span className="w-[110px] text-right text-[#c4c7cc]">
-                                                {formatTotal(cumTotal)}
-                                            </span>
+                                        <div className="relative z-10 grid grid-cols-3 w-full items-center text-[12.5px] font-medium">
+                                            <span className="text-[#ef4444] font-bold tracking-tight">{formatPrice(ask.price)}</span>
+                                            <span className="text-muted-foreground/60 text-center font-bold">{formatShares(ask.size)}</span>
+                                            <span className="text-muted-foreground/60 text-right font-bold tabular-nums">{formatTotal(askCumUsd[i])}</span>
                                         </div>
                                     </div>
                                 );
@@ -200,63 +189,52 @@ export function OrderBook({ tokenId, side }: OrderBookProps) {
                         </div>
                     </div>
 
-                    {/*
-                     * ── Last Price + Spread ──
-                     * sticky top-0: once asks scroll off the top, this bar pins itself
-                     * at the top of the visible scroll area; bids scroll below it.
-                     */}
-                    <div ref={lastPriceRef} className="sticky top-0 bottom-0 z-20 flex items-center justify-between py-2 px-1 border-y border-[#2D2D2D] bg-[#1a1e23] whitespace-nowrap">
-                        <span className="text-[12px] font-bold text-[#c4c7cc]">
-                            {lastPrice !== null
-                                ? <>Last: <span className="text-white">{formatPrice(lastPrice.toFixed(4))}</span></>
-                                : 'No last price'}
-                        </span>
-                        <span className="text-[12px] font-bold text-[#c4c7cc]">
-                            {spread !== null
-                                ? <>Spread: <span className="text-white">{(spread * 100).toFixed(1)}¢</span></>
-                                : ''}
-                        </span>
+                    {/* Separator Row */}
+                    <div
+                        ref={lastPriceRef}
+                        className="grid grid-cols-3 bg-[#1b1e28] border-y border-white/[0.04] px-6 py-3 text-[11px] text-muted-foreground/40 sticky top-0 bottom-0 z-20 backdrop-blur-xl shrink-0"
+                    >
+                        <div className="flex items-center gap-1.5 justify-start">
+                            <span>Spread:</span>
+                            <span>{spread !== null ? `${(spread * 100).toFixed(1)}¢` : '--'}</span>
+                        </div>
+                        <div className="text-[15px] text-foreground tracking-[0.5px] flex items-center gap-1.5 justify-center">
+                            {lastPrice !== null ? `${(lastPrice * 100).toFixed(0)}¢` : '--'}
+                            <span className="text-[14px] text-white lowercase tracking-[0.1em]">last</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 justify-end">
+                            <span>Mid:</span>
+                            <span>{midPrice !== null ? `${(midPrice * 100).toFixed(1)}¢` : '--'}</span>
+                        </div>
                     </div>
 
-                    {/* BIDS — green, high→low */}
-                    <div className="relative">
-                        <div className="absolute left-1 top-1.5 z-10">
-                            <span className="bg-[#3b9f62] text-white text-[10px] font-bold px-1.5 py-0.5 rounded">
-                                Bids
-                            </span>
+                    {/* BIDS */}
+                    <div className="flex flex-col shrink-0">
+                        <div className="px-6 py-2 text-[9px] font-black uppercase tracking-[0.10em] text-[#22c55e]/60 sticky top-[28px] bg-[#161a24] backdrop-blur-md z-30 border-b border-white/[0.03]">
+                            Bids
                         </div>
-                        <div className="space-y-0">
+                        <div className="flex flex-col">
                             {bids.map((bid, i) => {
-                                const cumTotal = bidCumTotals[i] ?? 0;
-                                const depthPct = Math.min(100, (cumTotal / maxBidCumTotal) * 100);
+                                const depthPct = Math.min(100, (bidCumSize[i] / maxCumSize) * 100);
                                 return (
-                                    <div
-                                        key={i}
-                                        className="relative flex items-center justify-end h-[32px] hover:bg-[#3b9f62]/5 cursor-pointer transition-colors"
-                                    >
+                                    <div key={`bid-${i}`} className="relative group cursor-pointer h-[32px] flex items-center px-6 hover:bg-white/[0.03] transition-colors">
                                         <div
-                                            className="absolute right-0 top-0 h-full bg-[#3b9f62]/10"
+                                            className="absolute right-0 top-0 bottom-0 bg-[#22c55e]/10 transition-all duration-300"
                                             style={{ width: `${depthPct}%` }}
                                         />
-                                        <div className="relative z-10 flex gap-2 w-full justify-end items-center pr-1">
-                                            <span className="w-[70px] text-right text-[#3b9f62] font-semibold">
-                                                {formatPrice(bid.price)}
-                                            </span>
-                                            <span className="w-[100px] text-right text-[#c4c7cc]">
-                                                {formatShares(bid.size)}
-                                            </span>
-                                            <span className="w-[110px] text-right text-[#c4c7cc]">
-                                                {formatTotal(cumTotal)}
-                                            </span>
+                                        <div className="relative z-10 grid grid-cols-3 w-full items-center text-[12.5px] font-medium">
+                                            <span className="text-[#22c55e] font-bold tracking-tight">{formatPrice(bid.price)}</span>
+                                            <span className="text-muted-foreground/60 text-center font-bold">{formatShares(bid.size)}</span>
+                                            <span className="text-muted-foreground/60 text-right font-bold tabular-nums">{formatTotal(bidCumUsd[i])}</span>
                                         </div>
                                     </div>
                                 );
                             })}
                         </div>
                     </div>
-
                 </div>
             )}
+            <div className="h-0 w-full shrink-0" />
         </div>
     );
 }
