@@ -2,59 +2,62 @@ import type { LoaderFunctionArgs } from "react-router";
 
 const GAMMA_API_URL = 'https://gamma-api.polymarket.com/events';
 const GAMMA_MARKETS_URL = 'https://gamma-api.polymarket.com/markets';
+const GAMMA_SEARCH_URL = 'https://gamma-api.polymarket.com/search-v2';
 
 function getPriceChange(market: any): number {
     return Number(market.oneDayPriceChange || 0) * 100;
 }
 
 export async function loader({ request }: LoaderFunctionArgs) {
-    // console.log(`[Loader Hit] ${request.url}`);
     const url = new URL(request.url);
-    const limit = Number(url.searchParams.get('limit') || '20');
-    const offset = url.searchParams.get('offset') || '0';
+    const limit = Number(url.searchParams.get('limit') || '50');
+    const offset = Number(url.searchParams.get('offset') || '0');
     const search = url.searchParams.get('search');
     const category = url.searchParams.get('category');
     const sortBy = url.searchParams.get('sortBy');
     const liveCrypto = url.searchParams.get('liveCrypto') === 'true';
 
-    // Use /markets endpoint for Live Crypto as specialized short-duration markets 
-    // are often not grouped into top-level 'Events'.
-    const fetchUrl = liveCrypto ? GAMMA_MARKETS_URL : GAMMA_API_URL;
-    const gammaUrl = new URL(fetchUrl);
-
-    if (liveCrypto) {
-        gammaUrl.searchParams.set('active', 'true');
-        gammaUrl.searchParams.set('tag_slug', 'crypto');
+    // Use Search API if query is present, otherwise use Events/Markets
+    let gammaUrl: URL;
+    if (search && search.trim()) {
+        gammaUrl = new URL(GAMMA_SEARCH_URL);
+        gammaUrl.searchParams.set('q', search);
+        gammaUrl.searchParams.set('limit_per_type', limit.toString());
+        // Search API uses page instead of offset
+        const page = Math.floor(offset / limit) + 1;
+        gammaUrl.searchParams.set('page', page.toString());
+        gammaUrl.searchParams.set('type', 'events');
+        gammaUrl.searchParams.set('optimized', 'true');
     } else {
-        gammaUrl.searchParams.set('closed', 'false');
-    }
+        const fetchUrl = liveCrypto ? GAMMA_MARKETS_URL : GAMMA_API_URL;
+        gammaUrl = new URL(fetchUrl);
 
-    gammaUrl.searchParams.set('limit', limit.toString());
-    gammaUrl.searchParams.set('offset', offset);
+        if (liveCrypto) {
+            gammaUrl.searchParams.set('active', 'true');
+            gammaUrl.searchParams.set('tag_slug', 'crypto');
+        } else {
+            gammaUrl.searchParams.set('closed', 'false');
+        }
 
-    if (search) {
-        gammaUrl.searchParams.set('search', search);
-    }
+        gammaUrl.searchParams.set('limit', limit.toString());
+        gammaUrl.searchParams.set('offset', offset.toString());
 
-    // Sort by volume/liquidity by default (trending markets)
-    // This matches Polymarket's homepage behavior
-    if (sortBy === 'volume' || !sortBy) {
-        gammaUrl.searchParams.set('order', 'liquidity');
-        gammaUrl.searchParams.set('ascending', 'false');
-    }
+        // Sort by volume/liquidity by default (trending markets)
+        if (sortBy === 'volume' || !sortBy) {
+            gammaUrl.searchParams.set('order', 'liquidity');
+            gammaUrl.searchParams.set('ascending', 'false');
+        }
 
-    // Add category filter if present
-    if (category) {
-        gammaUrl.searchParams.set('tag_slug', category.toLowerCase());
+        if (category) {
+            gammaUrl.searchParams.set('tag_slug', category.toLowerCase());
+        }
     }
 
     try {
-        // Create a timeout promise
         const timeout = new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error('Gamma API Timeout')), 8000); // 8s timeout for backend fetch
+            setTimeout(() => reject(new Error('Gamma API Timeout')), 10000);
         });
 
-        // Race fetching against timeout
         const response = await Promise.race([
             fetch(gammaUrl.toString(), {
                 headers: {
@@ -70,26 +73,22 @@ export async function loader({ request }: LoaderFunctionArgs) {
         }
 
         const rawData = await response.json();
+        let eventsArray = Array.isArray(rawData) ? rawData : (rawData.events || []);
 
         // Handle /markets vs /events transformation
         let markets: any[] = [];
 
-        if (liveCrypto) {
+        if (liveCrypto && !search) {
             // Transform directly from Markets endpoint (Short-duration markets)
             const now = new Date();
-            markets = rawData
+            markets = eventsArray
                 .filter((m: any) => {
                     const q = m.question?.toLowerCase() || "";
-                    // Must contain "up or down"
                     const isUpDown = q.includes('up or down');
-                    // Must contain a crypto keyword
                     const isCrypto = q.includes('btc') || q.includes('bitcoin') || q.includes('eth') || q.includes('ethereum');
-
-                    // Date check (Current LIVE markets)
                     const startDate = m.startDate ? new Date(m.startDate) : null;
                     const endDate = m.endDate ? new Date(m.endDate) : null;
                     const isLive = m.active && (!startDate || startDate <= now) && (!endDate || endDate >= now);
-
                     return isUpDown && isCrypto && isLive;
                 })
                 .map((m: any) => {
@@ -124,8 +123,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
                     };
                 });
         } else {
-            // Transform from Events endpoint
-            markets = rawData.map((event: any) => {
+            // Transform from Events endpoint (or Search API results which are events)
+            markets = eventsArray.map((event: any) => {
                 const isMultiMarket = event.markets && event.markets.length > 1;
                 let transformedOutcomes: any[] = [];
                 let totalVolume = Number(event.volume) || 0;
@@ -134,9 +133,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
                     const validMarkets = event.markets.filter((m: any) => m.active && !m.closed);
 
                     transformedOutcomes = validMarkets.map((market: any, index: number) => {
-                        const mapOutcomes = market.outcomes ? JSON.parse(market.outcomes) : [];
-                        const mapPrices = market.outcomePrices ? JSON.parse(market.outcomePrices) : [];
-                        const clobTokenIds = market.clobTokenIds ? JSON.parse(market.clobTokenIds) : [];
+                        const mapOutcomes = market.outcomes ? (typeof market.outcomes === 'string' ? JSON.parse(market.outcomes) : market.outcomes) : [];
+                        const mapPrices = market.outcomePrices ? (typeof market.outcomePrices === 'string' ? JSON.parse(market.outcomePrices) : market.outcomePrices) : [];
+                        const clobTokenIds = market.clobTokenIds ? (typeof market.clobTokenIds === 'string' ? JSON.parse(market.clobTokenIds) : market.clobTokenIds) : [];
 
                         const yesIndex = mapOutcomes.findIndex((o: string) => o.toLowerCase() === 'yes');
                         const targetIndex = yesIndex >= 0 ? yesIndex : 0;
@@ -154,9 +153,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
                     if (calcVol > totalVolume) totalVolume = calcVol;
                 } else {
                     const mainMarket = event.markets?.[0];
-                    const outcomes = mainMarket?.outcomes ? JSON.parse(mainMarket.outcomes) : [];
-                    const outcomePrices = mainMarket?.outcomePrices ? JSON.parse(mainMarket.outcomePrices) : [];
-                    const clobTokenIds = mainMarket?.clobTokenIds ? JSON.parse(mainMarket.clobTokenIds) : [];
+                    const outcomes = mainMarket?.outcomes ? (typeof mainMarket.outcomes === 'string' ? JSON.parse(mainMarket.outcomes) : mainMarket.outcomes) : [];
+                    const outcomePrices = mainMarket?.outcomePrices ? (typeof mainMarket.outcomePrices === 'string' ? JSON.parse(mainMarket.outcomePrices) : mainMarket.outcomePrices) : [];
+                    const clobTokenIds = mainMarket?.clobTokenIds ? (typeof mainMarket.clobTokenIds === 'string' ? JSON.parse(mainMarket.clobTokenIds) : mainMarket.clobTokenIds) : [];
 
                     transformedOutcomes = outcomes.map((outcome: string, index: number) => ({
                         id: `${mainMarket?.id}-${index}`,
@@ -191,29 +190,21 @@ export async function loader({ request }: LoaderFunctionArgs) {
             });
         }
 
-        // Apply strict Category filtering as fallback (sometimes Gamma API ignores tag_id or mixes results)
-        if (category) {
+        // Apply strict Category filtering only if not searching (Search API already filters)
+        if (category && !search) {
             const lowerCategory = category.toLowerCase();
             markets = markets.filter((m: any) =>
                 m.category.toLowerCase() === lowerCategory ||
-                (rawData.find((e: any) => e.id === m.id)?.tags || []).some((t: any) => t.slug.toLowerCase() === lowerCategory)
-            );
-        }
-
-        // Apply search filtering
-        if (search) {
-            const lowerSearch = search.toLowerCase();
-            markets = markets.filter((m: any) =>
-                m.title.toLowerCase().includes(lowerSearch) ||
-                m.description.toLowerCase().includes(lowerSearch)
+                (eventsArray.find((e: any) => e.id === m.id)?.tags || []).some((t: any) => t.slug.toLowerCase() === lowerCategory)
             );
         }
 
         return Response.json({
             data: markets,
             meta: {
-                total: markets.length,
-                page: 1,
+                total: rawData.pagination?.totalResults || markets.length,
+                hasMore: rawData.pagination?.hasMore || (markets.length === limit),
+                page: Math.floor(offset / limit) + 1,
                 limit: limit
             }
         });

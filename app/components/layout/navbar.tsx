@@ -6,14 +6,12 @@ import { useState, useEffect } from 'react';
 import { useAccount } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { Button } from '~/components/ui/button';
-import { useStore } from '~/stores/useStore';
 import { WalletPill } from './wallet-pill';
 import { SearchBar } from './search-bar';
 import { UserDropdown } from './user-dropdown';
 import { cn } from '~/utils/utils';
 
 export function Navbar() {
-    const { user, filter, setFilter } = useStore();
     const { isConnected } = useAccount();
     const { openConnectModal } = useConnectModal();
     const [mounted, setMounted] = useState(false);
@@ -31,11 +29,11 @@ export function Navbar() {
 
                 {/* Logo Section */}
                 <Link to="/" className="flex items-center gap-2 group">
-                    <div className="relative flex items-center justify-center w-10 h-10 rounded-xl overflow-hidden shadow-lg shadow-surge-purple/10 transition-transform group-hover:scale-105">
+                    <div className="relative flex items-center justify-center w-10 h-10 rounded-xl overflow-hidden shadow-lg shadow-surge-purple/10 transition-transform group-hover:scale-105 border border-white/5">
                         <img
-                            src="/favicon.png"
+                            src="/logo.png"
                             alt="Surge Logo"
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-cover rounded-xl"
                         />
                         <div className="absolute inset-0 rounded-xl animate-pulse-slow bg-surge-purple/5 blur-sm" />
                     </div>

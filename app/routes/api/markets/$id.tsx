@@ -19,7 +19,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
         response = await fetch(`${GAMMA_API_URL}/${id}`, {
             headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' }
         });
-        
+
         if (response.ok) {
             isFromEvents = true;
         } else {
@@ -75,10 +75,12 @@ export async function loader({ params }: LoaderFunctionArgs) {
 
             return Response.json({
                 id: m.id,
+                eventId: m.eventId || m.id,
                 title: m.question,
                 description: m.description || '',
                 category: m.category || 'Crypto',
                 volume: Number(m.volume) || Number(m.liquidity) || 0,
+                liquidity: Number(m.liquidity) || 0,
                 startDate: m.startDate,
                 endDate: m.endDate,
                 active: m.active,
@@ -86,7 +88,8 @@ export async function loader({ params }: LoaderFunctionArgs) {
                 outcomes: transformedOutcomes,
                 clobTokenIds: clobTokenIds.filter((tid: string) => !!tid),
                 resolutionSource: m.resolutionSource,
-                rules: m.rules
+                rules: m.rules,
+                commentCount: m.commentCount || 0
             });
         }
 
@@ -206,10 +209,12 @@ export async function loader({ params }: LoaderFunctionArgs) {
 
         const market = {
             id: event.id,
+            eventId: event.id,
             title: event.title,
             description: event.description || (event.markets?.[0]?.description) || '',
             category: event.tags?.[0]?.label || 'General',
             volume: totalVolume,
+            liquidity: Number(event.liquidity) || 0,
             startDate: event.startDate || event.markets?.[0]?.startDate,
             endDate: event.endDate || event.markets?.[0]?.endDate,
             active: event.active,
@@ -217,7 +222,8 @@ export async function loader({ params }: LoaderFunctionArgs) {
             outcomes: transformedOutcomes,
             clobTokenIds: allClobTokenIds,
             resolutionSource: event.resolutionSource,
-            rules: event.rules
+            rules: event.rules,
+            commentCount: event.commentCount || 0
         };
 
         return Response.json(market);

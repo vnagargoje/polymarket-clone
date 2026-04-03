@@ -1,5 +1,6 @@
 export interface Market {
     id: string;
+    eventId?: string; // Parent event ID for comments
     title: string;
     description: string;
     category: string;
@@ -12,6 +13,8 @@ export interface Market {
     resolutionSource?: string;
     rules?: string;
     percentChange?: number;
+    commentCount?: number;
+    liquidity?: number;
 }
 
 export interface Outcome {
@@ -31,11 +34,40 @@ export interface MarketFilter {
     sortDirection?: 'asc' | 'desc';
 }
 
+export interface Comment {
+    id: string;
+    body: string;
+    parentEntityType: string;
+    parentEntityID: number;
+    parentCommentID?: string;
+    userAddress: string;
+    replyAddress?: string;
+    createdAt: string;
+    updatedAt: string;
+    profile: Profile;
+    reactionCount: number;
+    reportCount: number;
+    reactions?: any[];
+}
+
+export interface Profile {
+    name: string;
+    pseudonym: string;
+    displayUsernamePublic: boolean;
+    bio?: string;
+    isMod?: boolean;
+    isCreator?: boolean;
+    proxyWallet?: string;
+    baseAddress?: string;
+    profileImage?: string;
+}
+
 export interface ApiResponse<T> {
     data: T;
     meta?: {
         total: number;
         page: number;
         limit: number;
+        hasMore?: boolean;
     };
 }

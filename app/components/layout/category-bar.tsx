@@ -17,6 +17,7 @@ import {
     Search
 } from 'lucide-react';
 import { useRef, useState, useEffect } from 'react';
+import { useNavigate, useLocation } from 'react-router';
 import { getCategories } from '~/services/api/markets';
 
 // Icons mapping based on slug
@@ -37,6 +38,8 @@ const ICON_MAP: Record<string, any> = {
 
 export function CategoryBar() {
     const { filter, setFilter } = useStore();
+    const navigate = useNavigate();
+    const location = useLocation();
     const scrollRef = useRef<HTMLDivElement>(null);
     const [categories, setCategories] = useState<{ label: string; slug: string }[]>([]);
     const [loading, setLoading] = useState(true);
@@ -123,7 +126,12 @@ export function CategoryBar() {
                             return (
                                 <button
                                     key={cat.slug || 'all'}
-                                    onClick={() => setFilter('category', cat.slug || null)}
+                                    onClick={() => {
+                                        setFilter('category', cat.slug || null);
+                                        if (location.pathname !== '/') {
+                                            navigate('/');
+                                        }
+                                    }}
                                     className={cn(
                                         "group flex items-center gap-2.5 px-4 py-2 rounded-xl whitespace-nowrap transition-all duration-300 text-[13px] font-bold border",
                                         isActive
