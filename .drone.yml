@@ -21,10 +21,14 @@ steps:
       - "echo $DO_API_TOKEN | docker login registry.digitalocean.com --username $DO_USERNAME --password-stdin"
 
   - name: build-and-push
+    depends_on: 
+      - login
     commands:
       - "docker buildx build --platform linux/amd64 . -t registry.digitalocean.com/fux/polymarket:${DRONE_COMMIT_SHA:0:10} -t registry.digitalocean.com/fux/polymarket:latest --push"
 
   - name: deploy-to-droplet
+    depends_on: 
+      - build-and-push
     image: appleboy/drone-ssh
     settings:
       host:
@@ -39,6 +43,8 @@ steps:
         - docker compose up -d
 
   - name: send_failure
+    depends_on:
+      - deploy-to-droplet
     environment:
       webhook:
         from_secret: WEBHOOK
@@ -48,11 +54,10 @@ steps:
     when:
       status:
         - failure
-    depends_on:
-      - build-and-push
-      - deploy-to-droplet
 
   - name: send_success
+    depends_on:
+      - deploy-to-droplet
     environment:
       webhook:
         from_secret: WEBHOOK
@@ -62,9 +67,6 @@ steps:
     when:
       status:
         - success
-    depends_on:
-      - build-and-push
-      - deploy-to-droplet
 
 trigger:
   event:
