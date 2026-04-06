@@ -12,4 +12,6 @@ export default [
     route("api/orderbook/:tokenId", "routes/api/orderbook/$tokenId.tsx"),
     route("api/search", "routes/api/search.ts"),
     route("api/comments", "routes/api/comments.ts"),
+    route("api/stats", "routes/api/stats.ts"),
+    route("api/rpc", "routes/api/rpc.ts"),
 ] satisfies RouteConfig;
