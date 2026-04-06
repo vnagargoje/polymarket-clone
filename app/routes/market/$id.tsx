@@ -5,7 +5,6 @@ import { useParams, useSearchParams, Link } from 'react-router';
 import { getMarket, getMarketOutcomes, getMarketActivity } from '~/services/api/markets';
 import Icon from '@mdi/react';
 import { mdiCheckboxMarkedOutline } from '@mdi/js';
-import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Card } from '~/components/ui/card';
 import { Skeleton } from '~/components/ui/skeleton';
@@ -26,7 +25,6 @@ import { ChartHeader, type ChartTab } from '~/components/market/chart-header';
 import { MarketHeaderV2 } from '~/components/market/market-header-v2';
 import { PriceChart } from '~/components/market/price-chart';
 import { UserActivityChart } from '~/components/market/user-activity-chart';
-import { BinaryOutcomeBar } from '~/components/market/binary-outcome-bar';
 import { getUnderlyingAsset, extractTargetPrice } from '~/utils/asset-utils';
 import { fetchOHLCData } from '~/services/api/prices';
 
@@ -452,23 +450,7 @@ export default function MarketPage() {
 
                         {/* Outcomes List - hidden for binary markets */}
                         {!isBinaryMain && <div className="rounded-2xl border border-white/5 bg-[#161a24] overflow-hidden shadow-2xl relative">
-                            {/* Binary market: show split bar UI */}
-                            {isBinaryMain && outcomesWithLivePrices && outcomesWithLivePrices.length >= 2 ? (
-                                <BinaryOutcomeBar
-                                    yesPrice={yesPrice}
-                                    noPrice={noPrice}
-                                    yesVolume={outcomesWithLivePrices.find(o => o.name === 'Yes')?.volume}
-                                    noVolume={outcomesWithLivePrices.find(o => o.name === 'No')?.volume}
-                                    selectedSide={side}
-                                    tradeType={tradeType}
-                                    onSelect={(s) => {
-                                        setSide(s);
-                                        const target = outcomesWithLivePrices.find(o => o.name === (s === 'YES' ? 'Yes' : 'No'));
-                                        if (target) { setSelectedOutcomeId(target.id); setOrderBookOutcomeId(target.id); }
-                                    }}
-                                />
-                            ) : (
-                                <>
+                            <>
                                     <div className="grid grid-cols-[1fr_120px_300px] px-8 py-4 border-b border-white/5 text-[10px] font-black uppercase tracking-[0.15em] text-muted-foreground/60 bg-[#0e1116]">
                                         <span>Option</span>
                                         <span className="text-right pr-4">Probability</span>
@@ -683,7 +665,6 @@ export default function MarketPage() {
                                         );
                                     })()}
                                 </>
-                            )}
                         </div>}
 
                         {/* ── New Section: Resolution Rules (Figma) ── */}
