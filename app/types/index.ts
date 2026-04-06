@@ -5,6 +5,7 @@ export interface Market {
     description: string;
     category: string;
     volume: number;
+    volume24h?: number;
     endDate: string; // ISO date string
     outcomes: Outcome[];
     active: boolean;
@@ -15,6 +16,7 @@ export interface Market {
     percentChange?: number;
     commentCount?: number;
     liquidity?: number;
+    traderCount?: number;
 }
 
 export interface Outcome {
@@ -70,4 +72,15 @@ export interface ApiResponse<T> {
         limit: number;
         hasMore?: boolean;
     };
+}
+
+export interface Activity {
+    id: string;
+    timestamp: string;
+    userAddress: string;
+    userName?: string;
+    outcomeId: string;
+    side: 'YES' | 'NO';
+    size: number;
+    price: number;
 }
