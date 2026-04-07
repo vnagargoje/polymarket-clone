@@ -6,16 +6,18 @@ interface StatItemProps {
     value: string;
     valueColor?: string;
     showSeparator?: boolean;
+    loading?: boolean;
 }
 
-const StatItem = ({ label, value, valueColor, showSeparator = true }: StatItemProps) => (
+const StatItem = ({ label, value, valueColor, showSeparator = true, loading }: StatItemProps) => (
     <div className="flex flex-1 items-center justify-center relative px-4 py-3 min-w-[120px]">
         <div className="flex flex-col items-center">
             <span className="text-[9px] uppercase tracking-[0.15em] text-[#8b8e9b] font-black mb-1.5 leading-none">
                 {label}
             </span>
             <span className={cn(
-                "text-[15px] font-black tracking-tight leading-none",
+                "text-[15px] font-black tracking-tight leading-none transition-all duration-300",
+                loading ? "opacity-40 animate-pulse" : "opacity-100",
                 valueColor || "text-foreground"
             )}>
                 {value}
@@ -27,53 +29,68 @@ const StatItem = ({ label, value, valueColor, showSeparator = true }: StatItemPr
     </div>
 );
 
+interface GlobalStats {
+    totalVolume: string;
+    totalMarkets: string;
+    tradersToday: string;
+    btc: string;
+    eth: string;
+}
+
+const LOADING_STATS: GlobalStats = {
+    totalVolume: '...',
+    totalMarkets: '...',
+    tradersToday: '...',
+    btc: '...',
+    eth: '...',
+};
+
 export function StatsBar() {
-    const [stats, setStats] = useState({
-        totalVolume: '$1.24B',
-        totalPolls: '2,841',
-        tradersToday: '48,312',
-        btc: '$97,240',
-        eth: '$3,412',
-    });
+    const [stats, setStats] = useState<GlobalStats>(LOADING_STATS);
+    const [loading, setLoading] = useState(true);
 
     useEffect(() => {
-        const fetchPrices = async () => {
-            try {
-                // Fetch real prices from Binance for BTC and ETH
-                const [btcRes, ethRes] = await Promise.all([
-                    fetch('https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT').then(r => r.json()),
-                    fetch('https://api.binance.com/api/v3/ticker/price?symbol=ETHUSDT').then(r => r.json())
-                ]);
+        let mounted = true;
 
-                if (btcRes.price && ethRes.price) {
-                    setStats(prev => ({
-                        ...prev,
-                        btc: `$${Math.round(parseFloat(btcRes.price)).toLocaleString()}`,
-                        eth: `$${Math.round(parseFloat(ethRes.price)).toLocaleString()}`
-                    }));
-                }
-            } catch (err) {
-                console.error('Failed to fetch real-time crypto prices:', err);
+        const refresh = async () => {
+            try {
+                const res = await fetch('/api/stats');
+                if (!res.ok) return;
+                const data = await res.json();
+                if (!mounted) return;
+
+                setStats(prev => ({
+                    totalVolume: data.totalVolume ?? prev.totalVolume,
+                    totalMarkets: data.totalMarkets ?? prev.totalMarkets,
+                    tradersToday: data.tradersToday ?? prev.tradersToday,
+                    btc: data.btc ?? prev.btc,
+                    eth: data.eth ?? prev.eth,
+                }));
+            } catch {
+                // keep existing values
+            } finally {
+                if (mounted) setLoading(false);
             }
         };
 
-        fetchPrices();
-        const interval = setInterval(fetchPrices, 30000); // Update every 30 seconds
-        return () => clearInterval(interval);
+        refresh();
+        const interval = setInterval(refresh, 30_000);
+        return () => {
+            mounted = false;
+            clearInterval(interval);
+        };
     }, []);
 
     return (
         <div className="w-full bg-[#0d0e12] pt-4 pb-2">
             <div className="container max-w-screen-xl mx-auto px-4 md:px-6 lg:px-8">
-                {/* Glowing Stats Container */}
                 <div className="relative group">
-                    {/* Sharp Neon Border Glow - Figma Match */}
                     <div className="relative flex flex-wrap lg:flex-nowrap items-center justify-between py-1 bg-[#0d0e12] border border-[#7c3aed]/60 rounded-md shadow-[0_0_8px_rgba(124,58,237,0.4)] overflow-hidden">
-                        <StatItem label="Total Volume" value={stats.totalVolume} />
-                        <StatItem label="Total Polls" value={stats.totalPolls} />
-                        <StatItem label="Traders Today" value={stats.tradersToday} />
-                        <StatItem label="BTC" value={stats.btc} valueColor="text-surge-gold" />
-                        <StatItem label="ETH" value={stats.eth} valueColor="text-surge-purple" showSeparator={false} />
+                        <StatItem label="Total Volume" value={stats.totalVolume} loading={loading} />
+                        <StatItem label="Active Markets" value={stats.totalMarkets} loading={loading} />
+                        <StatItem label="Traders Today" value={stats.tradersToday} loading={loading} />
+                        <StatItem label="BTC" value={stats.btc} valueColor="text-surge-gold" loading={loading} />
+                        <StatItem label="ETH" value={stats.eth} valueColor="text-surge-purple" showSeparator={false} loading={loading} />
                     </div>
                 </div>
             </div>

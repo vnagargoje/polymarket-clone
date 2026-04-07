@@ -62,8 +62,6 @@ export async function loader({ request }: LoaderFunctionArgs) {
         // Our list consists of the core special items, followed by the most common polymarket tags (dynamically checked), and then the rest of the overflowing dynamic tags
         const categories = [
             { label: 'Trending', slug: '' },
-            { label: 'Breaking', slug: 'breaking' },
-            { label: 'New', slug: 'new' },
             // Add top 12 known categories if they were found in dynamic aggregation (almost certainly they were, but this guarantees consistent top-level ordering like PM website)
             ...forcedSlugs.map(slug => {
                 const found = dynamicTags.find(t => t.slug.toLowerCase() === slug);

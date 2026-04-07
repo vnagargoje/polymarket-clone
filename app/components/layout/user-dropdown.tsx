@@ -60,7 +60,7 @@ export function UserDropdown() {
                             </AvatarFallback>
                         </Avatar>
                         <div className="flex flex-col">
-                            <span className="text-[14px] font-black text-foreground leading-tight">vaibhavn</span>
+                            <span className="text-[14px] font-black text-foreground leading-tight">{truncatedAddress}</span>
                             <div className="flex items-center gap-1.5 group cursor-pointer" onClick={copyAddress}>
                                 <span className="text-[12px] font-bold text-muted-foreground group-hover:text-foreground transition-colors">
                                     {truncatedAddress}
@@ -82,7 +82,7 @@ export function UserDropdown() {
 
                 {/* Logout Button */}
                 <DropdownMenuItem
-                    onClick={() => disconnect()}
+                    onSelect={() => disconnect()}
                     className="flex items-center gap-3 py-2 px-3 focus:bg-red-500/10 text-surge-red rounded-xl cursor-pointer"
                 >
                     <LogOut className="w-4 h-4" />

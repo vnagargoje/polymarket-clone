@@ -214,11 +214,11 @@ function CommentItem({ comment }: { comment: Comment }) {
             <div className="flex gap-4">
                 {/* Avatar */}
                 <div className="w-10 h-10 rounded-full bg-white/5 overflow-hidden shrink-0 border border-white/5 shadow-sm">
-                    {comment.profile.profileImage ? (
-                        <img src={comment.profile.profileImage} alt={comment.profile.pseudonym} className="w-full h-full object-cover" />
+                    {comment.profile?.profileImage ? (
+                        <img src={comment.profile.profileImage} alt={comment.profile.pseudonym || 'User'} className="w-full h-full object-cover" />
                     ) : (
                         <div className="w-full h-full flex items-center justify-center text-[13px] font-black text-[#6e747e] bg-gradient-to-br from-white/5 to-white/[0.02]">
-                            {comment.profile.pseudonym.substring(0, 1).toUpperCase()}
+                            {(comment.profile?.pseudonym || '?').substring(0, 1).toUpperCase()}
                         </div>
                     )}
                 </div>
@@ -227,9 +227,9 @@ function CommentItem({ comment }: { comment: Comment }) {
                     <div className="flex items-center justify-between gap-2.5 mb-1">
                         <div className="flex items-center gap-2.5">
                             <span className="font-bold text-[14px] text-white hover:underline cursor-pointer transition-colors">
-                                {comment.profile.pseudonym}
+                                {comment.profile?.pseudonym || 'Anonymous'}
                             </span>
-                            {comment.profile.isMod && (
+                            {comment.profile?.isMod && (
                                 <span className="bg-surge-purple/10 text-surge-purple text-[9px] font-black uppercase px-1.5 py-0.5 rounded tracking-widest border border-surge-purple/20">
                                     MOD
                                 </span>

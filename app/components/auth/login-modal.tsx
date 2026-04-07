@@ -6,6 +6,9 @@ import { Button } from '~/components/ui/button';
 import { X, ChevronLeft, Mail, ShieldCheck } from 'lucide-react';
 import { useStore } from '~/stores/useStore';
 import { useConnect, useAccount } from 'wagmi';
+import { injected } from 'wagmi/connectors';
+
+declare global { interface Window { ethereum?: any; } }
 
 interface LoginModalProps {
     isOpen: boolean;
@@ -19,7 +22,7 @@ export function LoginModal({ isOpen, onClose }: LoginModalProps) {
     const [email, setEmail] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const login = useStore((state) => state.login);
-    const { connect, connectors } = useConnect();
+    const { connect } = useConnect();
     const { isConnected } = useAccount();
 
     useEffect(() => {
@@ -40,24 +43,11 @@ export function LoginModal({ isOpen, onClose }: LoginModalProps) {
         if (!email) return;
         setIsLoading(true);
 
-        // Simulate a delay for "Magic" link request
         await new Promise((resolve) => setTimeout(resolve, 1500));
 
-        if (email === 'vaibhavprof111@gmail.com') {
-            setScreen('magic');
-            setIsLoading(false);
-
-            setTimeout(() => {
-                setScreen('success');
-                setTimeout(() => {
-                    login(email);
-                    onClose();
-                }, 1500);
-            }, 3000);
-        } else {
-            setIsLoading(false);
-            setScreen('cancelled');
-        }
+        // Email login is not supported — only MetaMask wallet connection
+        setIsLoading(false);
+        setScreen('cancelled');
     };
 
     return (
@@ -140,18 +130,16 @@ export function LoginModal({ isOpen, onClose }: LoginModalProps) {
                                         ].map((wallet) => (
                                             <button
                                                 key={wallet.id}
-                                                onClick={() => {
-                                                    const mmConnector = connectors.find(c => 
-                                                        c.id.toLowerCase().includes('metamask') || 
-                                                        c.name.toLowerCase().includes('metamask')
-                                                    );
-                                                    if (mmConnector) {
-                                                        connect({ connector: mmConnector });
-                                                    } else {
-                                                        const injectedConnector = connectors.find(c => c.id === 'injected');
-                                                        if (injectedConnector) {
-                                                            connect({ connector: injectedConnector });
+                                                onClick={async () => {
+                                                    if (typeof window !== 'undefined' && window.ethereum) {
+                                                        try {
+                                                            await window.ethereum.request({ method: 'eth_requestAccounts' });
+                                                            connect({ connector: injected({ target: 'metaMask' }) });
+                                                        } catch (e) {
+                                                            console.error('MetaMask connect error', e);
                                                         }
+                                                    } else {
+                                                        window.open('https://metamask.io/download/', '_blank');
                                                     }
                                                 }}
                                                 className="bg-[#1c1f26] hover:bg-[#252a35] border border-[#2a2d35] rounded-[12px] h-[64px] flex items-center justify-center transition-colors"

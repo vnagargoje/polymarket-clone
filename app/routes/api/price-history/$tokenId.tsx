@@ -47,7 +47,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 
             const apiUrl = new URL('https://clob.polymarket.com/prices-history');
             apiUrl.searchParams.set('market', tokenId);
-            apiUrl.searchParams.set('interval', interval === 'all' ? 'max' : interval);
+            apiUrl.searchParams.set('interval', interval);
             apiUrl.searchParams.set('fidelity', fidelityValue.toString());
 
             const response = await fetch(apiUrl.toString(), {

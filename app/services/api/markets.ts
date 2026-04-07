@@ -28,6 +28,11 @@ export const getMarketOutcomes = async (id: string): Promise<Outcome[]> => {
     return data.outcomes;
 };
 
+export const getMarketActivity = async (id: string) => {
+    const { data } = await api.get<any[]>(`/markets/${id}/activity`);
+    return data;
+};
+
 export const getComments = async (params: {
     parent_entity_id: string;
     parent_entity_type?: 'Event' | 'Series' | 'market';

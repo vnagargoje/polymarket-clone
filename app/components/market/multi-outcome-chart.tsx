@@ -5,6 +5,8 @@ import { useState, useMemo } from 'react';
 import {
     LineChart,
     Line,
+    AreaChart,
+    Area,
     XAxis,
     YAxis,
     Tooltip,
@@ -31,8 +33,7 @@ export interface OutcomeSeries {
 
 interface MultiOutcomeChartProps {
     outcomes: OutcomeSeries[];
-    interval?: ChartInterval;
-    onIntervalChange?: (v: ChartInterval) => void;
+    interval: ChartInterval;
 }
 
 // ── Constants ──────────────────────────────────────────────────────────────
@@ -197,16 +198,16 @@ export function IntervalBar({
     onChange: (v: ChartInterval) => void;
 }) {
     return (
-        <div className="flex items-center gap-1 justify-end pb-1">
+        <div className="flex items-center gap-1.5 justify-end">
             {INTERVALS.map(({ label, value }) => {
                 const isActive = interval === value;
                 return (
                     <button
                         key={value}
                         onClick={() => onChange(value)}
-                        className={`px-2 py-1 rounded-[5px] text-[11px] font-bold transition-colors ${isActive
-                            ? 'bg-[#6baaf522] text-[#6baaf5]'
-                            : 'text-[#6e747e] hover:text-[#c4c7cc] hover:bg-[#22262b]'
+                        className={`px-2 py-1 rounded-[4px] text-[10px] font-black tracking-widest transition-all ${isActive
+                            ? 'bg-white/10 text-foreground ring-1 ring-white/10'
+                            : 'text-muted-foreground/40 hover:text-muted-foreground/80 hover:bg-white/5'
                             }`}
                     >
                         {label}
@@ -217,16 +218,47 @@ export function IntervalBar({
     );
 }
 
+export function ChartFooter({ 
+    volume, 
+    lastUpdated, 
+    interval, 
+    onIntervalChange 
+}: { 
+    volume?: string; 
+    lastUpdated?: string;
+    interval: ChartInterval;
+    onIntervalChange: (v: ChartInterval) => void;
+}) {
+    return (
+        <div className="flex items-center justify-between mt-8 pt-4 border-t border-white/5">
+            <div className="flex items-center gap-4">
+                <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-black text-foreground">
+                        {volume || '$0.00'}
+                    </span>
+                    <span className="text-[11px] font-black text-muted-foreground/40 uppercase tracking-widest">
+                        Vol.
+                    </span>
+                </div>
+                <div className="flex items-center gap-2">
+                    <div className="h-4 w-[1px] bg-white/5" />
+                    <span className="text-[11px] font-black text-muted-foreground/40 uppercase tracking-widest">
+                        {lastUpdated || 'No Date'}
+                    </span>
+                </div>
+            </div>
+            
+            <IntervalBar interval={interval} onChange={onIntervalChange} />
+        </div>
+    );
+}
+
 // ── Component ──────────────────────────────────────────────────────────────
 
 export function MultiOutcomeChart({
     outcomes,
-    interval: intervalProp,
-    onIntervalChange,
+    interval
 }: MultiOutcomeChartProps) {
-    const [internalInterval, setInternalInterval] = useState<ChartInterval>('all');
-    const interval = intervalProp ?? internalInterval;
-    const handleInterval = onIntervalChange ?? setInternalInterval;
 
     // Fetch price history for ALL outcomes in parallel
     const queries = useQueries({
@@ -289,78 +321,127 @@ export function MultiOutcomeChart({
         );
     }
 
-    return (
-        <div className="w-full h-full">
-            {/* ── Multi-Line Chart (fills whatever height the parent gives) ── */}
-            <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                    data={chartData}
-                    margin={{ top: 10, right: 38, bottom: 20, left: 0 }}
-                >
-                    <CartesianGrid
-                        horizontal={true}
-                        vertical={false}
-                        stroke="#ffffff"
-                        strokeOpacity={0.06}
-                        strokeDasharray="4 4"
-                    />
+    const isSingle = outcomes.length === 1;
 
-                    <XAxis
-                        dataKey="date"
-                        type="number"
-                        scale="time"
-                        domain={['dataMin', 'dataMax']}
-                        tickFormatter={v => xTickFormat(v, interval)}
-                        stroke="#2D2D2D"
-                        tick={{ fill: '#6e747e', fontSize: 11 }}
-                        tickLine={false}
-                        axisLine={false}
-                        minTickGap={55}
-                    />
-                    <YAxis
-                        orientation="right"
-                        domain={[0, roundedMax]}
-                        ticks={yTicks}
-                        tickFormatter={v => `${Math.round(v * 100)}%`}
-                        stroke="#2D2D2D"
-                        tick={{ fill: '#6e747e', fontSize: 11 }}
-                        tickLine={false}
-                        axisLine={false}
-                        width={36}
-                    />
-                    <Tooltip
-                        content={<MultiTooltip outcomes={outcomes} interval={interval} />}
-                        cursor={{ stroke: '#3D4048', strokeWidth: 1, strokeDasharray: '4 3' }}
-                    />
-                    {outcomes.map(o => (
-                        <Line
-                            key={o.clobTokenId}
-                            type="monotone"
-                            dataKey={o.clobTokenId}
-                            stroke={o.color}
-                            strokeWidth={2}
-                            dot={(dotProps: any) => {
-                                // Only render on the last point and only if it has a value
-                                if (
-                                    dotProps.index !== chartData.length - 1 ||
-                                    dotProps.value === undefined ||
-                                    dotProps.value === null
-                                ) return null;
-                                return (
-                                    <PulsingEndpointDot
-                                        key={`live-${o.clobTokenId}`}
-                                        cx={dotProps.cx}
-                                        cy={dotProps.cy}
-                                        color={o.color}
-                                    />
-                                );
-                            }}
-                            activeDot={{ r: 5, fill: o.color, stroke: '#15191d', strokeWidth: 2 }}
-                            isAnimationActive={false}
-                            connectNulls
+    return (
+        <div className="w-full h-full relative group/chart">
+            <ResponsiveContainer width="100%" height="100%">
+                {isSingle ? (
+                    <AreaChart data={chartData} margin={{ top: 10, right: 38, bottom: 20, left: 0 }}>
+                        <defs>
+                            <linearGradient id="colorGreen" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="5%" stopColor="#22C55E" stopOpacity={0.25} />
+                                <stop offset="95%" stopColor="#22C55E" stopOpacity={0} />
+                            </linearGradient>
+                        </defs>
+                        <CartesianGrid horizontal vertical={false} stroke="#ffffff" strokeOpacity={0.06} strokeDasharray="4 4" />
+                        <XAxis
+                            dataKey="date"
+                            type="number"
+                            scale="time"
+                            domain={['dataMin', 'dataMax']}
+                            tickFormatter={v => xTickFormat(v, interval)}
+                            stroke="#2D2D2D"
+                            tick={{ fill: '#6e747e', fontSize: 11 }}
+                            tickLine={false}
+                            axisLine={false}
+                            minTickGap={55}
                         />
-                    ))}
-                </LineChart>
+                        <YAxis
+                            orientation="right"
+                            domain={[0, roundedMax]}
+                            ticks={yTicks}
+                            tickFormatter={v => `${Math.round(v * 100)}%`}
+                            stroke="#2D2D2D"
+                            tick={{ fill: '#6e747e', fontSize: 11 }}
+                            tickLine={false}
+                            axisLine={false}
+                            width={36}
+                        />
+                        <Tooltip
+                            content={<MultiTooltip outcomes={outcomes} interval={interval} />}
+                            cursor={{ stroke: '#3D4048', strokeWidth: 1, strokeDasharray: '4 3' }}
+                        />
+                        {outcomes.map(o => (
+                            <Area
+                                key={o.clobTokenId}
+                                type="monotone"
+                                dataKey={o.clobTokenId}
+                                stroke="#22C55E"
+                                strokeWidth={2.5}
+                                fillOpacity={1}
+                                fill="url(#colorGreen)"
+                                animationDuration={1000}
+                                dot={(dotProps: any) => {
+                                    if (dotProps.index !== chartData.length - 1) return null;
+                                    return (
+                                        <PulsingEndpointDot
+                                            key={`live-${o.clobTokenId}`}
+                                            cx={dotProps.cx}
+                                            cy={dotProps.cy}
+                                            color="#22C55E"
+                                        />
+                                    );
+                                }}
+                                activeDot={{ r: 6, fill: '#22C55E', stroke: '#15191d', strokeWidth: 2 }}
+                            />
+                        ))}
+                    </AreaChart>
+                ) : (
+                    <LineChart data={chartData} margin={{ top: 10, right: 38, bottom: 20, left: 0 }}>
+                        <CartesianGrid horizontal vertical={false} stroke="#ffffff" strokeOpacity={0.06} strokeDasharray="4 4" />
+                        <XAxis
+                            dataKey="date"
+                            type="number"
+                            scale="time"
+                            domain={['dataMin', 'dataMax']}
+                            tickFormatter={v => xTickFormat(v, interval)}
+                            stroke="#2D2D2D"
+                            tick={{ fill: '#6e747e', fontSize: 11 }}
+                            tickLine={false}
+                            axisLine={false}
+                            minTickGap={55}
+                        />
+                        <YAxis
+                            orientation="right"
+                            domain={[0, roundedMax]}
+                            ticks={yTicks}
+                            tickFormatter={v => `${Math.round(v * 100)}%`}
+                            stroke="#2D2D2D"
+                            tick={{ fill: '#6e747e', fontSize: 11 }}
+                            tickLine={false}
+                            axisLine={false}
+                            width={36}
+                        />
+                        <Tooltip
+                            content={<MultiTooltip outcomes={outcomes} interval={interval} />}
+                            cursor={{ stroke: '#3D4048', strokeWidth: 1, strokeDasharray: '4 3' }}
+                        />
+                        {outcomes.map(o => (
+                            <Line
+                                key={o.clobTokenId}
+                                type="monotone"
+                                dataKey={o.clobTokenId}
+                                stroke={o.color}
+                                strokeWidth={2}
+                                dot={(dotProps: any) => {
+                                    if (dotProps.index !== chartData.length - 1) return null;
+                                    return (
+                                        <PulsingEndpointDot
+                                            key={`live-${o.clobTokenId}`}
+                                            cx={dotProps.cx}
+                                            cy={dotProps.cy}
+                                            color={o.color}
+                                        />
+                                    );
+                                }}
+                                activeDot={{ r: 5, fill: o.color, stroke: '#15191d', strokeWidth: 2 }}
+                                isAnimationActive={false}
+                                connectNulls
+                            />
+                        ))}
+                    </LineChart>
+                )}
             </ResponsiveContainer>
         </div>
     );
