@@ -218,13 +218,13 @@ export function IntervalBar({
     );
 }
 
-export function ChartFooter({ 
-    volume, 
-    lastUpdated, 
-    interval, 
-    onIntervalChange 
-}: { 
-    volume?: string; 
+export function ChartFooter({
+    volume,
+    lastUpdated,
+    interval,
+    onIntervalChange
+}: {
+    volume?: string;
     lastUpdated?: string;
     interval: ChartInterval;
     onIntervalChange: (v: ChartInterval) => void;
@@ -247,7 +247,7 @@ export function ChartFooter({
                     </span>
                 </div>
             </div>
-            
+
             <IntervalBar interval={interval} onChange={onIntervalChange} />
         </div>
     );
