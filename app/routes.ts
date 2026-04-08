@@ -3,6 +3,7 @@ import { type RouteConfig, index, route } from "@react-router/dev/routes";
 export default [
     index("routes/_index.tsx"),
     route("market/:id", "routes/market/$id.tsx"),
+    route("portfolio", "routes/portfolio.tsx"),
 
     route("api/markets", "routes/api/markets/loader.ts"),
     route("api/categories", "routes/api/categories/loader.ts"),
