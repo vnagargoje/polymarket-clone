@@ -21,6 +21,7 @@ interface AppState {
             passphrase: string;
         } | null;
         isTermsAccepted: boolean;
+        balance: number;
     };
     recentSearches: any[];
     addRecentSearch: (item: any) => void;
@@ -54,6 +55,7 @@ export const useStore = create<AppState>()(
                 proxyAddress: null,
                 apiKeys: null,
                 isTermsAccepted: false,
+                balance: 0,
             },
             recentSearches: [],
             addRecentSearch: (item) =>
@@ -96,6 +98,7 @@ export const useStore = create<AppState>()(
                         proxyAddress: null,
                         apiKeys: null,
                         isTermsAccepted: false,
+                        balance: 0,
                     },
                 }),
         }),
