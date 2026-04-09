@@ -117,16 +117,20 @@ export async function loader({ params }: LoaderFunctionArgs) {
                 const targetIndex = yesIndex >= 0 ? yesIndex : 0;
 
                 const clobTokenId = mapTokens[targetIndex] || mapTokens[0];
-                if (clobTokenId) {
-                    allClobTokenIds.push(clobTokenId);
-                }
+                const noIndex = mapOutcomes.findIndex((o: string) => o.toLowerCase() === 'no');
+                const clobTokenIdNo = noIndex >= 0 ? mapTokens[noIndex] : (mapTokens.length === 2 ? mapTokens[1 - targetIndex] : null);
+
+                if (clobTokenId) allClobTokenIds.push(clobTokenId);
+                if (clobTokenIdNo) allClobTokenIds.push(clobTokenIdNo);
 
                 return {
                     id: market.id || `${event.id}-${index}`,
                     name: market.groupItemTitle || market.title || `Outcome ${index + 1}`,
                     price: Number(mapPrices[targetIndex] || 0),
+                    noPrice: noIndex >= 0 ? Number(mapPrices[noIndex] || (1 - Number(mapPrices[targetIndex] || 0))) : (1 - Number(mapPrices[targetIndex] || 0)),
                     volume: Number(market.volume) || 0,
                     clobTokenId: clobTokenId,
+                    clobTokenIdNo: clobTokenIdNo,
                     image: market.image || event.image
                 };
             });
@@ -143,67 +147,43 @@ export async function loader({ params }: LoaderFunctionArgs) {
             totalVolume = totalVolume || Number(mainMarket?.volume) || 0;
 
             if (clobTokenIds.length === 2 && outcomes.length === 2) {
-                // For binary markets, match by price proximity
-                try {
-                    // Fetch live prices for both tokens using midpoint
-                    const [price0Response, price1Response] = await Promise.all([
-                        fetch(`https://clob.polymarket.com/midpoint?token_id=${clobTokenIds[0]}`, {
-                            headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' }
-                        }),
-                        fetch(`https://clob.polymarket.com/midpoint?token_id=${clobTokenIds[1]}`, {
-                            headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' }
-                        })
-                    ]);
-
-                    const livePrice0 = price0Response.ok ? Number((await price0Response.json()).mid) : null;
-                    const livePrice1 = price1Response.ok ? Number((await price1Response.json()).mid) : null;
-
-                    // Match outcomes to tokens by price proximity
-                    const outcome0Price = Number(outcomePrices[0]);
-                    const outcome1Price = Number(outcomePrices[1]);
-
-                    const match0to0 = livePrice0 ? Math.abs(outcome0Price - livePrice0) : Infinity;
-                    const match0to1 = livePrice1 ? Math.abs(outcome0Price - livePrice1) : Infinity;
-                    const match1to0 = livePrice0 ? Math.abs(outcome1Price - livePrice0) : Infinity;
-                    const match1to1 = livePrice1 ? Math.abs(outcome1Price - livePrice1) : Infinity;
-
-                    const directMatch = match0to0 + match1to1;
-                    const swappedMatch = match0to1 + match1to0;
-                    const shouldSwap = swappedMatch < directMatch;
-
-                    transformedOutcomes = outcomes.map((outcome: string, index: number) => {
-                        const tokenIndex = shouldSwap ? (1 - index) : index;
-                        return {
-                            id: `${mainMarket?.id}-${index}`,
-                            name: outcome,
-                            price: Number(outcomePrices[index] || 0),
-                            volume: 0,
-                            clobTokenId: clobTokenIds[tokenIndex],
-                            image: event.image
-                        };
-                    });
-                } catch (error) {
-                    console.error('Error in smart matching:', error);
-                    // Fallback to simple index mapping
-                    transformedOutcomes = outcomes.map((outcome: string, index: number) => ({
-                        id: `${mainMarket?.id}-${index}`,
-                        name: outcome,
-                        price: Number(outcomePrices[index] || 0),
-                        volume: 0,
-                        clobTokenId: clobTokenIds[index],
-                        image: event.image
-                    }));
-                }
-            } else {
-                // For non-binary markets, use simple index mapping
+                // Simplified direct mapping for binary markets
+                // Frontend handles live price correction
                 transformedOutcomes = outcomes.map((outcome: string, index: number) => ({
                     id: `${mainMarket?.id}-${index}`,
                     name: outcome,
                     price: Number(outcomePrices[index] || 0),
                     volume: 0,
                     clobTokenId: clobTokenIds[index],
+                    clobTokenIdNo: clobTokenIds[1 - index],
                     image: event.image
                 }));
+            } else {
+                transformedOutcomes = outcomes.map((outcome: string, index: number) => {
+                    const yesIndex = outcomes.findIndex((o: string) => o.toLowerCase() === 'yes' || o === 'Yes');
+                    const noIndex = outcomes.findIndex((o: string) => o.toLowerCase() === 'no' || o === 'No');
+
+                    // If it's the main Yes outcome, identify its No counterpart
+                    const clobTokenId = clobTokenIds[index];
+                    let clobTokenIdNo = null;
+
+                    if (clobTokenIds.length === 2) {
+                        clobTokenIdNo = clobTokenIds[1 - index];
+                    } else if (noIndex >= 0 && clobTokenIds[noIndex]) {
+                        clobTokenIdNo = clobTokenIds[noIndex];
+                    }
+
+                    return {
+                        id: `${mainMarket?.id}-${index}`,
+                        name: outcome,
+                        price: Number(outcomePrices[index] || 0),
+                        noPrice: noIndex >= 0 ? Number(outcomePrices[noIndex] || (1 - Number(outcomePrices[index] || 0))) : (index === yesIndex && clobTokenIds.length === 2 ? Number(outcomePrices[1 - index] || (1 - Number(outcomePrices[index]))) : (1 - Number(outcomePrices[index] || 0))),
+                        volume: 0,
+                        clobTokenId: clobTokenId,
+                        clobTokenIdNo: clobTokenIdNo,
+                        image: event.image
+                    };
+                });
             }
         }
 
