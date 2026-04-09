@@ -25,7 +25,9 @@ export interface Outcome {
     price: number; // Probability (0-1)
     volume: number;
     image?: string;
-    clobTokenId?: string; // CLOB token ID for live price fetching
+    clobTokenId?: string; // CLOB token ID for live price fetching (YES)
+    clobTokenIdNo?: string; // CLOB token ID for live price fetching (NO)
+    noPrice?: number; // Real market price for NO side
     percentChange?: number;
 }
 
