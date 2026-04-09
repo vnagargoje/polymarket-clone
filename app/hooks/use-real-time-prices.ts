@@ -27,12 +27,10 @@ export function useRealTimePrices(tokenIds: string[] = []) {
         if (!tokenIds.length) return;
         if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
-        console.log('Connecting to CLOB WebSocket...');
         const ws = new WebSocket(CLOB_WS_URL);
         wsRef.current = ws;
 
         ws.onopen = () => {
-            console.log('CLOB WebSocket Connected');
             isConnected.current = true;
 
             // Subscribe to market updates using the correct format
@@ -79,12 +77,11 @@ export function useRealTimePrices(tokenIds: string[] = []) {
                 }
 
             } catch (err) {
-                console.warn('Error parsing WS message:', err);
+                // Silently skip corrupted messages
             }
         };
 
         ws.onclose = () => {
-            console.log('CLOB WebSocket Disconnected');
             isConnected.current = false;
             wsRef.current = null;
             // Retry connection after delay
@@ -92,7 +89,6 @@ export function useRealTimePrices(tokenIds: string[] = []) {
         };
 
         ws.onerror = (err) => {
-            console.error('CLOB WebSocket Error:', err);
             ws.close();
         };
 
@@ -112,7 +108,7 @@ export function useRealTimePrices(tokenIds: string[] = []) {
                         setPrices(prev => ({ ...prev, ...newPrices }));
                     }
                 } catch (err) {
-                    console.warn('Initial price fetch failed:', err);
+                    // Fail silently during initial fetch
                 }
             };
             initialFetch();
