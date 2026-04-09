@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router';
 import { useRealTimePrices } from '~/hooks/use-real-time-prices';
 import { Market } from '~/types';
 import { motion } from 'framer-motion';
-import { useQuery } from '@tanstack/react-query';
+import { useSparklineQuery } from '~/hooks/queries/history';
 import { formatNumber, cn, formatDate, truncateMiddle } from '~/utils/utils';
 import { TrendingUp, TrendingDown, Clock, Activity, BarChart3 } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, YAxis } from 'recharts';
@@ -80,18 +80,9 @@ function PriceChange({ value, className }: { value?: number, className?: string 
 }
 
 function MarketSparkline({ tokenId }: { tokenId?: string }) {
-    const { data: history, isLoading } = useQuery({
-        queryKey: ['sparkline', tokenId],
-        queryFn: async () => {
-            if (!tokenId) return null;
-            const res = await fetch(`/api/price-history/${tokenId}?interval=all&fidelity=1440`);
-            if (!res.ok) return null;
-            const data = await res.json();
-            // Data format from CLOB API is { history: [{ t: timestamp, p: price }, ...] }
-            return data.history?.map((p: any) => p.p) || null;
-        },
+    const { data: history, isLoading } = useSparklineQuery({
+        variables: tokenId || '',
         enabled: !!tokenId,
-        staleTime: 300_000, // 5 minutes cache
     });
 
     const sparklineData = history;
