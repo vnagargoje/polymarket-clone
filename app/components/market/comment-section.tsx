@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { getComments } from '~/services/api/markets';
+import { useCommentsQuery } from '~/hooks/queries/comments';
 import { Comment } from '~/types';
 import { Button } from '~/components/ui/button';
 import { Skeleton } from '~/components/ui/skeleton';
@@ -35,46 +34,12 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity }: C
     const [activeTab, setActiveTab] = useState<Tab>('comments');
 
     // Fetch comments - with fallback from Event to market type
-    const { data: comments, isLoading } = useQuery<Comment[]>({
-        queryKey: ['comments', activeTab === 'comments' ? eventId : null, activeTab === 'comments' ? marketId : null],
-        queryFn: async () => {
-            if (!eventId) return [];
-
-            // Helper to get array from result
-            const getArray = (res: any): Comment[] => {
-                if (Array.isArray(res)) return res;
-                if (res && Array.isArray(res.comments)) return res.comments;
-                if (res && Array.isArray(res.data)) return res.data;
-                return [];
-            };
-
-            // First try Event
-            try {
-                const res = await getComments({
-                    parent_entity_id: eventId,
-                    parent_entity_type: 'Event',
-                    limit: 50
-                });
-
-                let result = getArray(res);
-
-                // If we get comments, return them
-                if (result.length > 0) return result;
-
-                // If no comments and we have a separate marketId, try market type
-                if (marketId && marketId !== eventId) {
-                    const res2 = await getComments({
-                        parent_entity_id: marketId,
-                        parent_entity_type: 'market',
-                        limit: 50
-                    });
-                    return getArray(res2);
-                }
-                return result;
-            } catch (err) {
-                console.error("Failed to fetch comments:", err);
-                return [];
-            }
+    const { data: comments, isLoading } = useCommentsQuery({
+        variables: {
+            parent_entity_id: eventId,
+            fallback_id: marketId,
+            parent_entity_type: 'Event',
+            limit: 50
         },
         enabled: activeTab === 'comments' && !!eventId,
     });
