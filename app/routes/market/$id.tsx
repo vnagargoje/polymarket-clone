@@ -1,13 +1,12 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMarketQuery, useMarketOutcomesQuery, useOHLCQuery } from '~/hooks/queries/markets';
 import { format } from 'date-fns';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router';
-import { getMarket, getMarketOutcomes, getMarketActivity } from '~/services/api/markets';
 import Icon from '@mdi/react';
 import { mdiCheckboxMarkedOutline } from '@mdi/js';
 import { Button } from '~/components/ui/button';
 import { Card } from '~/components/ui/card';
-import { Skeleton } from '~/components/ui/skeleton';
+import { MarketPageSkeleton } from '~/components/skeleton/market-page-skeleton';
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert';
 import { AlertCircle, TrendingUp, ChevronDown, Info, Activity as ActivityIcon, ChevronLeft } from 'lucide-react';
 import { cn } from '~/utils/utils';
@@ -26,7 +25,6 @@ import { MarketHeaderV2 } from '~/components/market/market-header-v2';
 import { PriceChart } from '~/components/market/price-chart';
 import { UserActivityChart } from '~/components/market/user-activity-chart';
 import { getUnderlyingAsset, extractTargetPrice } from '~/utils/asset-utils';
-import { fetchOHLCData } from '~/services/api/prices';
 
 export default function MarketPage() {
     const { id } = useParams<{ id: string }>();
@@ -42,9 +40,6 @@ export default function MarketPage() {
     const [side, setSide] = useState<'YES' | 'NO'>(urlSide || 'YES');
     const [shares, setShares] = useState<string>('');
     const [limitPrice, setLimitPrice] = useState<string>('');
-    const [expiration, setExpiration] = useState(false);
-    const [expirationType, setExpirationType] = useState('5m');
-    const [showExpirationMenu, setShowExpirationMenu] = useState(false);
     const [orderType, setOrderType] = useState<'Limit' | 'Market'>('Limit');
     const [showOrderTypeMenu, setShowOrderTypeMenu] = useState(false);
     const [marketAmount, setMarketAmount] = useState<string>('');
@@ -52,8 +47,6 @@ export default function MarketPage() {
     const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
 
     const [orderBookSide, setOrderBookSide] = useState<'YES' | 'NO'>('YES');
-    // Dedicated state for which outcome's order book to show (independent of trade panel activeOutcome)
-    const [orderBookOutcomeId, setOrderBookOutcomeId] = useState<string | null>(null);
 
     const [isOutcomesExpanded, setIsOutcomesExpanded] = useState(false);
     const [isRulesExpanded, setIsRulesExpanded] = useState(true);
@@ -82,11 +75,9 @@ export default function MarketPage() {
     const {
         data: market,
         isLoading: isMarketLoading,
-    } = useQuery({
-        queryKey: ['market', marketId],
-        queryFn: () => getMarket(marketId),
+    } = useMarketQuery({
+        variables: marketId,
         enabled: !!marketId,
-        staleTime: 60000,
     });
 
     // Chart State
@@ -108,25 +99,23 @@ export default function MarketPage() {
     }, [market]);
 
     // Fetch Asset OHLC Data
-    const { data: ohlcData, isLoading: isOhlcLoading } = useQuery({
-        queryKey: ['ohlc', assetInfo?.symbol, chartInterval],
-        queryFn: () => fetchOHLCData(assetInfo!.symbol,
-            chartInterval === '1h' ? '1m' :
+    const { data: ohlcData, isLoading: isOhlcLoading } = useOHLCQuery({
+        variables: {
+            symbol: assetInfo?.symbol || '',
+            interval: chartInterval === '1h' ? '1m' :
                 chartInterval === '6h' ? '5m' :
                     chartInterval === '1d' ? '15m' :
                         chartInterval === '1w' ? '1h' : '4h'
-        ),
+        },
         enabled: !!assetInfo?.symbol && (activeChartTab === 'candlestick' || activeChartTab === 'asset'),
     });
 
 
     const {
         data: outcomes,
-    } = useQuery({
-        queryKey: ['outcomes', marketId],
-        queryFn: () => getMarketOutcomes(marketId),
+    } = useMarketOutcomesQuery({
+        variables: marketId,
         enabled: !!market,
-        staleTime: 60000,
     });
 
     // ── Pre-calculate probability legend (YES/NO) ──
@@ -149,33 +138,6 @@ export default function MarketPage() {
 
     // Live WebSocket prices for all outcomes
     const livePrices = useRealTimePrices(market?.clobTokenIds || []);
-    const isLivePricesLoading = false;
-
-    // Countdown Timer for Short-duration Markets
-    const [timeLeft, setTimeLeft] = useState<string>('');
-    useEffect(() => {
-        if (!market?.endDate) return;
-        const updateTimer = () => {
-            const now = new Date();
-            const end = new Date(market.endDate);
-            const diff = end.getTime() - now.getTime();
-            if (diff <= 0) {
-                setTimeLeft('Ended');
-            } else {
-                const hours = Math.floor(diff / (1000 * 60 * 60));
-                const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-                const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-                if (hours > 0) {
-                    setTimeLeft(`${hours}h ${minutes}m ${seconds}s remaining`);
-                } else {
-                    setTimeLeft(`${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')} remaining`);
-                }
-            }
-        };
-        updateTimer();
-        const timer = setInterval(updateTimer, 1000);
-        return () => clearInterval(timer);
-    }, [market?.endDate]);
 
     const { trading } = useStore();
 
@@ -199,56 +161,58 @@ export default function MarketPage() {
     // Merge live prices with outcomes
     const outcomesWithLivePrices = useMemo(() => {
         return outcomes?.map((outcome) => {
-            const livePrice = !isLivePricesLoading && livePrices && outcome.clobTokenId && outcome.clobTokenId !== '_timestamp'
+            const livePrice = livePrices && outcome.clobTokenId && outcome.clobTokenId !== '_timestamp'
                 ? (livePrices as any)[outcome.clobTokenId]
+                : undefined;
+
+            const livePriceNo = livePrices && outcome.clobTokenIdNo
+                ? (livePrices as any)[outcome.clobTokenIdNo]
                 : undefined;
 
             return {
                 ...outcome,
-                price: (livePrice !== undefined && livePrice !== null) ? livePrice : outcome.price
+                price: (livePrice !== undefined && livePrice !== null) ? livePrice : outcome.price,
+                noPrice: (livePriceNo !== undefined && livePriceNo !== null) ? livePriceNo : (outcome.noPrice || (1 - outcome.price))
             };
         });
-    }, [outcomes, livePrices, isLivePricesLoading]);
-
-    const [prevSelectedId, setPrevSelectedId] = useState<string | null>(null);
+    }, [outcomes, livePrices]);
 
     useEffect(() => {
         if (outcomesWithLivePrices && outcomesWithLivePrices.length > 0) {
-            const sortedList = [...outcomesWithLivePrices].sort((a, b) => (b.price || 0) - (a.price || 0));
             const isBinaryEnv = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
 
-            const defaultOutcome = isBinaryEnv
-                ? sortedList.find(o => o.name === 'Yes') || sortedList[0]
-                : sortedList[0];
-
             if (!selectedOutcomeId) {
+                const sortedList = [...outcomesWithLivePrices].sort((a, b) => (b.price || 0) - (a.price || 0));
+                const defaultOutcome = isBinaryEnv
+                    ? sortedList.find(o => o.name === 'Yes') || sortedList[0]
+                    : sortedList[0];
+
                 setSelectedOutcomeId(defaultOutcome.id);
-                setPrevSelectedId(defaultOutcome.id);
-                const p = defaultOutcome.price || 0;
-                const baseP = side === 'YES' ? p : (1 - p);
-                setLimitPrice(baseP.toFixed(3));
+
+                // Get actual price for the selected side
+                const p = side === 'YES'
+                    ? (outcomesWithLivePrices?.find(o => o.name === 'Yes')?.price || defaultOutcome.price || 0)
+                    : (outcomesWithLivePrices?.find(o => o.name === 'No')?.price || (1 - (defaultOutcome.price || 0)));
+
+                setLimitPrice(p.toFixed(3));
             }
-            else if (selectedOutcomeId && !prevSelectedId) {
-                setPrevSelectedId(selectedOutcomeId);
+            else {
+                // Update limit price when outcome or side changes
                 const current = outcomesWithLivePrices.find(o => o.id === selectedOutcomeId);
                 if (current) {
-                    const p = side === 'YES' ? current.price : (1 - current.price);
-                    setLimitPrice(p.toFixed(3));
-                }
-            }
-            else if (selectedOutcomeId !== prevSelectedId) {
-                setPrevSelectedId(selectedOutcomeId);
-                const current = isBinaryEnv
-                    ? sortedList.find(o => o.name === 'Yes') || sortedList.find(o => o.id === selectedOutcomeId)
-                    : sortedList.find(o => o.id === selectedOutcomeId);
+                    const isBinary = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+                    const target = isBinary
+                        ? (outcomesWithLivePrices.find(o => o.name === 'Yes') || current)
+                        : current;
 
-                if (current) {
-                    const p = side === 'YES' ? current.price : (1 - current.price);
+                    const p = side === 'YES'
+                        ? (target.price || 0)
+                        : (outcomesWithLivePrices?.find(o => o.name === 'No')?.price || (1 - (target.price || 0)));
                     setLimitPrice(p.toFixed(3));
                 }
             }
         }
-    }, [outcomesWithLivePrices, selectedOutcomeId, side, tradeType, outcomes, prevSelectedId]);
+    }, [selectedOutcomeId, side, outcomes, outcomesWithLivePrices]);
 
     // Switch to probability chart when an outcome is selected
     useEffect(() => {
@@ -305,13 +269,11 @@ export default function MarketPage() {
     const yesOutcome = outcomesWithLivePrices?.find((o: any) => o.name === 'Yes');
     const noOutcome = outcomesWithLivePrices?.find((o: any) => o.name === 'No');
 
-    const yesPrice = yesOutcome?.price ?? activeOutcome?.price ?? 0;
-    const noPrice = noOutcome?.price ?? (1 - yesPrice);
+    // Use actual prices from outcomes if they exist, otherwise fallback to complement
+    const yesPrice = yesOutcome?.price ?? activeOutcome?.price ?? 0.5;
+    const noPrice = noOutcome?.price ?? activeOutcome?.noPrice ?? (1 - yesPrice);
 
-    const displayTitle = (activeOutcome?.name === 'Yes' || activeOutcome?.name === 'No') && market?.title
-        ? market.title
-        : (activeOutcome?.name || "Select Outcome");
-
+    // Display price should favor the actual side outcome's price
     const displayPrice = side === 'YES' ? (yesPrice || 0) : (noPrice || 0);
     const shareCount = parseFloat(shares) || 0;
     const priceValue = parseFloat(limitPrice) || displayPrice || 0;
@@ -319,10 +281,9 @@ export default function MarketPage() {
     // Calculations
     const totalCost = shareCount * priceValue;
     const maxPayout = shareCount * 1;
-    const potentialReturn = maxPayout - totalCost;
 
     if (isMarketLoading) {
-        return <MarketDetailsSkeleton />;
+        return <MarketPageSkeleton />;
     }
 
     if (!market) {
@@ -484,7 +445,6 @@ export default function MarketPage() {
                                                         <div
                                                             onClick={() => {
                                                                 setSelectedOutcomeId(outcome.id);
-                                                                setOrderBookOutcomeId(outcome.id);
                                                             }}
                                                             className={cn(
                                                                 "relative px-8 py-5 transition-all duration-300 cursor-pointer group grid grid-cols-[1fr_minmax(120px,auto)_minmax(280px,auto)] items-center",
@@ -573,7 +533,8 @@ export default function MarketPage() {
                                                                                     setSelectedOutcomeId(outcome.id);
                                                                                     setSide('NO');
                                                                                     setTradeType('BUY');
-                                                                                    setLimitPrice((1 - currentPrice).toFixed(3));
+                                                                                    const calculatedNoPrice = outcome.noPrice !== undefined ? outcome.noPrice : (1 - currentPrice);
+                                                                                    setLimitPrice(calculatedNoPrice.toFixed(3));
                                                                                 }}
                                                                                 className={cn(
                                                                                     commonBtn,
@@ -582,7 +543,7 @@ export default function MarketPage() {
                                                                                         : "bg-[#ef4444]/10 border-[#ef4444]/15 text-[#ef4444] hover:bg-[#ef4444]/20 focus:outline-none"
                                                                                 )}
                                                                             >
-                                                                                Buy No {((1 - currentPrice) * 100).toFixed(1)}¢
+                                                                                Buy No {((outcome.noPrice !== undefined ? outcome.noPrice : (1 - currentPrice)) * 100).toFixed(1)}¢
                                                                             </Button>
                                                                         </>
                                                                     ) : (
@@ -1112,67 +1073,4 @@ export default function MarketPage() {
     );
 }
 
-function MarketDetailsSkeleton() {
-    return (
-        <main className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8 animate-pulse">
-            <div className="flex flex-col lg:flex-row gap-8">
-                <div className="flex-1 min-w-0 space-y-8">
-                    <div className="flex items-start gap-4">
-                        <Skeleton className="w-16 h-16 rounded-md" />
-                        <div className="space-y-3 flex-1">
-                            <Skeleton className="h-8 w-3/4 max-w-md" />
-                            <div className="flex gap-2">
-                                <Skeleton className="h-5 w-20 rounded-full" />
-                                <Skeleton className="h-5 w-24" />
-                            </div>
-                        </div>
-                    </div>
-                    <Skeleton className="h-[400px] w-full rounded-xl" />
-                    <div className="space-y-4">
-                        <Skeleton className="h-6 w-32" />
-                        <div className="space-y-2">
-                            {[1, 2, 3].map(i => (
-                                <div key={i} className="flex items-center justify-between p-3 rounded-lg border h-[68px]">
-                                    <div className="flex items-center gap-3 w-1/2">
-                                        <Skeleton className="w-1 h-8 rounded-full" />
-                                        <div className="space-y-2 flex-1">
-                                            <Skeleton className="h-4 w-3/4" />
-                                            <Skeleton className="h-3 w-1/4" />
-                                        </div>
-                                    </div>
-                                    <div className="flex gap-2 w-1/3 justify-end">
-                                        <Skeleton className="h-8 w-20 rounded-md" />
-                                        <Skeleton className="h-8 w-20 rounded-md" />
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-                <div className="w-full lg:w-[340px] xl:w-[350px] shrink-0">
-                    <div className="sticky top-24 h-[600px] w-full rounded-[16px] border border-[#2D2D2D] bg-[#1e2025] px-[20px] pt-[25px] flex flex-col gap-6 shadow-2xl overflow-hidden">
-                        <div className="flex justify-between items-center w-full">
-                            <div className="h-5 w-[140px] rounded-md bg-[#252831]"></div>
-                            <div className="h-5 w-[36px] rounded-md bg-[#252831]"></div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-3 w-full">
-                            <div className="h-10 w-full rounded-md bg-[#252831]"></div>
-                            <div className="h-10 w-full rounded-md bg-[#252831]"></div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-3 w-full border-t border-[#2D2D2D] pt-6 mt-[-10px]">
-                            <div className="h-[100px] w-full rounded-[10px] bg-[#22252a]"></div>
-                            <div className="h-[100px] w-full rounded-[10px] bg-[#22252a]"></div>
-                        </div>
-                        <div className="space-y-[18px] w-full">
-                            <div className="h-[46px] w-full rounded-[10px] bg-[#22252a]"></div>
-                            <div className="h-[46px] w-full rounded-[10px] bg-[#22252a]"></div>
-                            <div className="h-[46px] w-full rounded-[10px] bg-[#22252a]"></div>
-                        </div>
-                        <div className="flex-1"></div>
-                    </div>
-                </div>
-            </div>
-        </main>
-    );
-}
 
