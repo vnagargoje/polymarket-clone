@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useOrderBookQuery } from '~/hooks/queries/orders';
 import { Activity as ActivityIcon } from 'lucide-react';
 import { useMemo, useEffect, useRef } from 'react';
 
@@ -20,14 +20,6 @@ interface OrderBookProps {
     side: 'YES' | 'NO';
 }
 
-async function fetchOrderBook(tokenId: string): Promise<OrderBookData> {
-    const res = await fetch(`/api/orderbook/${tokenId}`, {
-        cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache' },
-    });
-    if (!res.ok) throw new Error('Failed to fetch order book');
-    return res.json();
-}
 
 function formatPrice(priceStr: string): string {
     const p = parseFloat(priceStr);
@@ -44,11 +36,8 @@ function formatTotal(total: number): string {
 }
 
 export function OrderBook({ tokenId, side }: OrderBookProps) {
-    const { data, isLoading, refetch, isFetching } = useQuery<OrderBookData>({
-        queryKey: ['orderbook', tokenId],
-        queryFn: () => fetchOrderBook(tokenId),
-        refetchInterval: 2000,
-        staleTime: 1000,
+    const { data, isLoading, refetch } = useOrderBookQuery({
+        variables: tokenId,
         enabled: !!tokenId,
     });
 
