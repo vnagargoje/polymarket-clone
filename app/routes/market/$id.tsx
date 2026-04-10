@@ -1,4 +1,6 @@
 import { useMarketQuery, useMarketOutcomesQuery, useOHLCQuery } from '~/hooks/queries/markets';
+import { usePositionsQuery } from '~/hooks/queries/portfolio';
+import { useAccount } from 'wagmi';
 import { format } from 'date-fns';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router';
@@ -8,8 +10,8 @@ import { Button } from '~/components/ui/button';
 import { Card } from '~/components/ui/card';
 import { MarketPageSkeleton } from '~/components/skeleton/market-page-skeleton';
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert';
-import { AlertCircle, TrendingUp, ChevronDown, Info, Activity as ActivityIcon, ChevronLeft } from 'lucide-react';
-import { cn } from '~/utils/utils';
+import { AlertCircle, TrendingUp, ChevronDown, Info, Activity as ActivityIcon, ChevronLeft, Minus, Plus } from 'lucide-react';
+import { cn, formatCurrency, formatPercent } from '~/utils/utils';
 import { AnimatePresence, motion } from 'framer-motion';
 import { MultiOutcomeChart, OUTCOME_COLORS } from '~/components/market/multi-outcome-chart';
 import type { OutcomeSeries, ChartInterval } from '~/components/market/multi-outcome-chart';
@@ -45,6 +47,9 @@ export default function MarketPage() {
     const [marketAmount, setMarketAmount] = useState<string>('');
     const [isEnableTradingModalOpen, setIsEnableTradingModalOpen] = useState(false);
     const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
+    const [sellPercentage, setSellPercentage] = useState<number>(0);
+
+    const { address } = useAccount();
 
     const [orderBookSide, setOrderBookSide] = useState<'YES' | 'NO'>('YES');
 
@@ -79,6 +84,22 @@ export default function MarketPage() {
         variables: marketId,
         enabled: !!marketId,
     });
+
+    const {
+        data: positions,
+        isLoading: isPositionsLoading
+    } = usePositionsQuery({
+        variables: address!,
+        enabled: !!address,
+    });
+
+    const activePosition = useMemo(() => {
+        if (!positions || !market) return null;
+        return positions.find((p: any) =>
+            p.marketId === marketId &&
+            p.outcome?.toUpperCase() === side
+        );
+    }, [positions, marketId, side]);
 
     // Chart State
     const [chartInterval, setChartInterval] = useState<ChartInterval>('all');
@@ -824,197 +845,447 @@ export default function MarketPage() {
                             </div>
 
                             <div className="p-5 space-y-5">
-                                {/* Figma Section: Trading On info bar */}
-                                <div className="bg-[#1c1d31] rounded-xl p-4 border border-[#2d294f]/80 flex items-center justify-between">
-                                    <div className="flex items-center gap-3">
-                                        <div className="w-2.5 h-2.5 rounded-full bg-[#A855F7] shadow-[0_0_8px_rgba(168,85,247,0.4)]" />
-                                        <div className="flex flex-col">
-                                            <span className="text-[12px] font-semibold text-[#71717A] tracking-wider leading-none mb-1">Trading on</span>
-                                            <span className="text-[14px] font-semibold text-[#E4E4E7]">By {market.endDate ? format(new Date(market.endDate), 'MMMM d, yyyy') : '---'}</span>
+                                {tradeType === 'BUY' && (
+                                    /* Figma Section: Trading On info bar */
+                                    <div className="bg-[#1c1d31] rounded-xl p-4 border border-[#2d294f]/80 flex items-center justify-between">
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-2.5 h-2.5 rounded-full bg-[#A855F7] shadow-[0_0_8px_rgba(168,85,247,0.4)]" />
+                                            <div className="flex flex-col">
+                                                <span className="text-[12px] font-semibold text-[#71717A] tracking-wider leading-none mb-1">Trading on</span>
+                                                <span className="text-[14px] font-semibold text-[#E4E4E7]">By {market.endDate ? format(new Date(market.endDate), 'MMMM d, yyyy') : '---'}</span>
+                                            </div>
                                         </div>
-                                    </div>
-                                    <div className="flex gap-1.5">
-                                        <div className="px-2 py-1 bg-[#1a2e32] rounded text-[11px] font-semibold text-[#22c55e]">
-                                            {(yesPrice * 100).toFixed(1)}¢
-                                        </div>
-                                        <div className="px-2 py-1 bg-[#302130] rounded text-[11px] font-semibold text-[#d73f41]">
-                                            {(noPrice * 100).toFixed(1)}¢
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* Figma Section: YES/NO cards */}
-                                <div className="grid grid-cols-2 gap-3">
-                                    <button
-                                        onClick={() => setSide('YES')}
-                                        className={cn(
-                                            "relative flex flex-col items-start p-3 rounded-xl transition-all border overflow-hidden",
-                                            side === 'YES'
-                                                ? "bg-[#172b29] border-[#22c55e]/100"
-                                                : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
-                                        )}
-                                    >
-                                        <span className={cn("text-[10px] font-semibold uppercase tracking-wider mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#22C55E]")}>YES</span>
-                                        <div className="flex flex-col items-start">
-                                            <span className={cn("text-[24px] font-semibold leading-tight", side === 'YES' ? "text-[#22C55E]" : "text-[#F4F4F5]")}>
+                                        <div className="flex gap-1.5">
+                                            <div className="px-2 py-1 bg-[#1a2e32] rounded text-[11px] font-semibold text-[#22c55e]">
                                                 {(yesPrice * 100).toFixed(1)}¢
-                                            </span>
-                                            <span className="text-[11px] font-medium text-[#71717A]">per share</span>
-                                        </div>
-                                        {side === 'YES' && (
-                                            <div className="absolute bottom-1.5 left-4 right-4 h-[3px] bg-[#2D2D2D] rounded-full overflow-hidden">
-                                                <motion.div
-                                                    initial={{ width: 0 }}
-                                                    animate={{ width: `${yesPrice * 100}%` }}
-                                                    className="h-full bg-gradient-to-r from-[#22C55E]/40 to-[#22C55E] rounded-full"
-                                                />
                                             </div>
-                                        )}
-                                    </button>
-
-                                    <button
-                                        onClick={() => setSide('NO')}
-                                        className={cn(
-                                            "relative flex flex-col items-start p-3 rounded-xl transition-all border overflow-hidden",
-                                            side === 'NO'
-                                                ? "bg-[#2c1e27] border-[#ef4444]/80 shadow-[0_0_15px_rgba(239,68,68,0.05)]"
-                                                : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
-                                        )}
-                                    >
-                                        <span className={cn("text-[10px] font-semibold uppercase tracking-wider mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#EF4444]")}>NO</span>
-                                        <div className="flex flex-col items-start">
-                                            <span className={cn("text-[24px] font-semibold leading-tight", side === 'NO' ? "text-[#EF4444]" : "text-[#F4F4F5]")}>
+                                            <div className="px-2 py-1 bg-[#302130] rounded text-[11px] font-semibold text-[#d73f41]">
                                                 {(noPrice * 100).toFixed(1)}¢
-                                            </span>
-                                            <span className="text-[11px] font-medium text-[#71717A]">per share</span>
-                                        </div>
-                                        {side === 'NO' && (
-                                            <div className="absolute bottom-1.5 left-4 right-4 h-[3px] bg-[#2D2D2D] rounded-full overflow-hidden">
-                                                <motion.div
-                                                    initial={{ width: 0 }}
-                                                    animate={{ width: `${noPrice * 100}%` }}
-                                                    className="h-full bg-gradient-to-r from-[#EF4444]/40 to-[#EF4444] rounded-full"
-                                                />
                                             </div>
-                                        )}
-                                    </button>
-                                </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {tradeType === 'BUY' ? (
+                                    /* Figma Section: YES/NO cards (Buy Perspective) */
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <button
+                                            onClick={() => setSide('YES')}
+                                            className={cn(
+                                                "relative flex flex-col items-start p-3 rounded-xl transition-all border overflow-hidden",
+                                                side === 'YES'
+                                                    ? "bg-[#172b29] border-[#22c55e]/100"
+                                                    : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
+                                            )}
+                                        >
+                                            <span className={cn("text-[10px] font-semibold uppercase tracking-wider mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#22C55E]")}>YES</span>
+                                            <div className="flex flex-col items-start">
+                                                <span className={cn("text-[24px] font-semibold leading-tight", side === 'YES' ? "text-[#22C55E]" : "text-[#F4F4F5]")}>
+                                                    {(yesPrice * 100).toFixed(1)}¢
+                                                </span>
+                                                <span className="text-[11px] font-medium text-[#71717A]">per share</span>
+                                            </div>
+                                            {side === 'YES' && (
+                                                <div className="absolute bottom-1.5 left-4 right-4 h-[3px] bg-[#2D2D2D] rounded-full overflow-hidden">
+                                                    <motion.div
+                                                        initial={{ width: 0 }}
+                                                        animate={{ width: `${yesPrice * 100}%` }}
+                                                        className="h-full bg-gradient-to-r from-[#22C55E]/40 to-[#22C55E] rounded-full"
+                                                    />
+                                                </div>
+                                            )}
+                                        </button>
+
+                                        <button
+                                            onClick={() => setSide('NO')}
+                                            className={cn(
+                                                "relative flex flex-col items-start p-3 rounded-xl transition-all border overflow-hidden",
+                                                side === 'NO'
+                                                    ? "bg-[#2c1e27] border-[#ef4444]/80 shadow-[0_0_15px_rgba(239,68,68,0.05)]"
+                                                    : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
+                                            )}
+                                        >
+                                            <span className={cn("text-[10px] font-semibold uppercase tracking-wider mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#EF4444]")}>NO</span>
+                                            <div className="flex flex-col items-start">
+                                                <span className={cn("text-[24px] font-semibold leading-tight", side === 'NO' ? "text-[#EF4444]" : "text-[#F4F4F5]")}>
+                                                    {(noPrice * 100).toFixed(1)}¢
+                                                </span>
+                                                <span className="text-[11px] font-medium text-[#71717A]">per share</span>
+                                            </div>
+                                            {side === 'NO' && (
+                                                <div className="absolute bottom-1.5 left-4 right-4 h-[3px] bg-[#2D2D2D] rounded-full overflow-hidden">
+                                                    <motion.div
+                                                        initial={{ width: 0 }}
+                                                        animate={{ width: `${noPrice * 100}%` }}
+                                                        className="h-full bg-gradient-to-r from-[#EF4444]/40 to-[#EF4444] rounded-full"
+                                                    />
+                                                </div>
+                                            )}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    /* Figma Section: YES/NO cards (Sell Perspective) */
+                                    <div className="grid grid-cols-2 gap-3 mb-3">
+                                        <button
+                                            onClick={() => setSide('YES')}
+                                            className={cn(
+                                                "relative flex flex-col items-center justify-center py-2.5 rounded-xl transition-all border font-bold uppercase tracking-wider text-[13px]",
+                                                side === 'YES'
+                                                    ? "bg-[#172b29] border-[#22c55e] text-[#22c55e] shadow-[0_0_15px_rgba(34,197,94,0.1)]"
+                                                    : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
+                                            )}
+                                        >
+                                            YES
+                                        </button>
+
+                                        <button
+                                            onClick={() => setSide('NO')}
+                                            className={cn(
+                                                "relative flex flex-col items-center justify-center py-2.5 rounded-xl transition-all border font-bold uppercase tracking-wider text-[13px]",
+                                                side === 'NO'
+                                                    ? "bg-[#2c1e27] border-[#ef4444] text-[#ef4444] shadow-[0_0_15px_rgba(239,68,68,0.1)]"
+                                                    : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
+                                            )}
+                                        >
+                                            NO
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* Figma Section: Holdings Card (Sell Only) */}
+                                {tradeType === 'SELL' && activePosition && (
+                                    <div className={cn(
+                                        "rounded-xl p-4 border transition-all relative overflow-hidden",
+                                        side === 'YES' ? "bg-[#16201a] border-[#22c55e]/20" : "bg-[#201616] border-[#ef4444]/20"
+                                    )}>
+                                        <div className="flex items-center justify-between mb-5 relative z-10">
+                                            <div className="flex items-center gap-2">
+                                                <div className={cn("w-2 h-2 rounded-full", side === 'YES' ? "bg-[#22c55e] shadow-[0_0_8px_#22c55e]" : "bg-[#ef4444] shadow-[0_0_8px_#ef4444]")} />
+                                                <span className="text-[14px] font-bold text-white tracking-tight">
+                                                    {parseFloat(activePosition.size).toLocaleString()} {side} shares
+                                                </span>
+                                            </div>
+                                            <span className={cn(
+                                                "text-[12px] font-bold px-1.5 py-0.5 rounded",
+                                                (parseFloat(activePosition.cashPnl) || 0) >= 0 ? "text-[#22c55e] bg-[#22c55e]/5" : "text-[#ef4444] bg-[#ef4444]/5"
+                                            )}>
+                                                {formatPercent((parseFloat(activePosition.cashPnl) / (parseFloat(activePosition.size) * parseFloat(activePosition.avgPrice)) * 100) || 0)}
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-3 gap-2 relative z-10">
+                                            <div className="flex flex-col">
+                                                <span className={cn(
+                                                    "text-[10px] font-bold uppercase tracking-widest mb-1.5",
+                                                    side === 'YES' ? "text-[#22c55e]/50" : "text-[#ef4444]/50"
+                                                )}>Avg Price</span>
+                                                <span className="text-[15px] font-bold text-[#A1A1AA]">{(parseFloat(activePosition.avgPrice) * 100).toFixed(0)}¢</span>
+                                            </div>
+                                            <div className="flex flex-col">
+                                                <span className={cn(
+                                                    "text-[10px] font-bold uppercase tracking-widest mb-1.5",
+                                                    side === 'YES' ? "text-[#22c55e]/50" : "text-[#ef4444]/50"
+                                                )}>Now</span>
+                                                <span className="text-[15px] font-bold text-white">{(displayPrice * 100).toFixed(0)}¢</span>
+                                            </div>
+                                            <div className="flex flex-col">
+                                                <span className={cn(
+                                                    "text-[10px] font-bold uppercase tracking-widest mb-1.5",
+                                                    side === 'YES' ? "text-[#22c55e]/50" : "text-[#ef4444]/50"
+                                                )}>Unrealized</span>
+                                                <span className={cn(
+                                                    "text-[15px] font-bold",
+                                                    (parseFloat(activePosition.cashPnl) || 0) >= 0 ? "text-[#22c55e]" : "text-[#ef4444]"
+                                                )}>
+                                                    {parseFloat(activePosition.cashPnl) >= 0 ? '+' : ''}{formatCurrency(parseFloat(activePosition.cashPnl))}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {tradeType === 'SELL' && !activePosition && !isPositionsLoading && (
+                                    <div className="rounded-xl p-4 bg-[#1A1A1E] border border-[#2D2D2D]/60 text-center">
+                                        <span className="text-[13px] font-medium text-[#71717A]">You don't own any {side} shares</span>
+                                    </div>
+                                )}
 
                                 {/* Figma Section: AMOUNT & Quick Actions Container */}
                                 <div className="space-y-2">
-                                    <div className="space-y-3">
-                                        <div className="flex items-center justify-between px-1">
-                                            <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A]">Amount</span>
-                                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#71717A]">
-                                                <span className="tracking-widest uppercase">Bal :</span>
-                                                <span className="text-[#8a91a2] font-semibold text-[12px]">${(trading.balance || 0).toLocaleString()}</span>
+                                    {tradeType === 'BUY' ? (
+                                        <div className="space-y-3">
+                                            <div className="flex items-center justify-between px-1">
+                                                <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A]">Amount</span>
+                                                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#71717A]">
+                                                    <span className="tracking-widest uppercase">Bal :</span>
+                                                    <span className="text-[#8a91a2] font-semibold text-[12px]">${(trading.balance || 0).toLocaleString()}</span>
+                                                </div>
+                                            </div>
+
+                                            <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-3 flex items-center justify-between group focus-within:border-[#A855F7]/30 transition-all">
+                                                <div className="flex items-baseline gap-2">
+                                                    <span className="text-[24px] font-semibold text-[#71717A] transition-colors">$</span>
+                                                    <input
+                                                        type="text"
+                                                        className="bg-transparent border-none outline-none text-[24px] font-semibold text-[#F4F4F5] w-full p-0 leading-none placeholder:text-[#27272A]"
+                                                        placeholder="0"
+                                                        value={marketAmount}
+                                                        onChange={(e) => {
+                                                            const val = e.target.value.replace(/[^0-9.]/g, '');
+                                                            setMarketAmount(val);
+                                                            if (displayPrice > 0) {
+                                                                const s = (parseFloat(val || '0') / displayPrice).toFixed(0);
+                                                                setShares(s);
+                                                            }
+                                                        }}
+                                                    />
+                                                </div>
+                                                <button
+                                                    onClick={() => {
+                                                        const max = trading.balance?.toString() || '0';
+                                                        setMarketAmount(max);
+                                                        if (displayPrice > 0) {
+                                                            setShares((parseFloat(max) / displayPrice).toFixed(0));
+                                                        }
+                                                    }}
+                                                    className="text-[12px] font-black text-[#A855F7] uppercase tracking-widest hover:text-[#C084FC] transition-colors"
+                                                >
+                                                    Max
+                                                </button>
+                                            </div>
+
+                                            <div className="grid grid-cols-4 gap-2">
+                                                {['10', '50', '100', '500'].map(val => (
+                                                    <button
+                                                        key={val}
+                                                        onClick={() => {
+                                                            setMarketAmount(val);
+                                                            if (displayPrice > 0) {
+                                                                setShares((parseFloat(val) / displayPrice).toFixed(0));
+                                                            }
+                                                        }}
+                                                        className="py-2 bg-[#0e1116] border border-[#262d3f] rounded-lg text-[12px] font-semibold text-[#71717A] hover:text-white transition-all"
+                                                    >
+                                                        ${val}
+                                                    </button>
+                                                ))}
                                             </div>
                                         </div>
+                                    ) : (
+                                        <div className="space-y-3">
+                                            <div className="flex items-center justify-between px-1">
+                                                <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A]">Sell Amount</span>
+                                                {activePosition && (
+                                                    <div className="text-[11px] font-semibold text-[#71717A]">
+                                                        <span className="uppercase tracking-widest">
+                                                            {sellPercentage > 0 ? `${sellPercentage}% of position` : ''}
+                                                        </span>
+                                                    </div>
+                                                )}
+                                            </div>
 
-                                        <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-3 flex items-center justify-between group focus-within:border-[#A855F7]/30 transition-all">
-                                            <div className="flex items-baseline gap-2">
-                                                <span className="text-[24px] font-semibold text-[#71717A] transition-colors">$</span>
+                                            <div className="grid grid-cols-4 gap-2">
+                                                {[25, 50, 75, 100].map(pct => (
+                                                    <button
+                                                        key={pct}
+                                                        onClick={() => {
+                                                            setSellPercentage(pct);
+                                                            if (activePosition) {
+                                                                const s = (parseFloat(activePosition.size) * (pct / 100)).toFixed(0);
+                                                                setShares(s);
+                                                                setMarketAmount((parseFloat(s) * displayPrice).toFixed(2));
+                                                            }
+                                                        }}
+                                                        className={cn(
+                                                            "py-2 border rounded-lg text-[12px] font-bold transition-all",
+                                                            sellPercentage === pct
+                                                                ? "bg-[#0e1116] border-[#A855F7] text-[#A855F7]"
+                                                                : "bg-[#0e1116] border-[#262d3f] text-[#71717A] hover:text-white"
+                                                        )}
+                                                    >
+                                                        {pct}%
+                                                    </button>
+                                                ))}
+                                            </div>
+
+                                            <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-4 flex items-center justify-between group focus-within:border-[#A855F7]/30 transition-all">
                                                 <input
                                                     type="text"
-                                                    className="bg-transparent border-none outline-none text-[24px] font-semibold text-[#F4F4F5] w-full p-0 leading-none placeholder:text-[#27272A]"
+                                                    className="bg-transparent border-none outline-none text-[28px] font-bold text-[#F4F4F5] w-full p-0 leading-none placeholder:text-[#27272A]"
                                                     placeholder="0"
-                                                    value={marketAmount}
+                                                    value={shares}
                                                     onChange={(e) => {
-                                                        const val = e.target.value.replace(/[^0-9.]/g, '');
-                                                        setMarketAmount(val);
-                                                        if (displayPrice > 0) {
-                                                            const s = (parseFloat(val) / displayPrice).toFixed(0);
-                                                            setShares(s);
-                                                        }
+                                                        const val = e.target.value.replace(/[^0-9]/g, '');
+                                                        setShares(val);
+                                                        setSellPercentage(0);
+                                                        setMarketAmount((parseFloat(val || '0') * displayPrice).toFixed(2));
                                                     }}
                                                 />
                                             </div>
-                                            <button
-                                                onClick={() => {
-                                                    const max = trading.balance?.toString() || '0';
-                                                    setMarketAmount(max);
-                                                    if (displayPrice > 0) {
-                                                        setShares((parseFloat(max) / displayPrice).toFixed(0));
-                                                    }
-                                                }}
-                                                className="text-[12px] font-black text-[#A855F7] uppercase tracking-widest hover:text-[#C084FC] transition-colors"
-                                            >
-                                                Max
-                                            </button>
                                         </div>
-                                    </div>
-
-                                    {/* Figma Section: Quick amount buttons */}
-                                    <div className="grid grid-cols-4 gap-2">
-                                        {['10', '50', '100', '500'].map(val => (
-                                            <button
-                                                key={val}
-                                                onClick={() => {
-                                                    setMarketAmount(val);
-                                                    if (displayPrice > 0) {
-                                                        setShares((parseFloat(val) / displayPrice).toFixed(0));
-                                                    }
-                                                }}
-                                                className="py-2 bg-[#0e1116] border border-[#262d3f] rounded-lg text-[12px] font-semibold text-[#71717A] hover:text-white transition-all"
-                                            >
-                                                ${val}
-                                            </button>
-                                        ))}
-                                    </div>
+                                    )}
                                 </div>
 
-                                {/* Figma Section: Summary calculations */}
+                                {tradeType === 'SELL' && orderType === 'Limit' && (
+                                    <div className="space-y-3">
+                                        <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A] px-1">Limit Sell Price</span>
+                                        <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-1 flex items-center justify-between">
+                                            <button
+                                                onClick={() => setLimitPrice(prev => Math.max(0.001, parseFloat(prev) - 0.001).toFixed(3))}
+                                                className="w-10 h-10 flex items-center justify-center text-[#71717A] hover:text-white transition-colors"
+                                            >
+                                                <Minus size={18} />
+                                            </button>
+                                            <div className="flex items-baseline gap-1">
+                                                <input
+                                                    type="text"
+                                                    value={(parseFloat(limitPrice || '0') * 100).toFixed(0)}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value.replace(/[^0-9]/g, '');
+                                                        if (val) setLimitPrice((parseFloat(val) / 100).toFixed(3));
+                                                    }}
+                                                    className="bg-transparent border-none outline-none text-[24px] font-bold text-white w-12 text-center p-0"
+                                                />
+                                                <span className="text-[20px] font-bold text-white">¢</span>
+                                            </div>
+                                            <button
+                                                onClick={() => setLimitPrice(prev => Math.min(0.999, parseFloat(prev || '0') + 0.001).toFixed(3))}
+                                                className="w-10 h-10 flex items-center justify-center text-[#71717A] hover:text-white transition-colors"
+                                            >
+                                                <Plus size={18} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Summary calculations */}
                                 <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-4 space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-[13px] font-medium text-[#71717A]">Shares est.</span>
-                                        <span className="text-[13px] font-semibold text-[#8a91a2]">
-                                            ~{orderType === 'Market'
-                                                ? (displayPrice > 0 ? (parseFloat(marketAmount || '0') / displayPrice).toFixed(1) : '0')
-                                                : parseFloat(shares || '0').toFixed(1)
-                                            }
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-[13px] font-medium text-[#71717A]">Avg price</span>
-                                        <span className="text-[13px] font-semibold text-[#8a91a2]">
-                                            {(displayPrice * 100).toFixed(1)}¢
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-[13px] font-medium text-[#71717A]">Win payout</span>
-                                        <span className="text-[13px] font-bold text-[#8a91a2]">
-                                            ${orderType === 'Market'
-                                                ? (displayPrice > 0 ? (parseFloat(marketAmount || '0') / displayPrice).toFixed(2) : '0.00')
-                                                : parseFloat(shares || '0').toFixed(2)
-                                            }
-                                        </span>
-                                    </div>
-                                    {tradeType === 'BUY' && <div className="pt-3 border-t border-[#2D2D2D]/40 mt-1 flex items-center justify-between">
-                                        <div className="flex items-center gap-1.5">
-                                            <span className="text-[13px] font-medium text-[#71717A]">Potential profit</span>
-                                            <Info size={14} className="text-[#3F3F46]" />
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                            <span className="text-[13px] font-semibold text-[#22C55E]">
-                                                {(() => {
-                                                    const amt = orderType === 'Market' ? parseFloat(marketAmount || '0') : totalCost;
-                                                    const estShares = orderType === 'Market' ? (displayPrice > 0 ? amt / displayPrice : 0) : shareCount;
-                                                    const profit = estShares - amt;
-                                                    const pct = amt > 0 ? (profit / amt) * 100 : 0;
-                                                    return `+$${profit.toFixed(2)} (+${pct.toFixed(1)}%)`;
-                                                })()}
-                                            </span>
-                                        </div>
-                                    </div>}
+                                    {tradeType === 'BUY' ? (
+                                        <>
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-[13px] font-medium text-[#71717A]">Shares est.</span>
+                                                <span className="text-[13px] font-semibold text-[#8a91a2]">
+                                                    ~{orderType === 'Market'
+                                                        ? (displayPrice > 0 ? (parseFloat(marketAmount || '0') / displayPrice).toFixed(1) : '0')
+                                                        : parseFloat(shares || '0').toFixed(1)
+                                                    } {side}
+                                                </span>
+                                            </div>
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-[13px] font-medium text-[#71717A]">Avg price</span>
+                                                <span className="text-[13px] font-semibold text-[#8a91a2]">
+                                                    {(displayPrice * 100).toFixed(1)}¢
+                                                </span>
+                                            </div>
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-[13px] font-medium text-[#71717A]">Win payout</span>
+                                                <span className="text-[13px] font-bold text-[#8a91a2]">
+                                                    ${orderType === 'Market'
+                                                        ? (displayPrice > 0 ? (parseFloat(marketAmount || '0') / displayPrice).toFixed(2) : '0.00')
+                                                        : parseFloat(shares || '0').toFixed(2)
+                                                    }
+                                                </span>
+                                            </div>
+                                            <div className="pt-3 border-t border-[#2D2D2D]/40 mt-1 flex items-center justify-between">
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="text-[13px] font-medium text-[#71717A]">Potential profit</span>
+                                                    <Info size={14} className="text-[#3F3F46]" />
+                                                </div>
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="text-[13px] font-semibold text-[#22C55E]">
+                                                        {(() => {
+                                                            const amt = orderType === 'Market' ? parseFloat(marketAmount || '0') : totalCost;
+                                                            const estShares = orderType === 'Market' ? (displayPrice > 0 ? amt / displayPrice : 0) : shareCount;
+                                                            const profit = estShares - amt;
+                                                            const pct = amt > 0 ? (profit / amt) * 100 : 0;
+                                                            return `+$${profit.toFixed(2)} (+${pct.toFixed(1)}%)`;
+                                                        })()}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-[13px] font-medium text-[#71717A]">Shares to sell</span>
+                                                <span className="text-[13px] font-semibold text-white">
+                                                    {shares || '0'} {side}
+                                                </span>
+                                            </div>
+                                            {orderType === 'Market' ? (
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-[13px] font-medium text-[#71717A]">Current price</span>
+                                                    <span className="text-[13px] font-semibold text-white">
+                                                        {(displayPrice * 100).toFixed(0)}¢
+                                                    </span>
+                                                </div>
+                                            ) : (
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-[13px] font-medium text-[#71717A]">Limit sell price</span>
+                                                    <span className="text-[13px] font-semibold text-white">
+                                                        {(parseFloat(limitPrice || '0') * 100).toFixed(0)}¢
+                                                    </span>
+                                                </div>
+                                            )}
+                                            <div className="flex items-center justify-between pt-1">
+                                                <span className="text-[13px] font-medium text-[#71717A]">Proceeds</span>
+                                                <span className="text-[13px] font-bold text-white">
+                                                    ${orderType === 'Market' ? marketAmount : (parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toFixed(2)}
+                                                </span>
+                                            </div>
+                                            <div className="pt-3 border-t border-[#2D2D2D]/40 mt-1 flex items-center justify-between">
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="text-[13px] font-medium text-[#71717A]">Realized P&L</span>
+                                                    <Info size={14} className="text-[#3F3F46]" />
+                                                </div>
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className={cn(
+                                                        "text-[13px] font-semibold",
+                                                        (() => {
+                                                            const sellP = orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0');
+                                                            const avgP = activePosition ? parseFloat(activePosition.avgPrice) : displayPrice;
+                                                            return sellP >= avgP ? "text-[#22c55e]" : "text-[#ef4444]";
+                                                        })()
+                                                    )}>
+                                                        {(() => {
+                                                            const s = parseFloat(shares || '0');
+                                                            const sellP = orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0');
+                                                            const avgP = activePosition ? parseFloat(activePosition.avgPrice) : displayPrice;
+                                                            const pnl = (sellP - avgP) * s;
+                                                            const pnlPct = avgP > 0 ? ((sellP - avgP) / avgP) * 100 : 0;
+                                                            return `${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)} (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%)`;
+                                                        })()}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </>
+                                    )}
                                 </div>
 
                                 {/* Figma Action Button & Terms */}
                                 <div className="flex flex-col gap-2 pt-1">
                                     <Button
                                         onClick={handleTradeClick}
-                                        className="w-full h-[46px] text-[14px] font-semibold bg-[#22C55E] hover:bg-[#16A34A] text-[#052E16] rounded-xl shadow-[0_8px_20px_rgba(34,197,94,0.15)] transition-all hover:-translate-y-0.5 active:translate-y-0"
+                                        disabled={
+                                            tradeType === 'SELL' && (
+                                                !activePosition ||
+                                                parseFloat(shares || '0') <= 0 ||
+                                                parseFloat(shares || '0') > parseFloat(activePosition.size)
+                                            )
+                                        }
+                                        className={cn(
+                                            "w-full h-[52px] text-[15px] font-bold rounded-xl transition-all hover:-translate-y-0.5 active:translate-y-0 shadow-lg",
+                                            tradeType === 'BUY'
+                                                ? "bg-[#22C55E] hover:bg-[#16A34A] text-[#052E16] shadow-[#22C55E]/20"
+                                                : "bg-[#EF4444] hover:bg-[#DC2626] text-white shadow-[#EF4444]/20"
+                                        )}
                                     >
-                                        {tradeType === 'BUY' ? `Buy ${side}` : `Sell ${side}`} · ${orderType === 'Market' ? marketAmount || '0' : totalCost.toFixed(2)}
+                                        {tradeType === 'BUY' ? (
+                                            `Buy ${side} · $${orderType === 'Market' ? marketAmount || '0' : totalCost.toFixed(2)}`
+                                        ) : (
+                                            !activePosition ? `No ${side} shares to sell` :
+                                                parseFloat(shares || '0') > parseFloat(activePosition.size) ? 'Insufficient shares' :
+                                                    `Sell ${parseFloat(shares || '0').toLocaleString()} ${side} · $${orderType === 'Market' ? marketAmount : (parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toFixed(2)}`
+                                        )}
                                     </Button>
 
                                     <div className="text-center text-[11px] font-medium text-[#4F5B67] px-2">
