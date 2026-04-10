@@ -17,7 +17,7 @@ const CLOB_WS_URL = 'wss://ws-subscriptions-clob.polymarket.com';
 export function useRealTimePrices(tokenIds: string[] = []) {
     const [prices, setPrices] = useState<PriceMap>({});
     const wsRef = useRef<WebSocket | null>(null);
-    const retryTimeoutRef = useRef<NodeJS.Timeout>();
+    const retryTimeoutRef = useRef<any>(null);
     const isConnected = useRef(false);
 
     // Memoize the token IDs to prevent unnecessary effect triggers
@@ -27,12 +27,10 @@ export function useRealTimePrices(tokenIds: string[] = []) {
         if (!tokenIds.length) return;
         if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
-        console.log('Connecting to CLOB WebSocket...');
         const ws = new WebSocket(CLOB_WS_URL);
         wsRef.current = ws;
 
         ws.onopen = () => {
-            console.log('CLOB WebSocket Connected');
             isConnected.current = true;
 
             // Subscribe to market updates using the correct format
@@ -55,18 +53,19 @@ export function useRealTimePrices(tokenIds: string[] = []) {
                 let hasUpdates = false;
 
                 updates.forEach((update: any) => {
-                    // We look for updates that have price info
-                    // Check for various event types or minimal structure
-                    if (update.asset_id && update.price) {
-                        // CLOB sends prices as strings, convert to number
-                        newPrices[update.asset_id] = parseFloat(update.price);
-                        hasUpdates = true;
-                    }
-                    // Handle "book" updates (top of book)
-                    else if (update.bids && update.bids.length > 0) {
-                        // Simplify: take best bid as "market price" for now
-                        newPrices[update.asset_id] = parseFloat(update.bids[0].price);
-                        hasUpdates = true;
+                    if (update.asset_id) {
+                        if (update.price) {
+                            newPrices[update.asset_id] = parseFloat(update.price);
+                            hasUpdates = true;
+                        }
+                        else if (update.asks && update.asks.length > 0) {
+                            newPrices[update.asset_id] = parseFloat(update.asks[0].price);
+                            hasUpdates = true;
+                        }
+                        else if (update.bids && update.bids.length > 0) {
+                            newPrices[update.asset_id] = parseFloat(update.bids[0].price);
+                            hasUpdates = true;
+                        }
                     }
                 });
 
@@ -78,12 +77,11 @@ export function useRealTimePrices(tokenIds: string[] = []) {
                 }
 
             } catch (err) {
-                console.warn('Error parsing WS message:', err);
+                // Silently skip corrupted messages
             }
         };
 
         ws.onclose = () => {
-            console.log('CLOB WebSocket Disconnected');
             isConnected.current = false;
             wsRef.current = null;
             // Retry connection after delay
@@ -91,7 +89,6 @@ export function useRealTimePrices(tokenIds: string[] = []) {
         };
 
         ws.onerror = (err) => {
-            console.error('CLOB WebSocket Error:', err);
             ws.close();
         };
 
@@ -100,6 +97,21 @@ export function useRealTimePrices(tokenIds: string[] = []) {
     useEffect(() => {
         if (tokenIds.length > 0) {
             connect();
+
+            // Immediate Fetch (On Mount)
+            const initialFetch = async () => {
+                try {
+                    const idsParam = tokenIds.join(',');
+                    const response = await fetch(`/api/live-price/${idsParam}`);
+                    if (response.ok) {
+                        const newPrices = await response.json();
+                        setPrices(prev => ({ ...prev, ...newPrices }));
+                    }
+                } catch (err) {
+                    // Fail silently during initial fetch
+                }
+            };
+            initialFetch();
         }
 
         // --- Polling Fallback ---

@@ -1,4 +1,4 @@
-import { CandlestickChart, Activity, TrendingUp, UserCircle, Zap, Coins, LineChart } from 'lucide-react';
+import { CandlestickChart, LineChart, Zap } from 'lucide-react';
 import { cn } from '~/utils/utils';
 import type { ChartInterval } from './multi-outcome-chart';
 import type { OHLCPoint } from '~/services/api/prices';
@@ -100,7 +100,7 @@ export function ChartHeader({
             {/* ── Right Side: Controls ── */}
             <div className="flex items-center gap-3">
                 {/* View Toggles */}
-                <div className="flex items-center bg-black/30 border border-white/[0.06] rounded-xl p-1 gap-1 shadow-inner">
+                <div className="h-[38px] flex items-center bg-[#0e1116] border border-[#262d3f] rounded-xl p-1 gap-1 shadow-inner">
                     <button
                         onClick={() => {
                             onTabChange('probability');
@@ -108,8 +108,8 @@ export function ChartHeader({
                         }}
                         title="Multi-Outcome View"
                         className={cn(
-                            "p-2 rounded-lg transition-all duration-300",
-                            (activeTab === 'probability' && viewMode === 'multi') ? "bg-white/10 text-white shadow-[0_2px_8px_rgba(0,0,0,0.4)]" : "text-[#8D949E]/40 hover:text-white/60"
+                            "h-full aspect-square flex items-center justify-center rounded-lg transition-all duration-300",
+                            (activeTab === 'probability' && viewMode === 'multi') ? "bg-[#1c2030] text-white shadow-[0_2px_8px_rgba(0,0,0,0.4)]" : "text-[#8D949E]/40 hover:text-white/60"
                         )}
                     >
                         <CandlestickChart size={18} strokeWidth={2.5} />
@@ -122,8 +122,8 @@ export function ChartHeader({
                         }}
                         title="Single Outcome View"
                         className={cn(
-                            "p-2 rounded-lg transition-all duration-300",
-                            (activeTab === 'probability' && viewMode === 'single') ? "bg-white/10 text-white shadow-[0_2px_8px_rgba(0,0,0,0.4)]" : "text-[#8D949E]/40 hover:text-white/60"
+                            "h-full aspect-square flex items-center justify-center rounded-lg transition-all duration-300",
+                            (activeTab === 'probability' && viewMode === 'single') ? "bg-[#1c2030] text-white shadow-[0_2px_8px_rgba(0,0,0,0.4)]" : "text-[#8D949E]/40 hover:text-white/60"
                         )}
                     >
                         <LineChart size={18} strokeWidth={2.5} />
@@ -142,14 +142,14 @@ export function ChartHeader({
                 </div>
 
                 {/* Interval Toggles */}
-                <div className="flex items-center bg-black/30 border border-white/[0.06] rounded-xl p-1 gap-1 shadow-inner">
+                <div className="h-[38px] flex items-center bg-[#0e1116] border border-[#262d3f] rounded-xl p-1 gap-1 shadow-inner">
                     {(['1h', '6h', '1d', '1w', '1m', 'all'] as ChartInterval[]).map((v) => (
                         <button
                             key={v}
                             onClick={() => onIntervalChange(v)}
                             className={cn(
-                                "px-3.5 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-[0.05em] transition-all duration-300",
-                                interval === v ? "bg-white/10 text-white shadow-[0_2px_8px_rgba(0,0,0,0.4)]" : "text-[#8D949E]/30 hover:text-white/50"
+                                "h-full px-3.5 flex items-center justify-center rounded-lg text-[11px] font-black uppercase tracking-[0.05em] transition-all duration-300",
+                                interval === v ? "bg-[#1c2030] text-white shadow-[0_2px_8px_rgba(0,0,0,0.4)]" : "text-[#8D949E]/30 hover:text-white/50"
                             )}
                         >
                             {v === 'all' ? 'MAX' : v.toUpperCase()}

@@ -26,7 +26,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
 
         while (attempt < maxRetries && price === null) {
             try {
-                // 1. Try Midpoint
+                // 1. Try Midpoint (Stable for categorical and binary)
                 const midRes = await fetch(`${CLOB_API_URL}/midpoint?token_id=${id}`, { headers });
                 if (midRes.ok) {
                     const data = await midRes.json();
@@ -47,7 +47,11 @@ export async function loader({ params }: LoaderFunctionArgs) {
                     const bookRes = await fetch(`${CLOB_API_URL}/book?token_id=${id}`, { headers });
                     if (bookRes.ok) {
                         const data = await bookRes.json();
-                        if (data.asks?.[0]?.price) price = Number(data.asks[0].price);
+                        if (data.asks?.[0]?.price) {
+                            price = Number(data.asks[0].price);
+                        } else if (data.bids?.[0]?.price) {
+                            price = Number(data.bids[0].price);
+                        }
                     }
                 }
             } catch (e) {

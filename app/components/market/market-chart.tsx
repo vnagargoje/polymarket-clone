@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { usePriceHistoryQuery } from '~/hooks/queries/history';
 import {
     AreaChart,
     Area,
@@ -43,18 +43,6 @@ function xTickFormat(timestamp: number): string {
 
 // ── Fetch ──────────────────────────────────────────────────────────────────
 
-async function fetchPriceHistory(tokenId: string, interval: ChartInterval): Promise<ChartPoint[]> {
-    const res = await fetch(`/api/price-history/${tokenId}?interval=${interval}`, {
-        cache: 'no-store',
-    });
-    if (!res.ok) throw new Error('Failed to fetch price history');
-    const data = await res.json();
-    if (!data.history || !Array.isArray(data.history)) return [];
-    return (data.history as PricePoint[]).map(pt => ({
-        date: pt.t * 1000,
-        price: pt.p,
-    }));
-}
 
 // ── Custom Tooltip ─────────────────────────────────────────────────────────
 
@@ -115,12 +103,10 @@ export function MarketChart({
     currentPrice,
     color = '#2563EB',
 }: MarketChartProps) {
-    const { data: rawPoints, isLoading } = useQuery({
-        queryKey: ['price-history', tokenId, 'all'],
-        queryFn: () => fetchPriceHistory(tokenId, 'all'),
-        staleTime: 60_000,
-        refetchInterval: 60_000,
+    const { data: rawPoints, isLoading } = usePriceHistoryQuery({
+        variables: { tokenId, interval: 'all' },
         enabled: !!tokenId,
+        refetchInterval: 60_000,
     });
 
     // Build final chart data — append live price as last point
