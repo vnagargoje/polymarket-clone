@@ -48,6 +48,9 @@ export default function MarketPage() {
     const [isEnableTradingModalOpen, setIsEnableTradingModalOpen] = useState(false);
     const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
     const [sellPercentage, setSellPercentage] = useState<number>(0);
+    const [isExpirationEnabled, setIsExpirationEnabled] = useState(false);
+    const [expirationOption, setExpirationOption] = useState<string>('5m');
+    const [isExpirationDropdownOpen, setIsExpirationDropdownOpen] = useState(false);
 
     const { address } = useAccount();
 
@@ -296,6 +299,14 @@ export default function MarketPage() {
 
     // Display price should favor the actual side outcome's price
     const displayPrice = side === 'YES' ? (yesPrice || 0) : (noPrice || 0);
+
+    const maxShares = useMemo(() => {
+        const balance = trading.balance || 0;
+        const price = orderType === 'Market' ? (displayPrice || 0) : (parseFloat(limitPrice || '0') || displayPrice || 0);
+        if (price <= 0) return 0;
+        return Math.floor(balance / price);
+    }, [trading.balance, orderType, limitPrice, displayPrice]);
+
     const shareCount = parseFloat(shares) || 0;
     const priceValue = parseFloat(limitPrice) || displayPrice || 0;
 
@@ -872,21 +883,23 @@ export default function MarketPage() {
                                         <button
                                             onClick={() => setSide('YES')}
                                             className={cn(
-                                                "relative flex flex-col items-start p-3 rounded-xl transition-all border overflow-hidden",
+                                                "relative flex flex-col items-start p-3 rounded-xl transition-all border overflow-hidden h-[95px]",
                                                 side === 'YES'
-                                                    ? "bg-[#172b29] border-[#22c55e]/100"
+                                                    ? "bg-[#172b29] border-[#22c55e] shadow-[0_0_20px_rgba(34,197,94,0.15)]"
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
                                             )}
                                         >
-                                            <span className={cn("text-[10px] font-semibold uppercase tracking-wider mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#22C55E]")}>YES</span>
-                                            <div className="flex flex-col items-start">
-                                                <span className={cn("text-[24px] font-semibold leading-tight", side === 'YES' ? "text-[#22C55E]" : "text-[#F4F4F5]")}>
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#71717A]")}>YES</span>
+                                            <div className="flex flex-col items-start mb-2">
+                                                <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'YES' ? "text-[#22C55E]" : "text-[#F4F4F5]")}>
                                                     {(yesPrice * 100).toFixed(1)}¢
                                                 </span>
-                                                <span className="text-[11px] font-medium text-[#71717A]">per share</span>
+                                                <span className="text-[11px] font-medium text-[#71717A] mt-1 italic opacity-80">
+                                                    {orderType === 'Limit' ? 'limit price' : 'per share'}
+                                                </span>
                                             </div>
                                             {side === 'YES' && (
-                                                <div className="absolute bottom-1.5 left-4 right-4 h-[3px] bg-[#2D2D2D] rounded-full overflow-hidden">
+                                                <div className="absolute bottom-2 left-4 right-4 h-[3px] bg-[#2D2D2D]/30 rounded-full overflow-hidden">
                                                     <motion.div
                                                         initial={{ width: 0 }}
                                                         animate={{ width: `${yesPrice * 100}%` }}
@@ -899,21 +912,23 @@ export default function MarketPage() {
                                         <button
                                             onClick={() => setSide('NO')}
                                             className={cn(
-                                                "relative flex flex-col items-start p-3 rounded-xl transition-all border overflow-hidden",
+                                                "relative flex flex-col items-start p-3 rounded-xl transition-all border overflow-hidden h-[95px]",
                                                 side === 'NO'
-                                                    ? "bg-[#2c1e27] border-[#ef4444]/80 shadow-[0_0_15px_rgba(239,68,68,0.05)]"
+                                                    ? "bg-[#2c1e27] border-[#ef4444] shadow-[0_0_20px_rgba(239,68,68,0.15)]"
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
                                             )}
                                         >
-                                            <span className={cn("text-[10px] font-semibold uppercase tracking-wider mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#EF4444]")}>NO</span>
-                                            <div className="flex flex-col items-start">
-                                                <span className={cn("text-[24px] font-semibold leading-tight", side === 'NO' ? "text-[#EF4444]" : "text-[#F4F4F5]")}>
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#71717A]")}>NO</span>
+                                            <div className="flex flex-col items-start mb-2">
+                                                <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'NO' ? "text-[#EF4444]" : "text-[#F4F4F5]")}>
                                                     {(noPrice * 100).toFixed(1)}¢
                                                 </span>
-                                                <span className="text-[11px] font-medium text-[#71717A]">per share</span>
+                                                <span className="text-[11px] font-medium text-[#71717A] mt-1 italic opacity-80">
+                                                    {orderType === 'Limit' ? 'limit price' : 'per share'}
+                                                </span>
                                             </div>
                                             {side === 'NO' && (
-                                                <div className="absolute bottom-1.5 left-4 right-4 h-[3px] bg-[#2D2D2D] rounded-full overflow-hidden">
+                                                <div className="absolute bottom-2 left-4 right-4 h-[3px] bg-[#2D2D2D]/30 rounded-full overflow-hidden">
                                                     <motion.div
                                                         initial={{ width: 0 }}
                                                         animate={{ width: `${noPrice * 100}%` }}
@@ -929,7 +944,7 @@ export default function MarketPage() {
                                         <button
                                             onClick={() => setSide('YES')}
                                             className={cn(
-                                                "relative flex flex-col items-center justify-center py-2.5 rounded-xl transition-all border font-bold uppercase tracking-wider text-[13px]",
+                                                "relative flex flex-col items-center justify-center py-2.5 rounded-xl transition-all border font-bold uppercase tracking-[0.08em] text-[13px]",
                                                 side === 'YES'
                                                     ? "bg-[#172b29] border-[#22c55e] text-[#22c55e] shadow-[0_0_15px_rgba(34,197,94,0.1)]"
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
@@ -941,7 +956,7 @@ export default function MarketPage() {
                                         <button
                                             onClick={() => setSide('NO')}
                                             className={cn(
-                                                "relative flex flex-col items-center justify-center py-2.5 rounded-xl transition-all border font-bold uppercase tracking-wider text-[13px]",
+                                                "relative flex flex-col items-center justify-center py-2.5 rounded-xl transition-all border font-bold uppercase tracking-[0.08em] text-[13px]",
                                                 side === 'NO'
                                                     ? "bg-[#2c1e27] border-[#ef4444] text-[#ef4444] shadow-[0_0_15px_rgba(239,68,68,0.1)]"
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
@@ -1010,77 +1025,240 @@ export default function MarketPage() {
                                 )}
 
                                 {/* Figma Section: AMOUNT & Quick Actions Container */}
-                                <div className="space-y-2">
-                                    {tradeType === 'BUY' ? (
-                                        <div className="space-y-3">
-                                            <div className="flex items-center justify-between px-1">
-                                                <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A]">Amount</span>
-                                                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#71717A]">
-                                                    <span className="tracking-widest uppercase">Bal :</span>
-                                                    <span className="text-[#8a91a2] font-semibold text-[12px]">${(trading.balance || 0).toLocaleString()}</span>
-                                                </div>
-                                            </div>
+                                <div className="space-y-4">
+                                    {tradeType === 'BUY' && (
+                                        <>
+                                            {orderType === 'Market' && (
+                                                <div className="space-y-4">
+                                                    <div className="flex items-center justify-between px-1">
+                                                        <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A]">Amount</span>
+                                                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#71717A]">
+                                                            <span className="tracking-widest uppercase opacity-60">Bal:</span>
+                                                            <span className="text-[#E4E4E7] font-semibold text-[12px]">${(trading.balance || 0).toLocaleString()}</span>
+                                                        </div>
+                                                    </div>
 
-                                            <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-3 flex items-center justify-between group focus-within:border-[#A855F7]/30 transition-all">
-                                                <div className="flex items-baseline gap-2">
-                                                    <span className="text-[24px] font-semibold text-[#71717A] transition-colors">$</span>
-                                                    <input
-                                                        type="text"
-                                                        className="bg-transparent border-none outline-none text-[24px] font-semibold text-[#F4F4F5] w-full p-0 leading-none placeholder:text-[#27272A]"
-                                                        placeholder="0"
-                                                        value={marketAmount}
-                                                        onChange={(e) => {
-                                                            const val = e.target.value.replace(/[^0-9.]/g, '');
-                                                            setMarketAmount(val);
-                                                            if (displayPrice > 0) {
-                                                                const s = (parseFloat(val || '0') / displayPrice).toFixed(0);
-                                                                setShares(s);
-                                                            }
-                                                        }}
-                                                    />
-                                                </div>
-                                                <button
-                                                    onClick={() => {
-                                                        const max = trading.balance?.toString() || '0';
-                                                        setMarketAmount(max);
-                                                        if (displayPrice > 0) {
-                                                            setShares((parseFloat(max) / displayPrice).toFixed(0));
-                                                        }
-                                                    }}
-                                                    className="text-[12px] font-black text-[#A855F7] uppercase tracking-widest hover:text-[#C084FC] transition-colors"
-                                                >
-                                                    Max
-                                                </button>
-                                            </div>
+                                                    <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl px-4 py-3.5 flex items-center justify-between group focus-within:border-[#A855F7]/40 focus-within:shadow-[0_0_15px_rgba(168,85,247,0.05)] transition-all">
+                                                        <div className="flex items-center gap-2 w-full">
+                                                            <span className="text-[20px] font-semibold text-[#71717A] mb-0.5">$</span>
+                                                            <input
+                                                                type="text"
+                                                                className="bg-transparent border-none outline-none text-[24px] font-semibold text-[#F4F4F5] w-full p-0 leading-none placeholder:text-[#27272A] tracking-tight"
+                                                                placeholder="0"
+                                                                value={marketAmount}
+                                                                onChange={(e) => {
+                                                                    const val = e.target.value.replace(/[^0-9.]/g, '');
+                                                                    setMarketAmount(val);
+                                                                    if (displayPrice > 0) {
+                                                                        const s = (parseFloat(val || '0') / displayPrice).toFixed(0);
+                                                                        setShares(s);
+                                                                    }
+                                                                }}
+                                                            />
+                                                        </div>
+                                                        <button
+                                                            onClick={() => {
+                                                                const max = trading.balance?.toString() || '0';
+                                                                setMarketAmount(max);
+                                                                if (displayPrice > 0) {
+                                                                    setShares((parseFloat(max) / displayPrice).toFixed(0));
+                                                                }
+                                                            }}
+                                                            className="text-[12px] font-bold text-[#A855F7] uppercase tracking-widest hover:text-[#C084FC] transition-colors ml-4"
+                                                        >
+                                                            Max
+                                                        </button>
+                                                    </div>
 
-                                            <div className="grid grid-cols-4 gap-2">
-                                                {['10', '50', '100', '500'].map(val => (
-                                                    <button
-                                                        key={val}
-                                                        onClick={() => {
-                                                            setMarketAmount(val);
-                                                            if (displayPrice > 0) {
-                                                                setShares((parseFloat(val) / displayPrice).toFixed(0));
-                                                            }
-                                                        }}
-                                                        className="py-2 bg-[#0e1116] border border-[#262d3f] rounded-lg text-[12px] font-semibold text-[#71717A] hover:text-white transition-all"
-                                                    >
-                                                        ${val}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div className="space-y-3">
+                                                    <div className="grid grid-cols-4 gap-2.5">
+                                                        {['10', '50', '100', '500'].map(val => (
+                                                            <button
+                                                                key={val}
+                                                                onClick={() => {
+                                                                    setMarketAmount(val);
+                                                                    if (displayPrice > 0) {
+                                                                        setShares((parseFloat(val) / displayPrice).toFixed(0));
+                                                                    }
+                                                                }}
+                                                                className="py-2.5 bg-[#1A1A1E] border border-[#262d3f] rounded-lg text-[13px] font-bold text-[#A1A1AA] hover:text-white hover:bg-[#202025] hover:border-[#3F3F46] transition-all shadow-sm"
+                                                            >
+                                                                ${val}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            )}
+
+                                            {orderType === 'Limit' && (
+                                                <div className="space-y-6">
+                                                    {/* Limit Price Stepper */}
+                                                    <div className="space-y-3">
+                                                        <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A] px-1">Limit Price</span>
+                                                        <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-1 flex items-center justify-between shadow-inner">
+                                                            <button
+                                                                onClick={() => setLimitPrice(prev => Math.max(0.01, parseFloat(prev) - 0.01).toFixed(2))}
+                                                                className="w-10 h-10 flex items-center justify-center text-[#71717A] hover:text-white hover:bg-white/5 rounded-lg transition-all active:scale-95"
+                                                            >
+                                                                <Minus size={20} strokeWidth={2.5} />
+                                                            </button>
+                                                            <div className="flex items-baseline gap-1">
+                                                                <input
+                                                                    type="text"
+                                                                    value={(parseFloat(limitPrice || '0') * 100).toFixed(0)}
+                                                                    onChange={(e) => {
+                                                                        const val = e.target.value.replace(/[^0-9]/g, '');
+                                                                        if (val) setLimitPrice((parseFloat(val) / 100).toFixed(2));
+                                                                    }}
+                                                                    className="bg-transparent border-none outline-none text-[24px] font-semibold text-white w-16 text-center p-0 leading-none tracking-tight"
+                                                                />
+                                                                <span className="text-[20px] font-bold text-white/40">¢</span>
+                                                            </div>
+                                                            <button
+                                                                onClick={() => setLimitPrice(prev => Math.min(0.99, parseFloat(prev || '0') + 0.01).toFixed(2))}
+                                                                className="w-10 h-10 flex items-center justify-center text-[#71717A] hover:text-white hover:bg-white/5 rounded-lg transition-all active:scale-95"
+                                                            >
+                                                                <Plus size={20} strokeWidth={2.5} />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+
+                                                    {/* Shares Input */}
+                                                    <div className="space-y-3">
+                                                        <div className="flex items-center justify-between px-1">
+                                                            <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A]">Shares</span>
+                                                            <span className="text-[10px] font-semibold text-[#71717A] uppercase opacity-40 tracking-widest">Max: {maxShares.toLocaleString()}</span>
+                                                        </div>
+                                                        <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl px-4 py-3.5 flex items-center justify-between group focus-within:border-[#A855F7]/40 transition-all">
+                                                            <input
+                                                                type="text"
+                                                                className="bg-transparent border-none outline-none text-[24px] font-semibold text-[#F4F4F5] w-full p-0 leading-none placeholder:text-[#27272A] tracking-tight"
+                                                                placeholder="0"
+                                                                value={shares}
+                                                                onChange={(e) => {
+                                                                    const val = e.target.value.replace(/[^0-9]/g, '');
+                                                                    setShares(val);
+                                                                }}
+                                                            />
+                                                        </div>
+                                                        <div className="grid grid-cols-4 gap-2">
+                                                            {[-100, -10, 10, 100].map(val => (
+                                                                <button
+                                                                    key={val}
+                                                                    onClick={() => setShares(prev => Math.max(0, parseInt(prev || '0') + val).toString())}
+                                                                    className="py-2.5 bg-[#1A1A1E] border border-[#262d3f] rounded-lg text-[13px] font-bold text-[#A1A1AA] hover:text-white hover:bg-[#202025] transition-all"
+                                                                >
+                                                                    {val > 0 ? `+${val}` : val}
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                        {/* Set Expiration Toggle */}
+                                                        <div className="space-y-3">
+                                                            <div className="py-4 border-y border-[#262d3f] flex items-center justify-between mt-2 mb-2 px-1">
+                                                                <span className="text-[14px] font-medium text-[#71717A]">Set Expiration</span>
+                                                                <button
+                                                                    onClick={() => setIsExpirationEnabled(!isExpirationEnabled)}
+                                                                    className={cn(
+                                                                        "w-10 h-5 rounded-full transition-colors relative",
+                                                                        isExpirationEnabled ? "bg-[#3B82F6]" : "bg-[#27272A]"
+                                                                    )}
+                                                                >
+                                                                    <div
+                                                                        className={cn(
+                                                                            "absolute top-1 w-3 h-3 bg-white rounded-full transition-all duration-200 shadow-sm",
+                                                                            isExpirationEnabled ? "left-6" : "left-1"
+                                                                        )}
+                                                                    />
+                                                                </button>
+                                                            </div>
+
+                                                            <AnimatePresence>
+                                                                {isExpirationEnabled && (
+                                                                    <motion.div
+                                                                        initial={{ height: 0, opacity: 0 }}
+                                                                        animate={{ height: 'auto', opacity: 1 }}
+                                                                        exit={{ height: 0, opacity: 0 }}
+                                                                        className="overflow-visible"
+                                                                    >
+                                                                        <div className="relative pb-1">
+                                                                            <button
+                                                                                onClick={() => setIsExpirationDropdownOpen(!isExpirationDropdownOpen)}
+                                                                                className="w-full bg-[#0e1116] border border-[#262d3f] rounded-xl px-4 py-3.5 flex items-center justify-between text-[#F4F4F5] hover:border-[#3B82F6]/40 transition-all focus:outline-none"
+                                                                            >
+                                                                                <span className={cn("text-[14px] font-bold", isExpirationDropdownOpen ? "text-[#3B82F6]" : "text-[#71717A]")}>
+                                                                                    {expirationOption}
+                                                                                </span>
+                                                                                <ChevronDown
+                                                                                    size={18}
+                                                                                    className={cn("text-[#71717A] transition-transform duration-200", isExpirationDropdownOpen && "rotate-180")}
+                                                                                />
+                                                                            </button>
+
+                                                                            <AnimatePresence>
+                                                                                {isExpirationDropdownOpen && (
+                                                                                    <motion.div
+                                                                                        initial={{ opacity: 0, y: -10, scale: 0.98 }}
+                                                                                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                                                                                        exit={{ opacity: 0, y: -5, scale: 0.98 }}
+                                                                                        className="absolute bottom-full mb-2 left-0 right-0 bg-[#0e1116] border border-[#262d3f] rounded-[16px] shadow-2xl py-2 z-[60] overflow-hidden"
+                                                                                    >
+                                                                                        {['5m', '1h', '12h', '24h', 'End of day', 'Custom'].map((opt) => (
+                                                                                            <button
+                                                                                                key={opt}
+                                                                                                onClick={() => {
+                                                                                                    setExpirationOption(opt);
+                                                                                                    setIsExpirationDropdownOpen(false);
+                                                                                                }}
+                                                                                                className={cn(
+                                                                                                    "w-full text-left px-5 py-3 text-[14px] font-bold transition-colors",
+                                                                                                    expirationOption === opt
+                                                                                                        ? "text-white bg-[#3B82F6]/10"
+                                                                                                        : "text-[#71717A] hover:text-[#F4F4F5] hover:bg-[#1A1E26]"
+                                                                                                )}
+                                                                                            >
+                                                                                                {opt}
+                                                                                            </button>
+                                                                                        ))}
+                                                                                    </motion.div>
+                                                                                )}
+                                                                            </AnimatePresence>
+                                                                        </div>
+                                                                    </motion.div>
+                                                                )}
+                                                            </AnimatePresence>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
+
+                                    {tradeType === 'SELL' && (
+                                        <div className="space-y-4">
                                             <div className="flex items-center justify-between px-1">
                                                 <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A]">Sell Amount</span>
                                                 {activePosition && (
                                                     <div className="text-[11px] font-semibold text-[#71717A]">
-                                                        <span className="uppercase tracking-widest">
+                                                        <span className="uppercase tracking-widest opacity-60">
                                                             {sellPercentage > 0 ? `${sellPercentage}% of position` : ''}
                                                         </span>
                                                     </div>
                                                 )}
+                                            </div>
+
+                                            <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl px-4 py-3.5 flex items-center justify-between group focus-within:border-[#ef4444]/40 transition-all">
+                                                <input
+                                                    type="text"
+                                                    className="bg-transparent border-none outline-none text-[24px] font-semibold text-[#F4F4F5] w-full p-0 leading-none placeholder:text-[#27272A] tracking-tight"
+                                                    placeholder="0"
+                                                    value={shares}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value.replace(/[^0-9]/g, '');
+                                                        setShares(val);
+                                                        setSellPercentage(0);
+                                                        setMarketAmount((parseFloat(val || '0') * displayPrice).toFixed(2));
+                                                    }}
+                                                />
+                                                <span className="text-[14px] font-medium text-[#71717A] ml-2">shares</span>
                                             </div>
 
                                             <div className="grid grid-cols-4 gap-2">
@@ -1096,7 +1274,7 @@ export default function MarketPage() {
                                                             }
                                                         }}
                                                         className={cn(
-                                                            "py-2 border rounded-lg text-[12px] font-bold transition-all",
+                                                            "py-2.5 border rounded-lg text-[13px] font-bold transition-all",
                                                             sellPercentage === pct
                                                                 ? "bg-[#0e1116] border-[#A855F7] text-[#A855F7]"
                                                                 : "bg-[#0e1116] border-[#262d3f] text-[#71717A] hover:text-white"
@@ -1107,158 +1285,228 @@ export default function MarketPage() {
                                                 ))}
                                             </div>
 
-                                            <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-4 flex items-center justify-between group focus-within:border-[#A855F7]/30 transition-all">
-                                                <input
-                                                    type="text"
-                                                    className="bg-transparent border-none outline-none text-[28px] font-bold text-[#F4F4F5] w-full p-0 leading-none placeholder:text-[#27272A]"
-                                                    placeholder="0"
-                                                    value={shares}
-                                                    onChange={(e) => {
-                                                        const val = e.target.value.replace(/[^0-9]/g, '');
-                                                        setShares(val);
-                                                        setSellPercentage(0);
-                                                        setMarketAmount((parseFloat(val || '0') * displayPrice).toFixed(2));
-                                                    }}
-                                                />
-                                            </div>
+                                            {orderType === 'Limit' && (
+                                                <div className="space-y-4 pt-2">
+                                                    <div className="space-y-3">
+                                                        <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A] px-1">Limit Sell Price</span>
+                                                        <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-1 flex items-center justify-between shadow-inner">
+                                                            <button
+                                                                onClick={() => setLimitPrice(prev => Math.max(0.001, parseFloat(prev) - 0.001).toFixed(3))}
+                                                                className="w-10 h-10 flex items-center justify-center text-[#71717A] hover:text-white transition-colors"
+                                                            >
+                                                                <Minus size={18} />
+                                                            </button>
+                                                            <div className="flex items-baseline gap-1">
+                                                                <input
+                                                                    type="text"
+                                                                    value={(parseFloat(limitPrice || '0') * 100).toFixed(0)}
+                                                                    onChange={(e) => {
+                                                                        const val = e.target.value.replace(/[^0-9]/g, '');
+                                                                        if (val) setLimitPrice((parseFloat(val) / 100).toFixed(3));
+                                                                    }}
+                                                                    className="bg-transparent border-none outline-none text-[24px] font-semibold text-white w-12 text-center p-0 tracking-tight"
+                                                                />
+                                                                <span className="text-[20px] font-bold text-white opacity-40">¢</span>
+                                                            </div>
+                                                            <button
+                                                                onClick={() => setLimitPrice(prev => Math.min(0.999, parseFloat(prev || '0') + 0.001).toFixed(3))}
+                                                                className="w-10 h-10 flex items-center justify-center text-[#71717A] hover:text-white transition-colors"
+                                                            >
+                                                                <Plus size={18} />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+
+                                                    {/* Set Expiration Toggle for SELL */}
+                                                    <div className="space-y-3 pt-1">
+                                                        <div className="py-4 border-y border-[#262d3f] flex items-center justify-between mt-2 mb-2 px-1">
+                                                            <span className="text-[14px] font-medium text-[#71717A]">Set Expiration</span>
+                                                            <button
+                                                                onClick={() => setIsExpirationEnabled(!isExpirationEnabled)}
+                                                                className={cn(
+                                                                    "w-10 h-5 rounded-full transition-colors relative",
+                                                                    isExpirationEnabled ? "bg-[#3B82F6]" : "bg-[#27272A]"
+                                                                )}
+                                                            >
+                                                                <div
+                                                                    className={cn(
+                                                                        "absolute top-1 w-3 h-3 bg-white rounded-full transition-all duration-200 shadow-sm",
+                                                                        isExpirationEnabled ? "left-6" : "left-1"
+                                                                    )}
+                                                                />
+                                                            </button>
+                                                        </div>
+
+                                                        <AnimatePresence>
+                                                            {isExpirationEnabled && (
+                                                                <motion.div
+                                                                    initial={{ height: 0, opacity: 0 }}
+                                                                    animate={{ height: 'auto', opacity: 1 }}
+                                                                    exit={{ height: 0, opacity: 0 }}
+                                                                    className="overflow-visible"
+                                                                >
+                                                                    <div className="relative pb-1">
+                                                                        <button
+                                                                            onClick={() => setIsExpirationDropdownOpen(!isExpirationDropdownOpen)}
+                                                                            className="w-full bg-[#0e1116] border border-[#262d3f] rounded-xl px-4 py-3.5 flex items-center justify-between text-[#F4F4F5] hover:border-[#3B82F6]/40 transition-all focus:outline-none"
+                                                                        >
+                                                                            <span className={cn("text-[14px] font-bold", isExpirationDropdownOpen ? "text-[#3B82F6]" : "text-[#71717A]")}>
+                                                                                {expirationOption}
+                                                                            </span>
+                                                                            <ChevronDown
+                                                                                size={18}
+                                                                                className={cn("text-[#71717A] transition-transform duration-200", isExpirationDropdownOpen && "rotate-180")}
+                                                                            />
+                                                                        </button>
+
+                                                                        <AnimatePresence>
+                                                                            {isExpirationDropdownOpen && (
+                                                                                <motion.div
+                                                                                    initial={{ opacity: 0, y: -10, scale: 0.98 }}
+                                                                                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                                                                                    exit={{ opacity: 0, y: -5, scale: 0.98 }}
+                                                                                    className="absolute bottom-full mb-2 left-0 right-0 bg-[#0e1116] border border-[#262d3f] rounded-[16px] shadow-2xl py-2 z-[60] overflow-hidden"
+                                                                                >
+                                                                                    {['5m', '1h', '12h', '24h', 'End of day', 'Custom'].map((opt) => (
+                                                                                        <button
+                                                                                            key={opt}
+                                                                                            onClick={() => {
+                                                                                                setExpirationOption(opt);
+                                                                                                setIsExpirationDropdownOpen(false);
+                                                                                            }}
+                                                                                            className={cn(
+                                                                                                "w-full text-left px-5 py-3 text-[14px] font-bold transition-colors",
+                                                                                                expirationOption === opt
+                                                                                                    ? "text-white bg-[#3B82F6]/10"
+                                                                                                    : "text-[#71717A] hover:text-[#F4F4F5] hover:bg-[#1A1E26]"
+                                                                                            )}
+                                                                                        >
+                                                                                            {opt}
+                                                                                        </button>
+                                                                                    ))}
+                                                                                </motion.div>
+                                                                            )}
+                                                                        </AnimatePresence>
+                                                                    </div>
+                                                                </motion.div>
+                                                            )}
+                                                        </AnimatePresence>
+                                                    </div>
+                                                </div>
+                                            )}
                                         </div>
                                     )}
-                                </div>
 
-                                {tradeType === 'SELL' && orderType === 'Limit' && (
-                                    <div className="space-y-3">
-                                        <span className="text-[11px] font-semibold uppercase tracking-widest text-[#71717A] px-1">Limit Sell Price</span>
-                                        <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-1 flex items-center justify-between">
-                                            <button
-                                                onClick={() => setLimitPrice(prev => Math.max(0.001, parseFloat(prev) - 0.001).toFixed(3))}
-                                                className="w-10 h-10 flex items-center justify-center text-[#71717A] hover:text-white transition-colors"
-                                            >
-                                                <Minus size={18} />
-                                            </button>
-                                            <div className="flex items-baseline gap-1">
-                                                <input
-                                                    type="text"
-                                                    value={(parseFloat(limitPrice || '0') * 100).toFixed(0)}
-                                                    onChange={(e) => {
-                                                        const val = e.target.value.replace(/[^0-9]/g, '');
-                                                        if (val) setLimitPrice((parseFloat(val) / 100).toFixed(3));
-                                                    }}
-                                                    className="bg-transparent border-none outline-none text-[24px] font-bold text-white w-12 text-center p-0"
-                                                />
-                                                <span className="text-[20px] font-bold text-white">¢</span>
-                                            </div>
-                                            <button
-                                                onClick={() => setLimitPrice(prev => Math.min(0.999, parseFloat(prev || '0') + 0.001).toFixed(3))}
-                                                className="w-10 h-10 flex items-center justify-center text-[#71717A] hover:text-white transition-colors"
-                                            >
-                                                <Plus size={18} />
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Summary calculations */}
-                                <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-4 space-y-3">
-                                    {tradeType === 'BUY' ? (
-                                        <>
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[13px] font-medium text-[#71717A]">Shares est.</span>
-                                                <span className="text-[13px] font-semibold text-[#8a91a2]">
-                                                    ~{orderType === 'Market'
-                                                        ? (displayPrice > 0 ? (parseFloat(marketAmount || '0') / displayPrice).toFixed(1) : '0')
-                                                        : parseFloat(shares || '0').toFixed(1)
-                                                    } {side}
-                                                </span>
-                                            </div>
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[13px] font-medium text-[#71717A]">Avg price</span>
-                                                <span className="text-[13px] font-semibold text-[#8a91a2]">
-                                                    {(displayPrice * 100).toFixed(1)}¢
-                                                </span>
-                                            </div>
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[13px] font-medium text-[#71717A]">Win payout</span>
-                                                <span className="text-[13px] font-bold text-[#8a91a2]">
-                                                    ${orderType === 'Market'
-                                                        ? (displayPrice > 0 ? (parseFloat(marketAmount || '0') / displayPrice).toFixed(2) : '0.00')
-                                                        : parseFloat(shares || '0').toFixed(2)
-                                                    }
-                                                </span>
-                                            </div>
-                                            <div className="pt-3 border-t border-[#2D2D2D]/40 mt-1 flex items-center justify-between">
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className="text-[13px] font-medium text-[#71717A]">Potential profit</span>
-                                                    <Info size={14} className="text-[#3F3F46]" />
-                                                </div>
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className="text-[13px] font-semibold text-[#22C55E]">
-                                                        {(() => {
-                                                            const amt = orderType === 'Market' ? parseFloat(marketAmount || '0') : totalCost;
-                                                            const estShares = orderType === 'Market' ? (displayPrice > 0 ? amt / displayPrice : 0) : shareCount;
-                                                            const profit = estShares - amt;
-                                                            const pct = amt > 0 ? (profit / amt) * 100 : 0;
-                                                            return `+$${profit.toFixed(2)} (+${pct.toFixed(1)}%)`;
-                                                        })()}
+                                    {/* Summary calculations */}
+                                    <div className="pt-2">
+                                        {tradeType === 'BUY' && orderType === 'Market' && (
+                                            <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-4 space-y-3.5">
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-[13px] font-medium text-[#71717A]">Shares est.</span>
+                                                    <span className="text-[14px] font-bold text-[#F4F4F5]">
+                                                        ~{displayPrice > 0 ? (parseFloat(marketAmount || '0') / displayPrice).toLocaleString(undefined, { maximumFractionDigits: 1 }) : '0'} {side}
                                                     </span>
                                                 </div>
-                                            </div>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <div className="flex items-center justify-between">
-                                                <span className="text-[13px] font-medium text-[#71717A]">Shares to sell</span>
-                                                <span className="text-[13px] font-semibold text-white">
-                                                    {shares || '0'} {side}
-                                                </span>
-                                            </div>
-                                            {orderType === 'Market' ? (
                                                 <div className="flex items-center justify-between">
-                                                    <span className="text-[13px] font-medium text-[#71717A]">Current price</span>
-                                                    <span className="text-[13px] font-semibold text-white">
+                                                    <span className="text-[13px] font-medium text-[#71717A]">Avg price</span>
+                                                    <span className="text-[14px] font-bold text-[#F4F4F5]">
                                                         {(displayPrice * 100).toFixed(0)}¢
                                                     </span>
                                                 </div>
-                                            ) : (
                                                 <div className="flex items-center justify-between">
-                                                    <span className="text-[13px] font-medium text-[#71717A]">Limit sell price</span>
-                                                    <span className="text-[13px] font-semibold text-white">
-                                                        {(parseFloat(limitPrice || '0') * 100).toFixed(0)}¢
+                                                    <span className="text-[13px] font-medium text-[#71717A]">Win payout</span>
+                                                    <span className="text-[14px] font-bold text-[#F4F4F5]">
+                                                        ${displayPrice > 0 ? (parseFloat(marketAmount || '0') / displayPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}
                                                     </span>
                                                 </div>
-                                            )}
-                                            <div className="flex items-center justify-between pt-1">
-                                                <span className="text-[13px] font-medium text-[#71717A]">Proceeds</span>
-                                                <span className="text-[13px] font-bold text-white">
-                                                    ${orderType === 'Market' ? marketAmount : (parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toFixed(2)}
-                                                </span>
-                                            </div>
-                                            <div className="pt-3 border-t border-[#2D2D2D]/40 mt-1 flex items-center justify-between">
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className="text-[13px] font-medium text-[#71717A]">Realized P&L</span>
-                                                    <Info size={14} className="text-[#3F3F46]" />
+                                                <div className="pt-3.5 border-t border-[#262d3f] flex items-center justify-between">
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className="text-[13px] font-medium text-[#71717A]">Potential profit</span>
+                                                        <Info size={14} className="text-[#3F3F46]" />
+                                                    </div>
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className="text-[14px] font-bold text-[#22C55E]">
+                                                            {(() => {
+                                                                const amt = parseFloat(marketAmount || '0');
+                                                                const estShares = displayPrice > 0 ? amt / displayPrice : 0;
+                                                                const profit = estShares - amt;
+                                                                const pct = amt > 0 ? (profit / amt) * 100 : 0;
+                                                                return `+$${profit.toFixed(2)} (+${pct.toFixed(1)}%)`;
+                                                            })()}
+                                                        </span>
+                                                    </div>
                                                 </div>
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className={cn(
-                                                        "text-[13px] font-semibold",
-                                                        (() => {
-                                                            const sellP = orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0');
-                                                            const avgP = activePosition ? parseFloat(activePosition.avgPrice) : displayPrice;
-                                                            return sellP >= avgP ? "text-[#22c55e]" : "text-[#ef4444]";
-                                                        })()
-                                                    )}>
-                                                        {(() => {
-                                                            const s = parseFloat(shares || '0');
-                                                            const sellP = orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0');
-                                                            const avgP = activePosition ? parseFloat(activePosition.avgPrice) : displayPrice;
-                                                            const pnl = (sellP - avgP) * s;
-                                                            const pnlPct = avgP > 0 ? ((sellP - avgP) / avgP) * 100 : 0;
-                                                            return `${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)} (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%)`;
-                                                        })()}
+                                            </div>
+                                        )}
+
+                                        {tradeType === 'BUY' && orderType === 'Limit' && (
+                                            <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-4 space-y-2">
+                                                <div className="flex items-center justify-between font-bold">
+                                                    <span className="text-[13px] text-[#71717A]">Total</span>
+                                                    <span className="text-[14px] text-[#F4F4F5]">
+                                                        ${(parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                     </span>
                                                 </div>
+                                                <div className="flex pt-1.5 border-t border-[#262d3f] items-center justify-between font-bold">
+                                                    <span className="text-[13px] text-[#71717A]">To win</span>
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className="text-[14px] text-[#22C55E]">
+                                                            ${(parseFloat(shares || '0') * (1 - parseFloat(limitPrice || '0'))).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                        </span>
+                                                    </div>
+                                                </div>
                                             </div>
-                                        </>
-                                    )}
+                                        )}
+                                        {tradeType === 'SELL' && (
+                                            <div className="bg-[#0e1116] border border-[#262d3f] rounded-xl p-4 space-y-3.5">
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-[13px] font-medium text-[#71717A]">Shares to sell</span>
+                                                    <span className="text-[14px] font-bold text-[#F4F4F5]">
+                                                        {shares || '0'} {side}
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-[13px] font-medium text-[#71717A]">
+                                                        {orderType === 'Market' ? 'Current price' : 'Limit sell price'}
+                                                    </span>
+                                                    <span className="text-[14px] font-bold text-[#F4F4F5]">
+                                                        {(orderType === 'Market' ? displayPrice * 100 : parseFloat(limitPrice || '0') * 100).toFixed(0)}¢
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center justify-between pt-1">
+                                                    <span className="text-[13px] font-medium text-[#71717A]">Proceeds</span>
+                                                    <span className="text-[14px] font-bold text-[#F4F4F5]">
+                                                        ${(parseFloat(shares || '0') * (orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0'))).toFixed(2)}
+                                                    </span>
+                                                </div>
+                                                <div className="pt-3.5 border-t border-[#2D2D2D]/30 flex items-center justify-between">
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className="text-[13px] font-medium text-[#71717A]">Realized P&L</span>
+                                                        <Info size={14} className="text-[#3F3F46]" />
+                                                    </div>
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className={cn(
+                                                            "text-[14px] font-bold",
+                                                            (() => {
+                                                                const sellP = orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0');
+                                                                const avgP = activePosition ? parseFloat(activePosition.avgPrice) : displayPrice;
+                                                                return sellP >= avgP ? "text-[#22c55e]" : "text-[#ef4444]";
+                                                            })()
+                                                        )}>
+                                                            {(() => {
+                                                                const s = parseFloat(shares || '0');
+                                                                const sellP = orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0');
+                                                                const avgP = activePosition ? parseFloat(activePosition.avgPrice) : displayPrice;
+                                                                const pnl = (sellP - avgP) * s;
+                                                                const pnlPct = avgP > 0 ? ((sellP - avgP) / avgP) * 100 : 0;
+                                                                return `${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)} (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%)`;
+                                                            })()}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
 
                                 {/* Figma Action Button & Terms */}
@@ -1273,22 +1521,24 @@ export default function MarketPage() {
                                             )
                                         }
                                         className={cn(
-                                            "w-full h-[52px] text-[15px] font-bold rounded-xl transition-all hover:-translate-y-0.5 active:translate-y-0 shadow-lg",
+                                            "w-full h-[54px] text-[15px] font-bold rounded-xl transition-all hover:-translate-y-0.5 active:translate-y-0 shadow-lg",
                                             tradeType === 'BUY'
                                                 ? "bg-[#22C55E] hover:bg-[#16A34A] text-[#052E16] shadow-[#22C55E]/20"
                                                 : "bg-[#EF4444] hover:bg-[#DC2626] text-white shadow-[#EF4444]/20"
                                         )}
                                     >
                                         {tradeType === 'BUY' ? (
-                                            `Buy ${side} · $${orderType === 'Market' ? marketAmount || '0' : totalCost.toFixed(2)}`
+                                            orderType === 'Market'
+                                                ? `Buy ${side} · $${marketAmount || '0'}`
+                                                : `Place Limit ${side} · $${(parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toFixed(2)}`
                                         ) : (
                                             !activePosition ? `No ${side} shares to sell` :
                                                 parseFloat(shares || '0') > parseFloat(activePosition.size) ? 'Insufficient shares' :
-                                                    `Sell ${parseFloat(shares || '0').toLocaleString()} ${side} · $${orderType === 'Market' ? marketAmount : (parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toFixed(2)}`
+                                                    `${orderType === 'Market' ? 'Sell' : 'Limit Sell'} ${parseFloat(shares || '0').toLocaleString()} ${side} · $${(parseFloat(shares || '0') * (orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0'))).toFixed(2)}`
                                         )}
                                     </Button>
 
-                                    <div className="text-center text-[11px] font-medium text-[#4F5B67] px-2">
+                                    <div className="text-center text-[11px] font-medium text-[#4F5B67] px-2 flex items-center justify-center gap-1">
                                         By trading you agree to SURGE's <a href="#" className="text-[#94A3B8] underline hover:text-white transition-colors">Terms of Use</a>
                                     </div>
                                 </div>
@@ -1320,7 +1570,6 @@ export default function MarketPage() {
                                 </div>
                             </div>
                         </Card>
-
                     </div>
                 </div>
 
@@ -1343,5 +1592,3 @@ export default function MarketPage() {
         </div>
     );
 }
-
-
