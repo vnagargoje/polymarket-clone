@@ -3,6 +3,7 @@ import { usePositionsQuery } from '~/hooks/queries/portfolio';
 import { useAccount } from 'wagmi';
 import { format } from 'date-fns';
 import React, { useState, useEffect, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useParams, useSearchParams, Link, useNavigate } from 'react-router';
 import Icon from '@mdi/react';
 import { mdiCheckboxMarkedOutline } from '@mdi/js';
@@ -27,6 +28,7 @@ import { MarketHeaderV2 } from '~/components/market/market-header-v2';
 import { PriceChart } from '~/components/market/price-chart';
 import { UserActivityChart } from '~/components/market/user-activity-chart';
 import { getUnderlyingAsset, extractTargetPrice } from '~/utils/asset-utils';
+import { YourPositions } from '~/components/market/your-positions';
 
 export default function MarketPage() {
     const { id } = useParams<{ id: string }>();
@@ -165,7 +167,8 @@ export default function MarketPage() {
     // Live WebSocket prices for all outcomes
     const livePrices = useRealTimePrices(market?.clobTokenIds || []);
 
-    const { trading } = useStore();
+    const { trading, optimisticPositions, applyOptimisticTrade } = useStore();
+    const queryClient = useQueryClient();
 
     const handleTradeClick = () => {
         if (!trading.isTermsAccepted) {
@@ -184,6 +187,17 @@ export default function MarketPage() {
                 return;
             }
             if (sellStep === 'confirm') {
+                // Optimistic sell
+                const sellShares = parseFloat(shares || '0');
+                if (sellShares > 0) {
+                    applyOptimisticTrade({
+                        marketId,
+                        outcome: side,
+                        shares: sellShares,
+                        price: parseFloat(limitPrice || '0') || displayPrice,
+                        type: 'SELL',
+                    });
+                }
                 setSellStep('success');
                 toast({
                     title: "Position Sold!",
@@ -192,6 +206,25 @@ export default function MarketPage() {
                 return;
             }
         }
+
+        // Optimistic BUY
+        const buyShares = parseFloat(orderType === 'Market' ? (parseFloat(marketAmount || '0') / (displayPrice || 1)).toFixed(0) : (shares || '0'));
+        if (buyShares > 0) {
+            applyOptimisticTrade({
+                marketId,
+                outcome: side,
+                shares: buyShares,
+                price: orderType === 'Market' ? displayPrice : (parseFloat(limitPrice || '0') || displayPrice),
+                type: 'BUY',
+                title: market?.title,
+                conditionId: marketId,
+                endDate: market?.endDate,
+                icon: market?.image,
+            });
+        }
+
+        // Refetch positions from API in the background after 2s
+        setTimeout(() => queryClient.invalidateQueries({ queryKey: ['positions'] }), 2000);
 
         toast({
             title: "Trade Submitted",
@@ -804,6 +837,21 @@ export default function MarketPage() {
                             commentCount={market.commentCount}
                             liquidity={market.liquidity}
                         />
+
+                        {/* Your Positions */}
+                        <YourPositions
+                            positions={positions || []}
+                            optimisticPositions={optimisticPositions}
+                            marketId={marketId}
+                            yesPrice={yesPrice}
+                            noPrice={noPrice}
+                            isConnected={!!address}
+                            onSell={(s) => {
+                                setSide(s);
+                                setTradeType('SELL');
+                                setSellStep('input');
+                            }}
+                        />
                     </div>
 
                     {/* Right Column */}
@@ -899,7 +947,7 @@ export default function MarketPage() {
                                     /* Figma: Confirm Order Screen */
                                     <div className="space-y-6">
                                         <div className="flex items-center justify-between -mx-5 px-5 pb-4 border-b border-[#2D2D2D]/30 pt-1">
-                                            <button 
+                                            <button
                                                 onClick={() => setSellStep('input')}
                                                 className="flex items-center gap-2 text-[14px] font-bold text-[#71717A] hover:text-white transition-colors"
                                             >
@@ -941,7 +989,7 @@ export default function MarketPage() {
                                                 <span className="text-[14px] text-[#71717A] font-medium">Expected proceeds</span>
                                                 <span className="text-[14px] text-white font-bold">${(parseFloat(shares || '0') * (orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0'))).toFixed(2)}</span>
                                             </div>
-                                            
+
                                             <div className="pt-4 border-t border-[#2D2D2D]/30 flex items-center justify-between">
                                                 <span className="text-[14px] text-[#71717A] font-medium">Realized P&L</span>
                                                 <span className={cn(
@@ -974,7 +1022,7 @@ export default function MarketPage() {
                                         )}
 
                                         <div className="pt-2 flex flex-col gap-3">
-                                            <Button 
+                                            <Button
                                                 onClick={handleTradeClick}
                                                 className="w-full h-[54px] bg-[#A855F7] hover:bg-[#9333EA] text-white text-[15px] font-bold rounded-xl shadow-[0_4px_20px_rgba(168,85,247,0.3)] flex items-center justify-center gap-2 group"
                                             >
@@ -1042,14 +1090,14 @@ export default function MarketPage() {
                                         </div>
 
                                         <div className="grid grid-cols-2 gap-3 w-full pt-4">
-                                            <Button 
+                                            <Button
                                                 variant="outline"
                                                 onClick={() => navigate('/portfolio')}
                                                 className="h-[48px] border-[#2D2D2D] hover:bg-white/5 text-white font-bold rounded-xl"
                                             >
                                                 View Portfolio
                                             </Button>
-                                            <Button 
+                                            <Button
                                                 onClick={handleResetTrade}
                                                 className="h-[48px] bg-[#A855F7] hover:bg-[#9333EA] text-white font-bold rounded-xl shadow-[0_4px_15px_rgba(168,85,247,0.2)]"
                                             >
