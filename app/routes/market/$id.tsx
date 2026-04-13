@@ -796,7 +796,7 @@ export default function MarketPage() {
                                         <button
                                             className={cn(
                                                 "pb-2 text-[15px] font-bold transition-all transition-colors duration-200 relative",
-                                                tradeType === 'SELL' ? "text-[#C084FC]" : "text-[#71717A] hover:text-white"
+                                                tradeType === 'SELL' ? "text-[#ef4444]" : "text-[#71717A] hover:text-white"
                                             )}
                                             onClick={() => setTradeType('SELL')}
                                         >
@@ -804,7 +804,7 @@ export default function MarketPage() {
                                             {tradeType === 'SELL' && (
                                                 <motion.div
                                                     layoutId="activeTab"
-                                                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#C084FC]"
+                                                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#ef4444]"
                                                 />
                                             )}
                                         </button>
