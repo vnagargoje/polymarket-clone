@@ -841,6 +841,7 @@ export default function MarketPage() {
                             activeClobTokenId={activeOutcome?.clobTokenId}
                             activeNoTokenId={(activeOutcome as any)?.clobTokenIdNo}
                             activeOutcome={activeOutcome}
+                            traderCount={market.traderCount}
                         />
 
                         {/* Your Positions */}
