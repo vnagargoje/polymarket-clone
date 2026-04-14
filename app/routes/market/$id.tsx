@@ -836,6 +836,10 @@ export default function MarketPage() {
                             eventId={market.eventId || market.id}
                             commentCount={market.commentCount}
                             liquidity={market.liquidity}
+                            clobTokenIds={market.clobTokenIds}
+                            conditionId={market.conditionId}
+                            activeClobTokenId={activeOutcome?.clobTokenId}
+                            activeNoTokenId={(activeOutcome as any)?.clobTokenIdNo}
                         />
 
                         {/* Your Positions */}
