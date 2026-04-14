@@ -212,7 +212,8 @@ export async function loader({ params }: LoaderFunctionArgs) {
                 .join(',') || null,
             resolutionSource: event.resolutionSource,
             rules: event.rules,
-            commentCount: event.commentCount || 0
+            commentCount: event.commentCount || 0,
+            traderCount: event.traderCount || 0
         };
 
         return Response.json(market);
