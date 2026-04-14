@@ -1,5 +1,5 @@
 import { createQuery } from 'react-query-kit';
-import { getMarket, getMarkets, getMarketOutcomes, getMarketHolders, getMarketPositions } from '~/services/api/markets';
+import { getMarket, getMarkets, getMarketOutcomes, getMarketHolders, getMarketPositions, getMarketActivity } from '~/services/api/markets';
 import { fetchOHLCData } from '~/services/api/prices';
 
 export const useMarketsQuery = createQuery({
@@ -40,4 +40,11 @@ export const useMarketPositionsQuery = createQuery({
   queryKey: ['market-positions'],
   fetcher: (params: { id: string; conditionId?: string; activeClobTokenId?: string; activeNoTokenId?: string }) => getMarketPositions(params),
   staleTime: 10000,
+});
+
+export const useMarketActivityQuery = createQuery({
+  queryKey: ['market-activity'],
+  fetcher: (params: { id: string; eventId?: string; conditionId?: string; side?: string; limit?: number; offset?: number }) => getMarketActivity(params),
+  staleTime: 5000,
+  refetchInterval: 10000, // Auto-refresh every 10 seconds
 });
