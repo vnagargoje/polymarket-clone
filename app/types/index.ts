@@ -11,6 +11,7 @@ export interface Market {
     active: boolean;
     image?: string;
     clobTokenIds?: string[];
+    conditionId?: string;
     resolutionSource?: string;
     rules?: string;
     percentChange?: number;
