@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useCommentsQuery } from '~/hooks/queries/comments';
-import { useMarketHoldersQuery, useMarketPositionsQuery } from '~/hooks/queries/markets';
-import { cn } from '~/utils/utils';
-import { Activity } from 'lucide-react';
 import { MarketComments } from './market-comments';
 import { MarketHolders } from './market-holders';
 import { MarketPositions } from './market-positions';
+import { MarketActivity } from './market-activity';
+import { useMarketHoldersQuery, useMarketPositionsQuery, useMarketActivityQuery } from '~/hooks/queries/markets';
+import { cn } from '~/utils/utils';
 
 interface CommentSectionProps {
     marketId: string;
@@ -39,6 +39,11 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity, clo
         enabled: !!marketId,
     });
 
+    const { data: activityData, isLoading: isActivityLoading } = useMarketActivityQuery({
+        variables: { id: marketId, eventId, conditionId },
+        enabled: !!marketId,
+    });
+
     const displayCommentCount = Math.max(comments?.length || 0, commentCount || 0);
     const totalHolders = holdersData ? (holdersData.yes?.length ?? 0) + (holdersData.no?.length ?? 0) : null;
     const totalPositions = positionsData ? (positionsData.yes?.length ?? 0) + (positionsData.no?.length ?? 0) : null;
@@ -51,9 +56,9 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity, clo
 
     const tabs = [
         { id: 'comments', label: 'Comments', count: formatCount(displayCommentCount) },
-        { id: 'holders',  label: 'Holders',  count: totalHolders ? formatCount(totalHolders) : formatCount(traderCount) },
+        { id: 'holders', label: 'Holders', count: totalHolders ? formatCount(totalHolders) : formatCount(traderCount) },
         { id: 'positions', label: 'Positions', count: totalPositions ? formatCount(totalPositions) : formatCount(traderCount || (liquidity ? Math.floor(liquidity / 50) : 142)) },
-        { id: 'activity', label: 'Activity' },
+        { id: 'activity', label: 'Activity', count: 'LIVE' },
     ];
 
     return (
@@ -74,7 +79,11 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity, clo
                             {tab.count !== undefined && tab.count !== null && tab.count !== '' && (
                                 <span className={cn(
                                     "px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-tight transition-colors",
-                                    activeTab === tab.id ? "bg-surge-purple text-white shadow-[0_0_8px_rgba(168,85,247,0.3)]" : "bg-white/5 text-[#6e747e]"
+                                    tab.id === 'activity'
+                                        ? "bg-[#22C55E]/10 text-[#22C55E] border border-[#22C55E]/20"
+                                        : activeTab === tab.id
+                                            ? "bg-surge-purple text-white shadow-[0_0_8px_rgba(168,85,247,0.3)]"
+                                            : "bg-white/5 text-[#6e747e]"
                                 )}>
                                     {tab.count}
                                 </span>
@@ -99,10 +108,7 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity, clo
                     <MarketPositions positionsData={positionsData} isLoading={isPositionsLoading} />
                 )}
                 {activeTab === 'activity' && (
-                    <div className="py-20 text-center text-[#6e747e]">
-                        <Activity className="w-12 h-12 mx-auto mb-4 opacity-10" />
-                        <p className="font-bold">Activity data coming soon.</p>
-                    </div>
+                    <MarketActivity eventId={eventId} conditionId={activeOutcome?.conditionId || conditionId} />
                 )}
             </div>
         </div>
