@@ -108,7 +108,7 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity, clo
                     <MarketPositions positionsData={positionsData} isLoading={isPositionsLoading} />
                 )}
                 {activeTab === 'activity' && (
-                    <MarketActivity eventId={eventId} conditionId={activeOutcome?.conditionId || conditionId} />
+                    <MarketActivity eventId={eventId} />
                 )}
             </div>
         </div>
