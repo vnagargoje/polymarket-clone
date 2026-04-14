@@ -8,6 +8,7 @@ export default [
     route("api/markets", "routes/api/markets/loader.ts"),
     route("api/categories", "routes/api/categories/loader.ts"),
     route("api/markets/:id", "routes/api/markets/$id.tsx"),
+    route("api/markets/:id/holders", "routes/api/markets/$id_.holders.tsx"),
     route("api/price-history/:tokenId", "routes/api/price-history/$tokenId.tsx"),
     route("api/live-price/:tokenId", "routes/api/live-price/$tokenId.tsx"),
     route("api/orderbook/:tokenId", "routes/api/orderbook/$tokenId.tsx"),
