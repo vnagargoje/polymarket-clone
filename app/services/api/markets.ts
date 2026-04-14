@@ -44,6 +44,15 @@ export const getMarketHolders = async ({ id, yesToken, noToken, conditionId, act
     return data;
 };
 
+export const getMarketPositions = async ({ id, conditionId, activeClobTokenId, activeNoTokenId }: { id: string; conditionId?: string; activeClobTokenId?: string; activeNoTokenId?: string }) => {
+    const params: Record<string, string> = {};
+    if (conditionId) params.conditionId = conditionId;
+    if (activeClobTokenId) params.activeClobTokenId = activeClobTokenId;
+    if (activeNoTokenId) params.activeNoTokenId = activeNoTokenId;
+    const { data } = await api.get<{ yes: any[]; no: any[] }>(`/markets/${id}/positions`, { params });
+    return data;
+};
+
 export const getComments = async (params: {
     parent_entity_id: string;
     parent_entity_type?: 'Event' | 'Series' | 'market';
