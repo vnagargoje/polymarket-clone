@@ -840,6 +840,7 @@ export default function MarketPage() {
                             conditionId={market.conditionId}
                             activeClobTokenId={activeOutcome?.clobTokenId}
                             activeNoTokenId={(activeOutcome as any)?.clobTokenIdNo}
+                            activeOutcome={activeOutcome}
                         />
 
                         {/* Your Positions */}
