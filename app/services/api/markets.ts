@@ -28,11 +28,6 @@ export const getMarketOutcomes = async (id: string): Promise<Outcome[]> => {
     return data.outcomes;
 };
 
-export const getMarketActivity = async (id: string) => {
-    const { data } = await api.get<any[]>(`/markets/${id}/activity`);
-    return data;
-};
-
 export const getMarketHolders = async ({ id, yesToken, noToken, conditionId, activeClobTokenId, activeNoTokenId }: { id: string; yesToken?: string; noToken?: string; conditionId?: string; activeClobTokenId?: string; activeNoTokenId?: string }) => {
     const params: Record<string, string> = {};
     if (yesToken) params.yesToken = yesToken;
@@ -50,6 +45,17 @@ export const getMarketPositions = async ({ id, conditionId, activeClobTokenId, a
     if (activeClobTokenId) params.activeClobTokenId = activeClobTokenId;
     if (activeNoTokenId) params.activeNoTokenId = activeNoTokenId;
     const { data } = await api.get<{ yes: any[]; no: any[] }>(`/markets/${id}/positions`, { params });
+    return data;
+};
+
+export const getMarketActivity = async ({ id, eventId, conditionId, side, limit, offset }: { id: string; eventId?: string; conditionId?: string; side?: string; limit?: number; offset?: number }) => {
+    const params: Record<string, string> = {};
+    if (eventId) params.eventId = eventId;
+    if (conditionId) params.conditionId = conditionId;
+    if (side) params.side = side;
+    if (limit) params.limit = limit.toString();
+    if (offset) params.offset = offset.toString();
+    const { data } = await api.get<any[]>(`/markets/${id}/activity`, { params });
     return data;
 };
 
