@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useCommentsQuery } from '~/hooks/queries/comments';
-import { useMarketHoldersQuery } from '~/hooks/queries/markets';
+import { useMarketHoldersQuery, useMarketPositionsQuery } from '~/hooks/queries/markets';
 import { cn } from '~/utils/utils';
 import { Activity } from 'lucide-react';
 import { MarketComments } from './market-comments';
 import { MarketHolders } from './market-holders';
+import { MarketPositions } from './market-positions';
 
 interface CommentSectionProps {
     marketId: string;
@@ -15,11 +16,13 @@ interface CommentSectionProps {
     conditionId?: string;
     activeClobTokenId?: string;
     activeNoTokenId?: string;
+    activeOutcome?: any;
+    traderCount?: number;
 }
 
 type Tab = 'comments' | 'holders' | 'positions' | 'activity';
 
-export function CommentSection({ marketId, eventId, commentCount, liquidity, clobTokenIds, conditionId, activeClobTokenId, activeNoTokenId }: CommentSectionProps) {
+export function CommentSection({ marketId, eventId, commentCount, liquidity, clobTokenIds, conditionId, activeClobTokenId, activeNoTokenId, activeOutcome, traderCount }: CommentSectionProps) {
     const [activeTab, setActiveTab] = useState<Tab>('comments');
 
     const { data: comments, isLoading: isCommentsLoading } = useCommentsQuery({
@@ -29,16 +32,27 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity, clo
 
     const { data: holdersData, isLoading: isHoldersLoading } = useMarketHoldersQuery({
         variables: { id: marketId, yesToken: clobTokenIds?.[0], noToken: clobTokenIds?.[1], conditionId, activeClobTokenId, activeNoTokenId },
-        enabled: activeTab === 'holders' && !!marketId,
+        enabled: !!marketId,
+    });
+    const { data: positionsData, isLoading: isPositionsLoading } = useMarketPositionsQuery({
+        variables: { id: marketId, conditionId: activeOutcome?.conditionId || conditionId, activeClobTokenId, activeNoTokenId },
+        enabled: !!marketId,
     });
 
     const displayCommentCount = Math.max(comments?.length || 0, commentCount || 0);
     const totalHolders = holdersData ? (holdersData.yes?.length ?? 0) + (holdersData.no?.length ?? 0) : null;
+    const totalPositions = positionsData ? (positionsData.yes?.length ?? 0) + (positionsData.no?.length ?? 0) : null;
+
+    const formatCount = (count?: number) => {
+        if (count === undefined || count === null) return '';
+        if (count >= 1000) return `${(count / 1000).toFixed(1)}k`;
+        return count.toString();
+    };
 
     const tabs = [
-        { id: 'comments', label: 'Comments', count: displayCommentCount },
-        { id: 'holders',  label: 'Holders',  count: activeTab === 'holders' ? (totalHolders ?? '') : '' },
-        { id: 'positions', label: 'Positions', count: liquidity ? Math.floor(liquidity / 50).toString() : '142' },
+        { id: 'comments', label: 'Comments', count: formatCount(displayCommentCount) },
+        { id: 'holders',  label: 'Holders',  count: totalHolders ? formatCount(totalHolders) : formatCount(traderCount) },
+        { id: 'positions', label: 'Positions', count: totalPositions ? formatCount(totalPositions) : formatCount(traderCount || (liquidity ? Math.floor(liquidity / 50) : 142)) },
         { id: 'activity', label: 'Activity' },
     ];
 
@@ -59,8 +73,8 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity, clo
                             <span>{tab.label}</span>
                             {tab.count !== undefined && tab.count !== null && tab.count !== '' && (
                                 <span className={cn(
-                                    "px-1.5 py-0.5 rounded-full text-[10px] leading-tight",
-                                    activeTab === tab.id ? "bg-surge-purple/20 text-surge-purple" : "bg-white/5 text-[#6e747e]"
+                                    "px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-tight transition-colors",
+                                    activeTab === tab.id ? "bg-surge-purple text-white shadow-[0_0_8px_rgba(168,85,247,0.3)]" : "bg-white/5 text-[#6e747e]"
                                 )}>
                                     {tab.count}
                                 </span>
@@ -81,10 +95,13 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity, clo
                 {activeTab === 'holders' && (
                     <MarketHolders holdersData={holdersData} isLoading={isHoldersLoading} />
                 )}
-                {(activeTab === 'positions' || activeTab === 'activity') && (
+                {activeTab === 'positions' && (
+                    <MarketPositions positionsData={positionsData} isLoading={isPositionsLoading} />
+                )}
+                {activeTab === 'activity' && (
                     <div className="py-20 text-center text-[#6e747e]">
                         <Activity className="w-12 h-12 mx-auto mb-4 opacity-10" />
-                        <p className="font-bold">{activeTab === 'positions' ? 'Positions' : 'Activity'} data coming soon.</p>
+                        <p className="font-bold">Activity data coming soon.</p>
                     </div>
                 )}
             </div>
