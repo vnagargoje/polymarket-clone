@@ -70,6 +70,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                 price: Number(prices[i] || 0),
                 volume: 0,
                 clobTokenId: clobTokenIds[i] || null,
+                conditionId: m.conditionId || null,
                 image: m.image || m.twitterCardImage
             }));
 
@@ -132,6 +133,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                     volume: Number(market.volume) || 0,
                     clobTokenId: clobTokenId,
                     clobTokenIdNo: clobTokenIdNo,
+                    conditionId: market.conditionId,
                     image: market.image || event.image
                 };
             });
@@ -157,6 +159,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                     volume: 0,
                     clobTokenId: clobTokenIds[index],
                     clobTokenIdNo: clobTokenIds[1 - index],
+                    conditionId: mainMarket?.conditionId,
                     image: event.image
                 }));
             } else {
@@ -182,6 +185,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                         volume: 0,
                         clobTokenId: clobTokenId,
                         clobTokenIdNo: clobTokenIdNo,
+                        conditionId: mainMarket?.conditionId,
                         image: event.image
                     };
                 });
