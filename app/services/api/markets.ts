@@ -68,3 +68,10 @@ export const getComments = async (params: {
     const { data } = await api.get<Comment[]>('/comments', { params });
     return data;
 };
+
+export const getRelatedMarkets = async ({ id, eventId }: { id: string; eventId?: string }) => {
+    const params: Record<string, string> = {};
+    if (eventId) params.eventId = eventId;
+    const { data } = await api.get<any[]>(`/markets/${id}/related`, { params });
+    return data;
+};
