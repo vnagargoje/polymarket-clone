@@ -1,0 +1,259 @@
+import { useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { cn, formatCurrency, formatPercent } from '~/utils/utils';
+
+interface PositionRow {
+    outcome: string;
+    shares: number;
+    avgPrice: number;
+    currentPrice: number;
+    cashPnl?: number;
+}
+
+interface YourPositionsProps {
+    positions: any[];
+    optimisticPositions: Array<{ marketId: string; outcome: string; size: number; avgPrice: number }>;
+    marketId: string;
+    yesPrice: number;
+    noPrice: number;
+    isConnected?: boolean;
+    onSell?: (side: 'YES' | 'NO') => void;
+}
+
+function PnlBadge({ value, pct }: { value: number; pct: number }) {
+    const isPos = value >= 0;
+    const isZero = Math.abs(value) < 0.001;
+    return (
+        <div className="flex flex-col items-end gap-0.5">
+            <span className={cn(
+                "text-[13px] font-bold tracking-tight",
+                isZero ? "text-[#71717A]" : isPos ? "text-[#22C55E]" : "text-[#EF4444]"
+            )}>
+                {isZero ? '—' : `${isPos ? '+' : ''}${formatCurrency(value)}`}
+            </span>
+            {!isZero && (
+                <span className={cn(
+                    "text-[10px] font-semibold",
+                    isPos ? "text-[#22C55E]/70" : "text-[#EF4444]/70"
+                )}>
+                    {formatPercent(pct)}
+                </span>
+            )}
+        </div>
+    );
+}
+
+function SummaryCard({ label, value, pct, neutral }: { label: string; value: number; pct?: number; neutral?: boolean }) {
+    const isPos = value >= 0;
+    const showColor = !neutral && pct !== undefined;
+    return (
+        <div className="px-5 py-4 flex flex-col gap-1">
+            <span className="text-[10px] font-semibold text-[#616880] uppercase tracking-widest">{label}</span>
+            <motion.span
+                key={value.toFixed(2)}
+                initial={{ opacity: 0.6, y: -2 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.15 }}
+                className={cn(
+                    "text-[15px] font-bold tabular-nums tracking-tight",
+                    showColor ? (isPos ? "text-[#22C55E]" : "text-[#EF4444]") : "text-white"
+                )}
+            >
+                {showColor && isPos ? '+' : ''}{formatCurrency(value)}
+            </motion.span>
+            {pct !== undefined && (
+                <span className={cn("text-[10px] font-semibold", isPos ? "text-[#22C55E]/70" : "text-[#EF4444]/70")}>
+                    {formatPercent(pct)}
+                </span>
+            )}
+        </div>
+    );
+}
+
+export function YourPositions({
+    positions,
+    optimisticPositions,
+    marketId,
+    yesPrice,
+    noPrice,
+    onSell,
+}: YourPositionsProps) {
+    const mergedPositions = useMemo((): PositionRow[] => {
+        const apiPos: PositionRow[] = (positions || [])
+            .filter((p: any) => p.marketId === marketId || p.conditionId === marketId)
+            .map((p: any) => ({
+                outcome: (p.outcome || '').toUpperCase(),
+                shares: parseFloat(p.size || '0'),
+                avgPrice: parseFloat(p.avgPrice || '0'),
+                currentPrice: (p.outcome || '').toUpperCase() === 'YES' ? yesPrice : noPrice,
+                cashPnl: parseFloat(p.cashPnl || '0'),
+            }))
+            .filter(p => p.shares > 0);
+
+        const optPos: PositionRow[] = optimisticPositions
+            .filter(p => p.marketId === marketId)
+            .map(p => ({
+                outcome: p.outcome.toUpperCase(),
+                shares: p.size,
+                avgPrice: p.avgPrice,
+                currentPrice: p.outcome.toUpperCase() === 'YES' ? yesPrice : noPrice,
+                cashPnl: undefined,
+            }));
+
+        const merged = [...apiPos];
+        for (const opt of optPos) {
+            const idx = merged.findIndex(p => p.outcome === opt.outcome);
+            if (idx >= 0) {
+                merged[idx] = { ...merged[idx], shares: opt.shares, avgPrice: opt.avgPrice };
+            } else {
+                merged.push(opt);
+            }
+        }
+
+        return merged.filter(p => p.shares > 0);
+    }, [positions, optimisticPositions, marketId, yesPrice, noPrice]);
+
+    // Hidden when no positions
+    if (mergedPositions.length === 0) return null;
+
+    const { totalInvested, totalCurrentValue, totalUnrealizedPnl } = (() => {
+        let invested = 0, currentValue = 0;
+        for (const p of mergedPositions) {
+            invested += p.shares * p.avgPrice;
+            currentValue += p.shares * p.currentPrice;
+        }
+        return { totalInvested: invested, totalCurrentValue: currentValue, totalUnrealizedPnl: currentValue - invested };
+    })();
+
+    const unrealizedPct = totalInvested > 0 ? ((totalUnrealizedPnl / totalInvested) * 100) : 0;
+
+    return (
+        <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-[#161a24] border border-white/[0.04] rounded-2xl overflow-hidden shadow-2xl"
+        >
+            {/* Header */}
+            <div className="px-6 py-4 border-b border-white/[0.04] flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                    <div className="w-2 h-2 rounded-full bg-[#22C55E] shadow-[0_0_8px_#22C55E] animate-pulse" />
+                    <h3 className="text-[15px] font-bold text-white tracking-tight">Your Positions</h3>
+                </div>
+                <span className="text-[11px] font-semibold text-[#616880]">
+                    {mergedPositions.length} open
+                </span>
+            </div>
+
+            {/* Summary Cards */}
+            <div className="grid grid-cols-3 divide-x divide-white/[0.04] border-b border-white/[0.04]">
+                <SummaryCard label="Invested" value={totalInvested} neutral />
+                <SummaryCard label="Current Value" value={totalCurrentValue} neutral />
+                <SummaryCard label="Unrealized P&L" value={totalUnrealizedPnl} pct={unrealizedPct} />
+            </div>
+
+            {/* Positions Table */}
+            <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                    <thead>
+                        <tr className="border-b border-white/[0.04] bg-[#0e1116]">
+                            <th className="py-3 px-5 text-[10px] font-semibold text-[#616880] uppercase tracking-widest">Position</th>
+                            <th className="py-3 px-4 text-[10px] font-semibold text-[#616880] uppercase tracking-widest text-right">Shares</th>
+                            <th className="py-3 px-4 text-[10px] font-semibold text-[#616880] uppercase tracking-widest text-right">Avg Price</th>
+                            <th className="py-3 px-4 text-[10px] font-semibold text-[#616880] uppercase tracking-widest text-right">Value</th>
+                            <th className="py-3 px-5 text-[10px] font-semibold text-[#616880] uppercase tracking-widest text-right">P&amp;L</th>
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.03]">
+                        <AnimatePresence initial={false}>
+                            {mergedPositions.map((pos) => {
+                                const invested = pos.shares * pos.avgPrice;
+                                const currentVal = pos.shares * pos.currentPrice;
+                                const pnl = pos.cashPnl !== undefined && pos.cashPnl !== 0
+                                    ? pos.cashPnl
+                                    : (currentVal - invested);
+                                const pct = invested > 0 ? (pnl / invested) * 100 : 0;
+                                const isYes = pos.outcome === 'YES';
+
+                                return (
+                                    <motion.tr
+                                        key={pos.outcome}
+                                        initial={{ opacity: 0, x: -4 }}
+                                        animate={{ opacity: 1, x: 0 }}
+                                        exit={{ opacity: 0, x: 4 }}
+                                        transition={{ duration: 0.2 }}
+                                        className="hover:bg-white/[0.01] transition-colors"
+                                    >
+                                        <td className="py-4 px-5">
+                                            <div className="flex items-center gap-2.5">
+                                                <span className={cn(
+                                                    "inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-black tracking-wider border",
+                                                    isYes
+                                                        ? "bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/20"
+                                                        : "bg-[#EF4444]/10 text-[#EF4444] border-[#EF4444]/20"
+                                                )}>
+                                                    {pos.outcome}
+                                                </span>
+                                                <span className="text-[11px] font-medium text-[#71717A]">Long</span>
+                                            </div>
+                                        </td>
+                                        <td className="py-4 px-4 text-right">
+                                            <span className="text-[13px] font-semibold text-[#E1E4E8] tabular-nums">
+                                                {pos.shares.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                                            </span>
+                                        </td>
+                                        <td className="py-4 px-4 text-right">
+                                            <div className="flex flex-col items-end gap-0.5">
+                                                <span className="text-[13px] font-semibold text-[#E1E4E8] tabular-nums">
+                                                    {(pos.avgPrice * 100).toFixed(1)}¢
+                                                </span>
+                                                <span className={cn(
+                                                    "text-[10px] font-semibold tabular-nums",
+                                                    pos.currentPrice >= pos.avgPrice ? "text-[#22C55E]/70" : "text-[#EF4444]/70"
+                                                )}>
+                                                    {(pos.currentPrice * 100).toFixed(1)}¢ now
+                                                </span>
+                                            </div>
+                                        </td>
+                                        <td className="py-4 px-4 text-right">
+                                            <div className="flex flex-col items-end gap-0.5">
+                                                <span className="text-[13px] font-semibold text-[#E1E4E8] tabular-nums">
+                                                    {formatCurrency(currentVal)}
+                                                </span>
+                                                <span className="text-[10px] font-medium text-[#71717A] tabular-nums">
+                                                    {formatCurrency(invested)} cost
+                                                </span>
+                                            </div>
+                                        </td>
+                                        <td className="py-4 px-5 text-right">
+                                            <PnlBadge value={pnl} pct={pct} />
+                                        </td>
+                                    </motion.tr>
+                                );
+                            })}
+                        </AnimatePresence>
+                    </tbody>
+                </table>
+            </div>
+
+            {/* Sell shortcuts */}
+            {onSell && (
+                <div className="px-5 py-3 border-t border-white/[0.04] bg-[#0e1116] flex items-center justify-end gap-2">
+                    {mergedPositions.map(p => (
+                        <button
+                            key={p.outcome}
+                            onClick={() => onSell(p.outcome as 'YES' | 'NO')}
+                            className={cn(
+                                "text-[11px] font-bold px-3 py-1.5 rounded-lg border transition-all",
+                                p.outcome === 'YES'
+                                    ? "bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/20 hover:bg-[#22C55E]/20"
+                                    : "bg-[#EF4444]/10 text-[#EF4444] border-[#EF4444]/20 hover:bg-[#EF4444]/20"
+                            )}
+                        >
+                            Sell {p.outcome}
+                        </button>
+                    ))}
+                </div>
+            )}
+        </motion.div>
+    );
+}

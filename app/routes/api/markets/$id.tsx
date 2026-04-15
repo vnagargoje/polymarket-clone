@@ -70,6 +70,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                 price: Number(prices[i] || 0),
                 volume: 0,
                 clobTokenId: clobTokenIds[i] || null,
+                conditionId: m.conditionId || null,
                 image: m.image || m.twitterCardImage
             }));
 
@@ -87,6 +88,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                 image: m.image || m.twitterCardImage,
                 outcomes: transformedOutcomes,
                 clobTokenIds: clobTokenIds.filter((tid: string) => !!tid),
+                conditionId: m.conditionId || null,
                 resolutionSource: m.resolutionSource,
                 rules: m.rules,
                 commentCount: m.commentCount || 0
@@ -131,6 +133,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                     volume: Number(market.volume) || 0,
                     clobTokenId: clobTokenId,
                     clobTokenIdNo: clobTokenIdNo,
+                    conditionId: market.conditionId,
                     image: market.image || event.image
                 };
             });
@@ -156,6 +159,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                     volume: 0,
                     clobTokenId: clobTokenIds[index],
                     clobTokenIdNo: clobTokenIds[1 - index],
+                    conditionId: mainMarket?.conditionId,
                     image: event.image
                 }));
             } else {
@@ -181,6 +185,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                         volume: 0,
                         clobTokenId: clobTokenId,
                         clobTokenIdNo: clobTokenIdNo,
+                        conditionId: mainMarket?.conditionId,
                         image: event.image
                     };
                 });
@@ -201,9 +206,14 @@ export async function loader({ params }: LoaderFunctionArgs) {
             image: event.image,
             outcomes: transformedOutcomes,
             clobTokenIds: allClobTokenIds,
+            conditionId: (event.markets || [])
+                .map((m: any) => m.conditionId)
+                .filter(Boolean)
+                .join(',') || null,
             resolutionSource: event.resolutionSource,
             rules: event.rules,
-            commentCount: event.commentCount || 0
+            commentCount: event.commentCount || 0,
+            traderCount: event.traderCount || 0
         };
 
         return Response.json(market);

@@ -1,6 +1,17 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+export interface OptimisticPosition {
+    marketId: string;
+    outcome: string; // 'YES' | 'NO'
+    size: number;
+    avgPrice: number;
+    title?: string;
+    conditionId?: string;
+    endDate?: string;
+    icon?: string;
+}
+
 interface AppState {
     filter: {
         category: string | null;
@@ -23,6 +34,9 @@ interface AppState {
         isTermsAccepted: boolean;
         balance: number;
     };
+    optimisticPositions: OptimisticPosition[];
+    applyOptimisticTrade: (trade: { marketId: string; outcome: string; shares: number; price: number; type: 'BUY' | 'SELL'; title?: string; conditionId?: string; endDate?: string; icon?: string }) => void;
+    clearOptimisticPositions: (marketId: string) => void;
     recentSearches: any[];
     addRecentSearch: (item: any) => void;
     removeRecentSearch: (id: string) => void;
@@ -57,6 +71,51 @@ export const useStore = create<AppState>()(
                 isTermsAccepted: false,
                 balance: 0,
             },
+            optimisticPositions: [],
+            applyOptimisticTrade: ({ marketId, outcome, shares, price, type, title, conditionId, endDate, icon }) =>
+                set((state) => {
+                    const existing = state.optimisticPositions.find(
+                        p => p.marketId === marketId && p.outcome === outcome
+                    );
+                    if (type === 'BUY') {
+                        if (existing) {
+                            const newSize = existing.size + shares;
+                            const newAvg = ((existing.avgPrice * existing.size) + (price * shares)) / newSize;
+                            return {
+                                optimisticPositions: state.optimisticPositions.map(p =>
+                                    p.marketId === marketId && p.outcome === outcome
+                                        ? { ...p, size: newSize, avgPrice: newAvg }
+                                        : p
+                                )
+                            };
+                        }
+                        return {
+                            optimisticPositions: [...state.optimisticPositions, { marketId, outcome, size: shares, avgPrice: price, title, conditionId, endDate, icon }]
+                        };
+                    } else {
+                        // SELL
+                        if (!existing) return {};
+                        const newSize = existing.size - shares;
+                        if (newSize <= 0) {
+                            return {
+                                optimisticPositions: state.optimisticPositions.filter(
+                                    p => !(p.marketId === marketId && p.outcome === outcome)
+                                )
+                            };
+                        }
+                        return {
+                            optimisticPositions: state.optimisticPositions.map(p =>
+                                p.marketId === marketId && p.outcome === outcome
+                                    ? { ...p, size: newSize }
+                                    : p
+                            )
+                        };
+                    }
+                }),
+            clearOptimisticPositions: (marketId) =>
+                set((state) => ({
+                    optimisticPositions: state.optimisticPositions.filter(p => p.marketId !== marketId)
+                })),
             recentSearches: [],
             addRecentSearch: (item) =>
                 set((state) => {

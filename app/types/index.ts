@@ -11,6 +11,7 @@ export interface Market {
     active: boolean;
     image?: string;
     clobTokenIds?: string[];
+    conditionId?: string;
     resolutionSource?: string;
     rules?: string;
     percentChange?: number;
@@ -29,6 +30,7 @@ export interface Outcome {
     clobTokenIdNo?: string; // CLOB token ID for live price fetching (NO)
     noPrice?: number; // Real market price for NO side
     percentChange?: number;
+    conditionId?: string;
 }
 
 export interface MarketFilter {
