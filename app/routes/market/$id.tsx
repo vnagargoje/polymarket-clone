@@ -2,7 +2,7 @@ import { useMarketQuery, useMarketOutcomesQuery, useOHLCQuery } from '~/hooks/qu
 import { usePositionsQuery } from '~/hooks/queries/portfolio';
 import { useAccount } from 'wagmi';
 import { format } from 'date-fns';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useParams, useSearchParams, Link, useNavigate } from 'react-router';
 import Icon from '@mdi/react';
@@ -29,6 +29,7 @@ import { PriceChart } from '~/components/market/price-chart';
 import { UserActivityChart } from '~/components/market/user-activity-chart';
 import { getUnderlyingAsset, extractTargetPrice } from '~/utils/asset-utils';
 import { YourPositions } from '~/components/market/your-positions';
+import { RelatedMarkets } from '~/components/market/related-markets';
 
 export default function MarketPage() {
     const { id } = useParams<{ id: string }>();
@@ -65,18 +66,16 @@ export default function MarketPage() {
 
     // Sticky Shrinking Header State
     const [isCompactHeader, setIsCompactHeader] = useState(false);
+    const leftColRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
+        const el = leftColRef.current;
+        if (!el) return;
         const handleScroll = () => {
-            if (window.scrollY > 150) {
-                setIsCompactHeader(true);
-            } else {
-                setIsCompactHeader(false);
-            }
+            setIsCompactHeader(el.scrollTop > 150);
         };
-
-        window.addEventListener('scroll', handleScroll, { passive: true });
-        return () => window.removeEventListener('scroll', handleScroll);
+        el.addEventListener('scroll', handleScroll, { passive: true });
+        return () => el.removeEventListener('scroll', handleScroll);
     }, []);
 
     // Sync order book side whenever trade panel side changes
@@ -390,9 +389,9 @@ export default function MarketPage() {
     }
 
     return (
-        <div className="min-h-screen bg-[#0d0e12]">
+        <div className="bg-[#0d0e12]">
             {/* Removed CategoryBar per request */}
-            <main className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8 relative">
+            <main className="container max-w-screen-xl mx-auto pt-8 px-4 md:px-6 lg:px-8 relative">
 
                 {/* Sticky Header */}
                 <div
@@ -416,7 +415,7 @@ export default function MarketPage() {
 
                 <div className="flex flex-col lg:flex-row gap-8">
                     {/* Left Column */}
-                    <div className="flex-1 min-w-0 space-y-6">
+                    <div ref={leftColRef} className="flex-1 min-w-0 space-y-6 pb-8">
                         {/* Back to Polls Button */}
                         <Link
                             to="/"
@@ -861,8 +860,8 @@ export default function MarketPage() {
                     </div>
 
                     {/* Right Column */}
-                    <div className="w-full lg:w-[340px] xl:w-[350px] shrink-0 space-y-6">
-                        <Card className="sticky top-[138px] border-[#2D2D2D]/60 shadow-2xl bg-[#161a24] text-white overflow-hidden rounded-[16px]">
+                    <div className="w-full lg:w-[340px] xl:w-[350px] shrink-0 space-y-6 sticky top-[100px] h-fit max-h-[calc(100vh-100px)] overflow-y-auto no-scrollbar pb-10 z-30">
+                        <Card className="border-[#2D2D2D]/60 shadow-2xl bg-[#161a24] text-white overflow-hidden rounded-[16px]">
                             {/* Figma Header: Buy/Sell Tabs + Market Dropdown */}
                             <div className="px-5 pt-4 pb-0 bg-[#0e1116] border-b border-[#2D2D2D]/30">
                                 <div className="flex items-center justify-between">
@@ -1807,6 +1806,9 @@ export default function MarketPage() {
                                 </div>
                             </div>
                         </Card>
+
+                        {/* Related Markets Section */}
+                        <RelatedMarkets marketId={market.id} eventId={market.eventId} />
                     </div>
                 </div>
 
