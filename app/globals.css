@@ -114,13 +114,13 @@
 @layer utilities {
     .no-scrollbar {
         scrollbar-width: none;
-        /* Firefox */
         -ms-overflow-style: none;
-        /* IE/Edge */
     }
+}
 
-    .no-scrollbar::-webkit-scrollbar {
-        display: none;
-        /* Chrome, Safari, Opera */
-    }
+/* Chrome/Safari override outside layer for guaranteed specificity */
+.no-scrollbar::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
 }
