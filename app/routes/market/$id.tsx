@@ -69,13 +69,11 @@ export default function MarketPage() {
     const leftColRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
-        const el = leftColRef.current;
-        if (!el) return;
         const handleScroll = () => {
-            setIsCompactHeader(el.scrollTop > 150);
+            setIsCompactHeader(window.scrollY > 150);
         };
-        el.addEventListener('scroll', handleScroll, { passive: true });
-        return () => el.removeEventListener('scroll', handleScroll);
+        window.addEventListener('scroll', handleScroll, { passive: true });
+        return () => window.removeEventListener('scroll', handleScroll);
     }, []);
 
     // Sync order book side whenever trade panel side changes
@@ -303,7 +301,7 @@ export default function MarketPage() {
 
     const chartOutcomes: OutcomeSeries[] = useMemo(() => {
         if (!outcomesWithLivePrices) return [];
-        const isBin = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+        const isBin = outcomes?.length === 2;
 
         // Use activeOutcome if it exists, otherwise use selectedOutcomeId
         const active = outcomesWithLivePrices.find(o =>
@@ -340,7 +338,7 @@ export default function MarketPage() {
             }));
     }, [outcomesWithLivePrices, outcomes, market, selectedOutcomeId, chartViewMode]);
 
-    const isBinaryMain = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+    const isBinaryMain = outcomes?.length === 2;
 
     const activeOutcome = isBinaryMain
         ? outcomesWithLivePrices?.find((o: any) => o.name === 'Yes') || outcomesWithLivePrices?.[0]
