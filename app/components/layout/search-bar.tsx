@@ -108,7 +108,7 @@ export function SearchBar() {
     const navigateToEvent = (event: SearchEvent) => {
         setIsFocused(false);
         addRecentSearch(event);
-        navigate(`/market/${event.id}`);
+        navigate(`/event/${event.slug || event.id}`);
     };
 
     const handleRemoveFromRecent = (e: React.MouseEvent, id: string) => {
