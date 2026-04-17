@@ -32,6 +32,10 @@ export async function loader({ params }: LoaderFunctionArgs) {
                     console.warn(`[orderbook] Forbidden (403) for token ${tokenId}. Possibly geo-blocked.`);
                     return Response.json({ bids: [], asks: [], error: "Forbidden (Geo-blocked)" }, { status: 200 });
                 }
+                if (res.status === 404) {
+                    // Don't spam terminal for markets that simply don't have an orderbook
+                    return Response.json({ bids: [], asks: [], error: "Orderbook not found" }, { status: 200 });
+                }
                 throw new Error(`CLOB API error: ${res.status}`);
             }
 
