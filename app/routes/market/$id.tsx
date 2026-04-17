@@ -1,9 +1,9 @@
 import { useMarketQuery, useMarketOutcomesQuery, useOHLCQuery } from '~/hooks/queries/markets';
 import { usePositionsQuery } from '~/hooks/queries/portfolio';
 import { useAccount } from 'wagmi';
-import { format } from 'date-fns';
+// date-fns format no longer needed — using formatET from utils
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useSearchParams, Link, useNavigate } from 'react-router';
 import Icon from '@mdi/react';
 import { mdiCheckboxMarkedOutline } from '@mdi/js';
@@ -12,7 +12,7 @@ import { Card } from '~/components/ui/card';
 import { MarketPageSkeleton } from '~/components/skeleton/market-page-skeleton';
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert';
 import { AlertCircle, TrendingUp, ChevronDown, Info, Activity as ActivityIcon, ChevronLeft, Minus, Plus } from 'lucide-react';
-import { cn, formatCurrency, formatPercent } from '~/utils/utils';
+import { cn, formatCurrency, formatPercent, formatET } from '~/utils/utils';
 import { AnimatePresence, motion } from 'framer-motion';
 import { MultiOutcomeChart, OUTCOME_COLORS } from '~/components/market/multi-outcome-chart';
 import type { OutcomeSeries, ChartInterval } from '~/components/market/multi-outcome-chart';
@@ -30,6 +30,114 @@ import { UserActivityChart } from '~/components/market/user-activity-chart';
 import { getUnderlyingAsset, extractTargetPrice } from '~/utils/asset-utils';
 import { YourPositions } from '~/components/market/your-positions';
 import { RelatedMarkets } from '~/components/market/related-markets';
+import { RecurringMarketView } from '~/components/market/recurring-market-view';
+import { getMarkets } from '~/services/api/markets';
+
+function parseRecurringDurationFromTitle(title: string) {
+    // Parse actual slot duration from time range: "5:30AM-5:35AM" → 5 min
+    const timeMatch = title.match(/(\d{1,2}:\d{2})(AM|PM)-(\d{1,2}:\d{2})(AM|PM)/i);
+    if (timeMatch) {
+        function toMinutes(time: string, ampm: string) {
+            const [h, m] = time.split(':').map(Number);
+            let hours = h;
+            if (ampm.toUpperCase() === 'PM' && h !== 12) hours += 12;
+            if (ampm.toUpperCase() === 'AM' && h === 12) hours = 0;
+            return hours * 60 + m;
+        }
+        const startMin = toMinutes(timeMatch[1], timeMatch[2]);
+        let endMin = toMinutes(timeMatch[3], timeMatch[4]);
+        if (endMin <= startMin) endMin += 24 * 60;
+        return endMin - startMin;
+    }
+    // Fallback: check for "5 Minutes", "15 Minutes", "1 Day" style
+    const lower = title.toLowerCase();
+    const minMatch = lower.match(/(\d+)\s*min/);
+    if (minMatch?.[1]) return Number(minMatch[1]);
+    if (/1\s*day|24\s*hour/.test(lower)) return 1440;
+    return 5;
+}
+
+function normaliseDurationBucket(minutes: number): number {
+    if (minutes <= 7) return 5;
+    if (minutes <= 30) return 15;
+    return 1440;
+}
+
+function getDurationFromDates(startDate?: string, endDate?: string) {
+    if (!startDate || !endDate) return null;
+    const startMs = new Date(startDate).getTime();
+    const endMs = new Date(endDate).getTime();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+    return Math.round((endMs - startMs) / 60000);
+}
+
+function resolveWindowBounds(startDate: string | undefined, endDate: string | undefined, fallbackMinutes: number) {
+    const nowMs = Date.now();
+    const startMs = startDate ? new Date(startDate).getTime() : NaN;
+    const endMs = endDate ? new Date(endDate).getTime() : NaN;
+
+    if (Number.isFinite(startMs) && Number.isFinite(endMs)) {
+        const mins = Math.round((endMs - startMs) / 60000);
+        if (mins > 0 && mins <= 90) {
+            return { startMs, endMs };
+        }
+        if (mins > 90) {
+            return {
+                startMs,
+                endMs: startMs + fallbackMinutes * 60 * 1000,
+            };
+        }
+    }
+
+    if (Number.isFinite(startMs)) {
+        return {
+            startMs,
+            endMs: startMs + fallbackMinutes * 60 * 1000,
+        };
+    }
+
+    if (Number.isFinite(endMs)) {
+        return {
+            startMs: endMs - fallbackMinutes * 60 * 1000,
+            endMs,
+        };
+    }
+
+    return {
+        startMs: nowMs,
+        endMs: nowMs + fallbackMinutes * 60 * 1000,
+    };
+}
+
+function cleanRecurringTitle(title: string) {
+    // Build "Bitcoin Up or Down - 5 Minutes" style title
+    const base = title.replace(/\s*-\s*[A-Za-z]{3,9}\s+\d{1,2},?.*$/i, '').trim();
+    const timeMatch = title.match(/(\d{1,2}:\d{2})(AM|PM)-(\d{1,2}:\d{2})(AM|PM)/i);
+    if (timeMatch) {
+        function toMin(time: string, ampm: string) {
+            const [h, m] = time.split(':').map(Number);
+            let hrs = h;
+            if (ampm.toUpperCase() === 'PM' && h !== 12) hrs += 12;
+            if (ampm.toUpperCase() === 'AM' && h === 12) hrs = 0;
+            return hrs * 60 + m;
+        }
+        const s = toMin(timeMatch[1], timeMatch[2]);
+        let e = toMin(timeMatch[3], timeMatch[4]);
+        if (e <= s) e += 24 * 60;
+        const diff = e - s;
+        if (diff <= 7) return `${base} - 5 Minutes`;
+        if (diff <= 30) return `${base} - 15 Minutes`;
+        return `${base} - 1 Day`;
+    }
+    // Fallback: check if "N Minutes" or "1 Day" already present
+    if (/(\d+\s*min|1\s*day)/i.test(title)) return base + title.match(/\s*-\s*(\d+\s*Minutes?|1\s*Day)/i)?.[0] || '';
+    return base;
+}
+
+function parseAssetLabel(title: string): string {
+    const match = title.match(/^(Bitcoin|Ethereum|Solana|XRP|Dogecoin|BNB|Hyperliquid|Cardano|SUI|HYPE)/i);
+    return match ? match[1] : 'Unknown';
+}
 
 export default function MarketPage() {
     const { id } = useParams<{ id: string }>();
@@ -123,16 +231,237 @@ export default function MarketPage() {
         return extractTargetPrice(market.title);
     }, [market]);
 
-    // Fetch Asset OHLC Data
+    // Detect recurring market (isRecurring flag, tags, title patterns)
+    const isRecurring = useMemo(() => {
+        if (!market) return false;
+        if (market.isRecurring === true) return true;
+        const t = market.title || '';
+        const isUpDown = /up\s+or\s+down/i.test(t);
+        if (!isUpDown) return false;
+        // Match either "5 Minutes" style or "4:05AM-4:10AM" time-range style
+        return /(\d+\s*min|1\s*day)/i.test(t) || /\d{1,2}:\d{2}(?:AM|PM)-\d{1,2}:\d{2}(?:AM|PM)/i.test(t);
+    }, [market]);
+
+    const recurringAssetSearch = useMemo(() => {
+        if (!market) return '';
+        if (assetInfo?.label) return assetInfo.label.toLowerCase();
+        const lower = market.title.toLowerCase();
+        const candidates = ['bitcoin', 'ethereum', 'solana', 'xrp', 'dogecoin', 'cardano', 'btc', 'eth', 'sol', 'doge', 'ada'];
+        return candidates.find((candidate) => lower.includes(candidate)) || market.title.split(' ')[0].toLowerCase();
+    }, [assetInfo?.label, market]);
+
+    const recurringPoolQuery = useQuery({
+        queryKey: ['recurring-market-pool', recurringAssetSearch],
+        queryFn: () => getMarkets({
+            limit: 500,
+            search: recurringAssetSearch || undefined,
+            marketType: 'recurring-live',
+            full24h: true,
+        }),
+        enabled: isRecurring && !!recurringAssetSearch,
+        staleTime: 30000,
+        refetchInterval: 30000,
+    });
+
+    // Fetch ALL recurring markets (all assets) for the related markets sidebar
+    const allRecurringQuery = useQuery({
+        queryKey: ['recurring-market-all'],
+        queryFn: () => getMarkets({
+            limit: 200,
+            marketType: 'recurring-live',
+        }),
+        enabled: isRecurring,
+        staleTime: 30000,
+        refetchInterval: 30000,
+    });
+
+    const currentRecurringDuration = useMemo(() => {
+        if (!market) return 5;
+        const titleDuration = parseRecurringDurationFromTitle(market.title);
+        return normaliseDurationBucket(titleDuration);
+    }, [market]);
+
+    const [selectedRecurringDuration, setSelectedRecurringDuration] = useState<number>(5);
+    useEffect(() => {
+        if (!isRecurring) return;
+        setSelectedRecurringDuration(currentRecurringDuration);
+    }, [currentRecurringDuration, isRecurring, marketId]);
+
+    const recurringDurationBuckets = useMemo(() => {
+        const bucketMap = new Map<number, any[]>();
+        const pool = recurringPoolQuery.data?.data || [];
+
+        for (const recurringMarket of pool) {
+            const titleDuration = parseRecurringDurationFromTitle(recurringMarket.title);
+            const normalizedDuration = normaliseDurationBucket(titleDuration);
+            if (!bucketMap.has(normalizedDuration)) bucketMap.set(normalizedDuration, []);
+            bucketMap.get(normalizedDuration)!.push(recurringMarket);
+        }
+
+        for (const [duration, markets] of bucketMap.entries()) {
+            // Sort by the endDate (soonest-ending first — the current/next slots)
+            markets.sort((a, b) => new Date(a.endDate).getTime() - new Date(b.endDate).getTime());
+            bucketMap.set(duration, markets);
+        }
+
+        return bucketMap;
+    }, [recurringPoolQuery.data?.data]);
+
+    const selectedDurationMarkets = recurringDurationBuckets.get(selectedRecurringDuration) || [];
+    const selectedDurationIndex = selectedDurationMarkets.findIndex((entry) => String(entry.id) === String(marketId));
+
+    const recurringSlotItems = useMemo(() => {
+        if (!selectedDurationMarkets.length) return [];
+        const centerIndex = selectedDurationIndex >= 0 ? selectedDurationIndex : 0;
+
+        return selectedDurationMarkets.map((entry, i) => {
+            // Extract time label from title, e.g. "5:30AM" from "Bitcoin Up or Down - April 18, 5:30AM-5:35AM ET"
+            const timeMatch = (entry.title || '').match(/(\d{1,2}:\d{2}(?:AM|PM))/i);
+            const label = timeMatch ? timeMatch[1] : formatET(new Date(entry.endDate), 'time');
+            return {
+                id: String(entry.id),
+                label,
+                isActive: i === centerIndex,
+                isPast: i < centerIndex,
+            };
+        });
+    }, [selectedDurationIndex, selectedDurationMarkets]);
+
+    // Find the currently live market in this duration bucket (first one whose endDate hasn't passed)
+    const liveMarketId = useMemo(() => {
+        const now = Date.now();
+        for (const entry of selectedDurationMarkets) {
+            if (new Date(entry.endDate).getTime() > now) {
+                return String(entry.id);
+            }
+        }
+        return null;
+    }, [selectedDurationMarkets]);
+
+    const recurringWindow = useMemo(() => {
+        if (!market) return null;
+        // Parse actual slot window times from the title
+        // e.g. "Bitcoin Up or Down - April 18, 5:30AM-5:35AM ET"
+        const titleMatch = market.title.match(
+            /(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(\d{1,2}:\d{2})(AM|PM)-(\d{1,2}:\d{2})(AM|PM)/i
+        );
+        if (titleMatch) {
+            const monthNames = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+            const month = monthNames.indexOf(titleMatch[1].toLowerCase()); // 0-indexed
+            const dayOfMonth = parseInt(titleMatch[2]);
+            const startTime = titleMatch[3];
+            const startAmPm = titleMatch[4].toUpperCase();
+            const endTime = titleMatch[5];
+            const endAmPm = titleMatch[6].toUpperCase();
+
+            // Use endDate for the year (title doesn't include year)
+            const ref = new Date(market.endDate);
+            const year = ref.getUTCFullYear();
+
+            function parseTime(time: string, ampm: string) {
+                const [h, m] = time.split(':').map(Number);
+                let hours = h;
+                if (ampm === 'PM' && h !== 12) hours += 12;
+                if (ampm === 'AM' && h === 12) hours = 0;
+                return { hours, minutes: m };
+            }
+
+            const start = parseTime(startTime, startAmPm);
+            const end = parseTime(endTime, endAmPm);
+
+            // Title times are ET (UTC-4 EDT). Convert to UTC using Date.UTC
+            const offsetHours = 4;
+            const startMs = Date.UTC(year, month, dayOfMonth, start.hours + offsetHours, start.minutes);
+            let endMs = Date.UTC(year, month, dayOfMonth, end.hours + offsetHours, end.minutes);
+            if (endMs <= startMs) endMs += 24 * 60 * 60 * 1000;
+            return { startMs, endMs };
+        }
+
+        // Fallback: derive from endDate + duration
+        const titleDuration = parseRecurringDurationFromTitle(market.title);
+        return resolveWindowBounds(market.startDate, market.endDate, titleDuration);
+    }, [market]);
+
+    // Related recurring markets: other assets at the same duration bucket
+    const relatedRecurringMarkets = useMemo(() => {
+        if (!isRecurring || !market) return [];
+        const allMarkets = allRecurringQuery.data?.data || [];
+        const currentAsset = recurringAssetSearch.toLowerCase();
+        const currentBucket = selectedRecurringDuration;
+
+        // Group sibling markets by asset, same duration bucket, different asset
+        const seen = new Set<string>();
+        return allMarkets
+            .filter((m: any) => {
+                const titleDuration = parseRecurringDurationFromTitle(m.title);
+                const bucket = normaliseDurationBucket(titleDuration);
+                if (bucket !== currentBucket) return false;
+                // Different asset
+                const asset = (m.asset || '').toLowerCase()
+                    || (() => {
+                        const lower = (m.title || '').toLowerCase();
+                        const candidates = ['bitcoin', 'ethereum', 'solana', 'xrp', 'dogecoin', 'bnb', 'hyperliquid'];
+                        return candidates.find(c => lower.includes(c)) || '';
+                    })();
+                if (!asset || asset === currentAsset) return false;
+                if (seen.has(asset)) return false;
+                seen.add(asset);
+                return true;
+            })
+            .map((m: any) => {
+                const upPrice = m.outcomes?.[0]?.price ?? 0;
+                return {
+                    id: m.id,
+                    slug: m.slug || m.id,
+                    title: m.title,
+                    image: m.image,
+                    asset: m.asset || parseAssetLabel(m.title),
+                    upPercent: Math.round(upPrice * 100),
+                };
+            })
+            .slice(0, 6);
+    }, [isRecurring, market, allRecurringQuery.data, recurringAssetSearch, selectedRecurringDuration]);
+
+    const handleRecurringDurationSelect = (nextDuration: number) => {
+        setSelectedRecurringDuration(nextDuration);
+        const candidates = recurringDurationBuckets.get(nextDuration) || [];
+        if (!candidates.length) return;
+
+        const now = Date.now();
+        const target = candidates
+            .slice()
+            .sort((a, b) => {
+                const aEnd = resolveWindowBounds(a.startDate, a.endDate, nextDuration).endMs;
+                const bEnd = resolveWindowBounds(b.startDate, b.endDate, nextDuration).endMs;
+                return Math.abs(aEnd - now) - Math.abs(bEnd - now);
+            })[0];
+
+        if (target && String(target.id) !== String(marketId)) {
+            navigate(`/market/${target.id}`);
+        }
+    };
+
+    const goToRecurringSlotIndex = (nextIndex: number) => {
+        if (nextIndex < 0 || nextIndex >= selectedDurationMarkets.length) return;
+        const target = selectedDurationMarkets[nextIndex];
+        if (target && String(target.id) !== String(marketId)) {
+            navigate(`/market/${target.id}`);
+        }
+    };
+
+    // Fetch Asset OHLC Data — always active for recurring markets (need 1m data for price band)
     const { data: ohlcData, isLoading: isOhlcLoading } = useOHLCQuery({
         variables: {
             symbol: assetInfo?.symbol || '',
-            interval: chartInterval === '1h' ? '1m' :
-                chartInterval === '6h' ? '5m' :
-                    chartInterval === '1d' ? '15m' :
-                        chartInterval === '1w' ? '1h' : '4h'
+            interval: isRecurring
+                ? '1m'
+                : chartInterval === '1h' ? '1m' :
+                    chartInterval === '6h' ? '5m' :
+                        chartInterval === '1d' ? '15m' :
+                            chartInterval === '1w' ? '1h' : '4h',
+            limit: isRecurring ? 60 : 100,
         },
-        enabled: !!assetInfo?.symbol && (activeChartTab === 'candlestick' || activeChartTab === 'asset'),
+        enabled: !!assetInfo?.symbol && (isRecurring || activeChartTab === 'candlestick' || activeChartTab === 'asset'),
     });
 
 
@@ -414,6 +743,33 @@ export default function MarketPage() {
                 <div className="flex flex-col lg:flex-row gap-8">
                     {/* Left Column */}
                     <div ref={leftColRef} className="flex-1 min-w-0 space-y-6 pb-8">
+
+                        {/* ── Recurring market layout ───────────────────────── */}
+                        {isRecurring && (
+                            <RecurringMarketView
+                                market={market}
+                                ohlcData={ohlcData || []}
+                                isOhlcLoading={isOhlcLoading}
+                                assetInfo={assetInfo}
+                                activeOutcome={activeOutcome}
+                                orderBookSide={orderBookSide}
+                                onOrderBookSideChange={setOrderBookSide}
+                                recurringTitle={cleanRecurringTitle(market.title)}
+                                windowStartMs={recurringWindow?.startMs}
+                                windowEndMs={recurringWindow?.endMs}
+                                slotNavItems={recurringSlotItems}
+                                onSelectSlot={(nextMarketId) => navigate(`/market/${nextMarketId}`)}
+                                onGoPrevSlot={() => goToRecurringSlotIndex(selectedDurationIndex - 1)}
+                                onGoNextSlot={() => goToRecurringSlotIndex(selectedDurationIndex + 1)}
+                                hasPrevSlot={selectedDurationIndex > 0}
+                                hasNextSlot={selectedDurationIndex >= 0 && selectedDurationIndex < selectedDurationMarkets.length - 1}
+                                liveMarketId={liveMarketId}
+                            />
+                        )}
+
+                        {/* ── Standard (non-recurring) layout sections ──────── */}
+                        {!isRecurring && (
+                        <>
                         {/* Back to Polls Button */}
                         <Link
                             to="/"
@@ -433,7 +789,7 @@ export default function MarketPage() {
                             volume={market.volume || 0}
                             liquidity={market.liquidity || 0}
                             traders={market.traderCount || market.commentCount || 0}
-                            closingDate={market.endDate ? format(new Date(market.endDate), 'MMM d') : '---'}
+                            closingDate={market.endDate ? formatET(new Date(market.endDate), 'date') : '---'}
                             onVote={(side) => {
                                 setSide(side.toUpperCase() as 'YES' | 'NO');
                                 const sideOutcome = outcomesWithLivePrices?.find(o => o.name === (side === 'yes' ? 'Yes' : 'No'));
@@ -740,7 +1096,7 @@ export default function MarketPage() {
                                                 <div className="w-2.5 h-2.5 rounded-full bg-[#f0a500] shrink-0" />
                                                 <span className="text-sm">⌛</span>
                                                 <span className="text-[13px] text-[#f0a500]">
-                                                    Market is active — resolves by {market.endDate ? new Date(market.endDate).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'TBD'} at 11:59 PM UTC
+                                                    Market is active — resolves by {market.endDate ? new Date(market.endDate).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }) : 'TBD'} at 11:59 PM ET
                                                 </span>
                                             </div>
 
@@ -827,7 +1183,10 @@ export default function MarketPage() {
                             </div>
                         </Card>
 
-                        {/* Comment Section */}
+                        </> // end !isRecurring standard sections
+                        )}
+
+                        {/* Comment Section — always shown */}
                         <CommentSection
                             marketId={market.id}
                             eventId={market.eventId || market.id}
@@ -859,6 +1218,7 @@ export default function MarketPage() {
 
                     {/* Right Column */}
                     <div className="w-full lg:w-[340px] xl:w-[350px] shrink-0 space-y-6 sticky top-[100px] h-fit max-h-[calc(100vh-100px)] overflow-y-auto no-scrollbar pb-10 z-30">
+
                         <Card className="border-[#2D2D2D]/60 shadow-2xl bg-[#161a24] text-white overflow-hidden rounded-[16px]">
                             {/* Figma Header: Buy/Sell Tabs + Market Dropdown */}
                             <div className="px-5 pt-4 pb-0 bg-[#0e1116] border-b border-[#2D2D2D]/30">
@@ -1121,7 +1481,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
                                             )}
                                         >
-                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#71717A]")}>YES</span>
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#71717A]")}>{isRecurring ? 'UP' : 'YES'}</span>
                                             <div className="flex flex-col items-start mb-2">
                                                 <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'YES' ? "text-[#22C55E]" : "text-[#F4F4F5]")}>
                                                     {(yesPrice * 100).toFixed(1)}¢
@@ -1150,7 +1510,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
                                             )}
                                         >
-                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#71717A]")}>NO</span>
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#71717A]")}>{isRecurring ? 'DOWN' : 'NO'}</span>
                                             <div className="flex flex-col items-start mb-2">
                                                 <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'NO' ? "text-[#EF4444]" : "text-[#F4F4F5]")}>
                                                     {(noPrice * 100).toFixed(1)}¢
@@ -1182,7 +1542,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
                                             )}
                                         >
-                                            YES
+                                            {isRecurring ? 'UP' : 'YES'}
                                         </button>
 
                                         <button
@@ -1194,7 +1554,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
                                             )}
                                         >
-                                            NO
+                                            {isRecurring ? 'DOWN' : 'NO'}
                                         </button>
                                     </div>
                                 ) : null}
@@ -1804,6 +2164,69 @@ export default function MarketPage() {
                                 </div>
                             </div>
                         </Card>
+
+                        {/* Duration tabs — only for recurring markets */}
+                        {isRecurring && (
+                            <div className="flex bg-[#161a24] border border-white/[0.05] rounded-2xl p-1 shadow-2xl">
+                                {[
+                                    { label: '5 Min', value: 5 },
+                                    { label: '15 Min', value: 15 },
+                                    { label: '1 Day', value: 1440 },
+                                ].map((dur) => (
+                                    <button
+                                        key={dur.value}
+                                        onClick={() => handleRecurringDurationSelect(dur.value)}
+                                        className={cn(
+                                            'flex-1 py-2.5 rounded-xl text-[13px] font-bold transition-all border',
+                                            selectedRecurringDuration === dur.value
+                                                ? 'bg-white/[0.07] border-white/10 text-white shadow-sm'
+                                                : 'border-transparent text-[#616880] hover:text-white',
+                                        )}
+                                    >
+                                        {dur.label}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+
+                        {/* Related recurring markets — other assets at same duration */}
+                        {isRecurring && relatedRecurringMarkets.length > 0 && (
+                            <Card className="border-[#2D2D2D]/40 shadow-2xl bg-[#161a24] text-white overflow-hidden rounded-[16px]">
+                                <div className="px-5 py-3 bg-[#0e1116] border-b border-white/[0.03]">
+                                    <h3 className="text-[10px] font-black uppercase tracking-[0.15em] text-[#71717A]">
+                                        Related Markets
+                                    </h3>
+                                </div>
+                                <div className="divide-y divide-white/[0.03]">
+                                    {relatedRecurringMarkets.map((rm) => (
+                                        <Link
+                                            key={rm.id}
+                                            to={`/market/${rm.slug}`}
+                                            className="px-5 py-3.5 flex items-center justify-between hover:bg-white/[0.02] transition-all group"
+                                        >
+                                            <div className="flex items-center gap-3 min-w-0">
+                                                {rm.image && (
+                                                    <img src={rm.image} alt={rm.asset} className="w-7 h-7 rounded-lg object-cover border border-white/10 flex-shrink-0" />
+                                                )}
+                                                <span className="text-[13px] font-bold text-[#e1e4e8] group-hover:text-white truncate leading-tight">
+                                                    {rm.asset}
+                                                </span>
+                                            </div>
+                                            <div className={cn(
+                                                "shrink-0 min-w-[50px] text-center px-2 py-1 rounded-lg text-[12px] font-black border",
+                                                rm.upPercent > 55
+                                                    ? "bg-[#22c55e]/10 text-[#22c55e] border-[#22c55e]/20"
+                                                    : rm.upPercent < 45
+                                                        ? "bg-[#ef4444]/10 text-[#ef4444] border-[#ef4444]/20"
+                                                        : "bg-[#f0a500]/10 text-[#f0a500] border-[#f0a500]/20",
+                                            )}>
+                                                {rm.upPercent}% Up
+                                            </div>
+                                        </Link>
+                                    ))}
+                                </div>
+                            </Card>
+                        )}
 
                         {/* Related Markets Section */}
                         <RelatedMarkets marketId={market.id} eventId={market.eventId} />

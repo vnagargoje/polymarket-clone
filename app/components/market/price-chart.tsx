@@ -12,8 +12,8 @@ import {
     CartesianGrid,
     ReferenceLine,
 } from 'recharts';
-import { format } from 'date-fns';
 import type { OHLCPoint } from '~/services/api/prices';
+import { formatET } from '~/utils/utils';
 import type { ChartInterval } from './multi-outcome-chart';
 
 interface PriceChartProps {
@@ -123,7 +123,7 @@ export function PriceChart({
                         type="number"
                         scale="time"
                         domain={['dataMin', 'dataMax']}
-                        tickFormatter={v => format(new Date(v), 'HH:mm')}
+                        tickFormatter={v => formatET(new Date(v), 'time24')}
                         stroke="#2D2D2D"
                         tick={{ fill: '#6e747e', fontSize: 10 }}
                         tickLine={false}
@@ -147,7 +147,7 @@ export function PriceChart({
                         contentStyle={{ backgroundColor: '#1a1e23', border: '1px solid #2D2D2D', borderRadius: '8px' }}
                         itemStyle={{ color: '#fff', fontSize: '12px' }}
                         labelStyle={{ color: '#6e747e', fontSize: '10px', marginBottom: '4px' }}
-                        labelFormatter={v => format(new Date(v), 'MMM d, HH:mm')}
+                        labelFormatter={v => `${formatET(new Date(v), 'datetime24')} ET`}
                         formatter={(value: any) => [`$${parseFloat(value).toLocaleString()}`, 'Price']}
                     />
 

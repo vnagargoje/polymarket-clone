@@ -13,7 +13,7 @@ import {
     CartesianGrid,
     ResponsiveContainer,
 } from 'recharts';
-import { format } from 'date-fns';
+import { formatET } from '~/utils/utils';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -64,20 +64,20 @@ function xTickFormat(ts: number, interval: ChartInterval): string {
     const d = new Date(ts);
     switch (interval) {
         case '1h':
-        case '6h': return format(d, 'h:mm a');
-        case '1d': return format(d, 'h a');
-        case '1w': return format(d, 'EEE');
-        case '1m': return format(d, 'MMM d');
-        case 'all': return format(d, 'MMM');
+        case '6h': return formatET(d, 'time');
+        case '1d': return formatET(d, 'timeShort');
+        case '1w': return formatET(d, 'weekday');
+        case '1m': return formatET(d, 'date');
+        case 'all': return formatET(d, 'month');
     }
 }
 
 function tooltipDateFormat(ts: number, interval: ChartInterval): string {
     const d = new Date(ts);
     if (interval === '1h' || interval === '6h' || interval === '1d') {
-        return format(d, 'MMM d, h:mm a');
+        return `${formatET(d, 'datetime')} ET`;
     }
-    return format(d, 'MMM d, yyyy');
+    return d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 async function fetchPriceHistory(tokenId: string, interval: ChartInterval): Promise<ChartPoint[]> {

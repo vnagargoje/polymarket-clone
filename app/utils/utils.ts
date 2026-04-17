@@ -23,12 +23,37 @@ export function formatDate(dateString: string, includeYear = false): string {
     if (isNaN(date.getTime())) return dateString;
 
     const options: Intl.DateTimeFormatOptions = {
+        timeZone: 'America/New_York',
         month: 'short',
         day: 'numeric',
         year: includeYear ? 'numeric' : undefined,
     };
 
     return new Intl.DateTimeFormat('en-US', options).format(date).toUpperCase();
+}
+
+/** Format a Date in Eastern Time. Supports common display patterns. */
+export function formatET(date: Date | number, pattern: 'time' | 'time24' | 'date' | 'datetime' | 'datetime24' | 'weekday' | 'month' | 'timeShort'): string {
+    const d = typeof date === 'number' ? new Date(date) : date;
+    const tz = 'America/New_York';
+    switch (pattern) {
+        case 'time': // "6:35 AM"
+            return d.toLocaleString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true });
+        case 'timeShort': // "6 AM"
+            return d.toLocaleString('en-US', { timeZone: tz, hour: 'numeric', hour12: true });
+        case 'time24': // "18:35"
+            return d.toLocaleString('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false });
+        case 'date': // "Apr 17"
+            return d.toLocaleString('en-US', { timeZone: tz, month: 'short', day: 'numeric' });
+        case 'datetime': // "Apr 17, 6:35 AM"
+            return d.toLocaleString('en-US', { timeZone: tz, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+        case 'datetime24': // "Apr 17, 18:35"
+            return d.toLocaleString('en-US', { timeZone: tz, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+        case 'weekday': // "Thu"
+            return d.toLocaleString('en-US', { timeZone: tz, weekday: 'short' });
+        case 'month': // "Apr"
+            return d.toLocaleString('en-US', { timeZone: tz, month: 'short' });
+    }
 }
 
 export function formatCurrency(num: number): string {
