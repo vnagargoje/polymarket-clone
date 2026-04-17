@@ -10,6 +10,7 @@ export interface OptimisticPosition {
     conditionId?: string;
     endDate?: string;
     icon?: string;
+    eventSlug?: string;
 }
 
 interface AppState {
@@ -17,6 +18,8 @@ interface AppState {
         category: string | null;
         search: string;
         sortBy: 'volume' | 'endDate' | 'liquidity' | null;
+        timeFilter: string | null;
+        assetFilter: string | null;
     };
     user: {
         email: string | null;
@@ -35,7 +38,7 @@ interface AppState {
         balance: number;
     };
     optimisticPositions: OptimisticPosition[];
-    applyOptimisticTrade: (trade: { marketId: string; outcome: string; shares: number; price: number; type: 'BUY' | 'SELL'; title?: string; conditionId?: string; endDate?: string; icon?: string }) => void;
+    applyOptimisticTrade: (trade: { marketId: string; outcome: string; shares: number; price: number; type: 'BUY' | 'SELL'; title?: string; conditionId?: string; endDate?: string; icon?: string; eventSlug?: string }) => void;
     clearOptimisticPositions: (marketId: string) => void;
     recentSearches: any[];
     addRecentSearch: (item: any) => void;
@@ -58,6 +61,8 @@ export const useStore = create<AppState>()(
                 category: null,
                 search: '',
                 sortBy: 'volume',
+                timeFilter: null,
+                assetFilter: null,
             },
             user: {
                 email: null,
@@ -72,7 +77,7 @@ export const useStore = create<AppState>()(
                 balance: 0,
             },
             optimisticPositions: [],
-            applyOptimisticTrade: ({ marketId, outcome, shares, price, type, title, conditionId, endDate, icon }) =>
+            applyOptimisticTrade: ({ marketId, outcome, shares, price, type, title, conditionId, endDate, icon, eventSlug }) =>
                 set((state) => {
                     const existing = state.optimisticPositions.find(
                         p => p.marketId === marketId && p.outcome === outcome
@@ -90,7 +95,7 @@ export const useStore = create<AppState>()(
                             };
                         }
                         return {
-                            optimisticPositions: [...state.optimisticPositions, { marketId, outcome, size: shares, avgPrice: price, title, conditionId, endDate, icon }]
+                            optimisticPositions: [...state.optimisticPositions, { marketId, outcome, size: shares, avgPrice: price, title, conditionId, endDate, icon, eventSlug }]
                         };
                     } else {
                         // SELL
@@ -136,7 +141,7 @@ export const useStore = create<AppState>()(
             logout: () => set({ user: { email: null } }),
             resetFilters: () =>
                 set({
-                    filter: { category: null, search: '', sortBy: 'volume' },
+                    filter: { category: null, search: '', sortBy: 'volume', timeFilter: null, assetFilter: null },
                 }),
             isSidebarOpen: false,
             toggleSidebar: () => set((state) => ({ isSidebarOpen: !state.isSidebarOpen })),
