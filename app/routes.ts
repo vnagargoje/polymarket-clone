@@ -19,4 +19,6 @@ export default [
     route("api/comments", "routes/api/comments.ts"),
     route("api/stats", "routes/api/stats.ts"),
     route("api/rpc", "routes/api/rpc.ts"),
+    route("api/crypto/price", "routes/api/crypto/price.ts"),
+    route("api/crypto/history", "routes/api/crypto/history.ts"),
 ] satisfies RouteConfig;
