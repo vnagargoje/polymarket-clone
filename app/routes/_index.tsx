@@ -1,4 +1,5 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
 
 import { getMarkets } from '~/services/api/markets';
 import { useStore } from '~/stores/useStore';
@@ -11,6 +12,21 @@ import { CategoryBar } from '~/components/layout/category-bar';
 
 export default function Home() {
     const { filter } = useStore();
+    const shouldLoadRecurringMarkets = true;
+
+    const recurringMarketsQuery = useQuery({
+        queryKey: ['markets', 'recurring-live', filter.category, filter.search],
+        queryFn: () =>
+            getMarkets({
+                limit: 8,
+                category: filter.category || undefined,
+                search: filter.search || undefined,
+                marketType: 'recurring-live',
+            }),
+        enabled: shouldLoadRecurringMarkets,
+        staleTime: 10000,
+        refetchInterval: 15000,
+    });
 
     const {
         data,
@@ -41,6 +57,18 @@ export default function Home() {
         refetchInterval: 5000,
     });
 
+    const recurringMarkets = recurringMarketsQuery.data?.data ?? [];
+    const recurringMarketIds = useMemo(() => new Set(recurringMarkets.map((market) => market.id)), [recurringMarkets]);
+    const visibleMarketPages = useMemo(
+        () => data?.pages.map((page) => ({
+            ...page,
+            data: page.data.filter((market) => !recurringMarketIds.has(market.id)),
+        })) ?? [],
+        [data?.pages, recurringMarketIds]
+    );
+    const visibleMarketCount = visibleMarketPages.reduce((count, page) => count + page.data.length, 0);
+    const totalVisibleCount = visibleMarketCount + recurringMarkets.length;
+
     return (
         <div className="min-h-screen bg-[#0d0e12]">
             <StatsBar />
@@ -62,8 +90,33 @@ export default function Home() {
                     </div>
                 ) : (
                     <>
+                        {(recurringMarketsQuery.isPending || recurringMarkets.length > 0) && (
+                            <section className="mb-10">
+                                <div className="flex items-end justify-between gap-4 mb-4">
+                                    <div>
+                                        <p className="text-[11px] uppercase tracking-[0.2em] text-surge-gold font-black mb-1">Live Feed</p>
+                                        <h2 className="text-2xl font-black tracking-tight text-foreground">
+                                            {filter.search ? 'Recurring Matches' : 'Recurring Markets'}
+                                        </h2>
+                                        <p className="text-sm text-muted-foreground max-w-2xl">
+                                            Active recurring markets sourced from the Gamma markets feed so newly rotating contracts surface without waiting for the general event feed.
+                                        </p>
+                                    </div>
+                                    <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                                        Refreshes every 15s
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 mb-10">
+                                    {recurringMarketsQuery.isPending
+                                        ? Array.from({ length: 4 }).map((_, index) => <MarketCardSkeleton key={`recurring-skeleton-${index}`} />)
+                                        : recurringMarkets.map((market) => <MarketCard key={`recurring-${market.id}`} market={market} />)}
+                                </div>
+                            </section>
+                        )}
+
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 mb-12 animate-in fade-in duration-700">
-                            {data.pages.map((page) =>
+                            {visibleMarketPages.map((page) =>
                                 page.data.map((market) => (
                                     <MarketCard key={market.id} market={market} />
                                 ))
@@ -89,12 +142,12 @@ export default function Home() {
                             </div>
                         )}
 
-                        {!hasNextPage && data.pages[0].data.length > 0 && (
+                        {!hasNextPage && totalVisibleCount > 0 && (
                             <p className="text-center text-muted-foreground/60 text-sm mt-8 pb-12 font-medium">
                                 — You've explored all active markets —
                             </p>
                         )}
-                        {data.pages[0].data.length === 0 && (
+                        {totalVisibleCount === 0 && (
                             <div className="text-center py-32">
                                 <Activity className="w-12 h-12 text-muted-foreground/20 mx-auto mb-4" />
                                 <p className="text-muted-foreground font-bold">No markets found for this criteria.</p>
