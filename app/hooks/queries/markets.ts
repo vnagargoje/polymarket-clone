@@ -10,13 +10,13 @@ export const useMarketsQuery = createQuery({
 export const useMarketQuery = createQuery({
   queryKey: ['market'],
   fetcher: (id: string) => getMarket(id),
-  staleTime: 60000,
+  staleTime: 2000,
 });
 
 export const useMarketOutcomesQuery = createQuery({
   queryKey: ['outcomes'],
   fetcher: (id: string) => getMarketOutcomes(id),
-  staleTime: 60000,
+  staleTime: 2000,
 });
 
 interface OHLCParams {
@@ -52,5 +52,5 @@ export const useMarketActivityQuery = createQuery({
 export const useRelatedMarketsQuery = createQuery({
   queryKey: ['related-markets'],
   fetcher: (params: { id: string; eventId?: string }) => getRelatedMarkets(params),
-  staleTime: 60000, // Cache for 1 minute
+  staleTime: 5000,
 });

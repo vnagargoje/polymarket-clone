@@ -30,10 +30,14 @@ import { UserActivityChart } from '~/components/market/user-activity-chart';
 import { getUnderlyingAsset, extractTargetPrice } from '~/utils/asset-utils';
 import { YourPositions } from '~/components/market/your-positions';
 import { RelatedMarkets } from '~/components/market/related-markets';
+import { ContinuousMarketHeader } from '~/components/market/continuous-market-header';
+import { fetchCurrentPrice } from '~/services/api/prices';
+
+import { getMarketDisplayTitle } from '~/utils/market-utils';
 
 export default function MarketPage() {
-    const { id } = useParams<{ id: string }>();
-    const marketId = id as string;
+    const { slug, id } = useParams<{ slug?: string; id?: string }>();
+    const marketId = (slug || id) as string;
 
     const [searchParams] = useSearchParams();
     const urlOutcomeId = searchParams.get('outcomeId');
@@ -56,6 +60,8 @@ export default function MarketPage() {
     const [isExpirationDropdownOpen, setIsExpirationDropdownOpen] = useState(false);
     const [sellStep, setSellStep] = useState<'input' | 'confirm' | 'success'>('input');
     const navigate = useNavigate();
+
+
 
     const { address } = useAccount();
 
@@ -106,7 +112,7 @@ export default function MarketPage() {
     }, [positions, marketId, side]);
 
     // Chart State
-    const [chartInterval, setChartInterval] = useState<ChartInterval>('all');
+    const [chartInterval, setChartInterval] = useState<ChartInterval>('1d');
     const [activeChartTab, setActiveChartTab] = useState<ChartTab>('probability');
     const [chartViewMode, setChartViewMode] = useState<'multi' | 'single'>('multi');
     const [hoveredOhlc, setHoveredOhlc] = useState<any>(null);
@@ -123,6 +129,13 @@ export default function MarketPage() {
         return extractTargetPrice(market.title);
     }, [market]);
 
+    const isContinuousCrypto = useMemo(() => {
+        return market?.tags?.some((t: any) => t.slug === 'crypto-prices') && 
+               market?.tags?.some((t: any) => t.slug === 'up-or-down');
+    }, [market]);
+
+    const [currentAssetPrice, setCurrentAssetPrice] = useState<number | null>(null);
+
     // Fetch Asset OHLC Data
     const { data: ohlcData, isLoading: isOhlcLoading } = useOHLCQuery({
         variables: {
@@ -132,8 +145,25 @@ export default function MarketPage() {
                     chartInterval === '1d' ? '15m' :
                         chartInterval === '1w' ? '1h' : '4h'
         },
-        enabled: !!assetInfo?.symbol && (activeChartTab === 'candlestick' || activeChartTab === 'asset'),
+        enabled: !!assetInfo?.symbol && (activeChartTab === 'candlestick' || activeChartTab === 'asset' || isContinuousCrypto),
     });
+
+    // Real-time Asset Price Polling
+    useEffect(() => {
+        if (!isContinuousCrypto || !assetInfo?.symbol) {
+            setCurrentAssetPrice(null);
+            return;
+        }
+
+        const poll = async () => {
+            const price = await fetchCurrentPrice(assetInfo.symbol);
+            if (price) setCurrentAssetPrice(price);
+        };
+
+        poll();
+        const interval = setInterval(poll, 2000);
+        return () => clearInterval(interval);
+    }, [isContinuousCrypto, assetInfo?.symbol]);
 
 
     const {
@@ -142,6 +172,16 @@ export default function MarketPage() {
         variables: marketId,
         enabled: !!market,
     });
+
+    // Automatically set chart interval default based on market type
+    const initializedMarketId = useRef<string | null>(null);
+    useEffect(() => {
+        if (outcomes && initializedMarketId.current !== marketId) {
+            const isBinary = outcomes.length <= 2;
+            setChartInterval(isBinary ? '1d' : 'all');
+            initializedMarketId.current = marketId;
+        }
+    }, [outcomes, marketId]);
 
     // ── Pre-calculate probability legend (YES/NO) ──
     const { legendYesPrice, legendNoPrice } = useMemo(() => {
@@ -217,6 +257,7 @@ export default function MarketPage() {
                 conditionId: marketId,
                 endDate: market?.endDate,
                 icon: market?.image,
+                eventSlug: market?.slug,
             });
         }
 
@@ -341,11 +382,11 @@ export default function MarketPage() {
     const isBinaryMain = outcomes?.length === 2;
 
     const activeOutcome = isBinaryMain
-        ? outcomesWithLivePrices?.find((o: any) => o.name === 'Yes') || outcomesWithLivePrices?.[0]
+        ? outcomesWithLivePrices?.find((o: any) => o.name === 'Yes' || o.name === 'Up') || outcomesWithLivePrices?.[0]
         : outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId) || outcomesWithLivePrices?.[0];
 
-    const yesOutcome = outcomesWithLivePrices?.find((o: any) => o.name === 'Yes');
-    const noOutcome = outcomesWithLivePrices?.find((o: any) => o.name === 'No');
+    const yesOutcome = outcomesWithLivePrices?.find((o: any) => o.name === 'Yes' || o.name === 'Up');
+    const noOutcome = outcomesWithLivePrices?.find((o: any) => o.name === 'No' || o.name === 'Down');
 
     // Use actual prices from outcomes if they exist, otherwise fallback to complement
     const yesPrice = yesOutcome?.price ?? activeOutcome?.price ?? 0.5;
@@ -368,6 +409,10 @@ export default function MarketPage() {
     const totalCost = shareCount * priceValue;
     const maxPayout = shareCount * 1;
 
+    const displayTitle = useMemo(() => {
+        return getMarketDisplayTitle(market as any);
+    }, [market]);
+
     if (isMarketLoading) {
         return <MarketPageSkeleton />;
     }
@@ -385,6 +430,8 @@ export default function MarketPage() {
             </div>
         );
     }
+
+
 
     return (
         <div className="bg-[#0d0e12]">
@@ -404,7 +451,7 @@ export default function MarketPage() {
                                 <img src={market.image} alt={market.title} className="w-8 h-8 rounded-lg object-cover flex-shrink-0 border border-white/10" />
                             )}
                             <h1 className="font-bold text-[#e1e4e8] text-[15px] truncate leading-tight tracking-tight">
-                                {market.title}
+                                {displayTitle.main}
                             </h1>
                         </div>
                         <div className="w-full lg:w-[340px] xl:w-[350px] shrink-0 hidden lg:block" />
@@ -425,7 +472,8 @@ export default function MarketPage() {
 
                         {/* New High-Fidelity Header - Figma Image 1 Match */}
                         <MarketHeaderV2
-                            title={market.title}
+                            title={displayTitle.main}
+                            subtitle={displayTitle.sub}
                             image={market.image}
                             yesPrice={activeOutcome?.price || 0.5}
                             noPrice={1 - (activeOutcome?.price || 0.5)}
@@ -434,9 +482,15 @@ export default function MarketPage() {
                             liquidity={market.liquidity || 0}
                             traders={market.traderCount || market.commentCount || 0}
                             closingDate={market.endDate ? format(new Date(market.endDate), 'MMM d') : '---'}
+                            yesLabel={yesOutcome?.name || 'YES'}
+                            noLabel={noOutcome?.name || 'NO'}
+                            isBinary={isBinaryMain}
                             onVote={(side) => {
                                 setSide(side.toUpperCase() as 'YES' | 'NO');
-                                const sideOutcome = outcomesWithLivePrices?.find(o => o.name === (side === 'yes' ? 'Yes' : 'No'));
+                                const isUpDown = market?.tags?.some((t: any) => t.slug === 'up-or-down');
+                                const yesName = isUpDown ? 'Up' : 'Yes';
+                                const noName = isUpDown ? 'Down' : 'No';
+                                const sideOutcome = outcomesWithLivePrices?.find(o => o.name === (side === 'yes' ? yesName : noName));
                                 if (sideOutcome) setSelectedOutcomeId(sideOutcome.id);
                             }}
                         />
@@ -444,23 +498,48 @@ export default function MarketPage() {
                         {/* Chart Area */}
                         <div className="space-y-6">
                             <div className="bg-[#161a24] border border-white/5 rounded-2xl p-6 shadow-2xl">
-                                <ChartHeader
-                                    activeTab={activeChartTab}
-                                    onTabChange={setActiveChartTab}
-                                    interval={chartInterval}
-                                    onIntervalChange={setChartInterval}
-                                    hasAsset={!!assetInfo}
-                                    assetLabel={assetInfo?.label}
-                                    yesPrice={legendYesPrice}
-                                    noPrice={legendNoPrice}
-                                    hoveredOhlc={hoveredOhlc}
-                                    viewMode={chartViewMode}
-                                    onViewModeChange={setChartViewMode}
-                                    activeOutcomeName={activeOutcome?.name}
-                                />
+                                {isContinuousCrypto ? (
+                                    <ContinuousMarketHeader 
+                                        market={market} 
+                                        assetSymbol={assetInfo?.symbol || 'BTCUSDT'} 
+                                        currentPrice={currentAssetPrice}
+                                    />
+                                ) : (
+                                    <ChartHeader
+                                        activeTab={activeChartTab}
+                                        onTabChange={setActiveChartTab}
+                                        interval={chartInterval}
+                                        onIntervalChange={setChartInterval}
+                                        hasAsset={!!assetInfo}
+                                        assetLabel={assetInfo?.label}
+                                        yesPrice={legendYesPrice}
+                                        noPrice={legendNoPrice}
+                                        hoveredOhlc={hoveredOhlc}
+                                        viewMode={chartViewMode}
+                                        onViewModeChange={setChartViewMode}
+                                        activeOutcomeName={activeOutcome?.name}
+                                    />
+                                )}
 
                                 <div className="h-[240px] w-full">
-                                    {activeChartTab === 'probability' ? (
+                                    {isContinuousCrypto ? (
+                                        isOhlcLoading ? (
+                                            <div className="flex items-center justify-center h-full text-muted-foreground animate-pulse">
+                                                <TrendingUp className="w-5 h-5 mr-3" />
+                                                <span>Loading price data...</span>
+                                            </div>
+                                        ) : (
+                                            <PriceChart
+                                                data={ohlcData || []}
+                                                interval={chartInterval}
+                                                isCandlestick={false}
+                                                onHover={setHoveredOhlc}
+                                                assetLabel={assetInfo?.label}
+                                                targetPrice={targetPrice}
+                                                livePrice={currentAssetPrice}
+                                            />
+                                        )
+                                    ) : activeChartTab === 'probability' ? (
                                         <MultiOutcomeChart
                                             outcomes={chartOutcomes}
                                             interval={chartInterval}
@@ -1121,10 +1200,10 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
                                             )}
                                         >
-                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#71717A]")}>YES</span>
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#71717A]")}>{yesOutcome?.name || 'YES'}</span>
                                             <div className="flex flex-col items-start mb-2">
                                                 <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'YES' ? "text-[#22C55E]" : "text-[#F4F4F5]")}>
-                                                    {(yesPrice * 100).toFixed(1)}¢
+                                                    {isBinaryMain ? Math.round(yesPrice * 100) : (yesPrice * 100).toFixed(1)}¢
                                                 </span>
                                                 <span className="text-[11px] font-medium text-[#71717A] mt-1 italic opacity-80">
                                                     {orderType === 'Limit' ? 'limit price' : 'per share'}
@@ -1150,10 +1229,10 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
                                             )}
                                         >
-                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#71717A]")}>NO</span>
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#71717A]")}>{noOutcome?.name || 'NO'}</span>
                                             <div className="flex flex-col items-start mb-2">
                                                 <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'NO' ? "text-[#EF4444]" : "text-[#F4F4F5]")}>
-                                                    {(noPrice * 100).toFixed(1)}¢
+                                                    {isBinaryMain ? Math.round(noPrice * 100) : (noPrice * 100).toFixed(1)}¢
                                                 </span>
                                                 <span className="text-[11px] font-medium text-[#71717A] mt-1 italic opacity-80">
                                                     {orderType === 'Limit' ? 'limit price' : 'per share'}
@@ -1182,7 +1261,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
                                             )}
                                         >
-                                            YES
+                                            {yesOutcome?.name || 'YES'}
                                         </button>
 
                                         <button
@@ -1194,7 +1273,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
                                             )}
                                         >
-                                            NO
+                                            {noOutcome?.name || 'NO'}
                                         </button>
                                     </div>
                                 ) : null}

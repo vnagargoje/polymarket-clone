@@ -25,6 +25,7 @@ interface PriceChartProps {
     targetPrice?: number | null;
     onHover?: (point: OHLCPoint | null) => void;
     interval?: ChartInterval;
+    livePrice?: number | null;
 }
 
 // ── Custom Candlestick Shape ──────────────────────────────────────────────
@@ -73,7 +74,8 @@ export function PriceChart({
     color = '#f4ac1c',
     assetLabel,
     targetPrice,
-    onHover
+    onHover,
+    livePrice
 }: PriceChartProps) {
     const chartType = isCandlestick !== undefined ? (isCandlestick ? 'candlestick' : 'line') : type || 'line';
     const [hoveredPoint, setHoveredPoint] = React.useState<OHLCPoint | null>(null);
@@ -83,16 +85,38 @@ export function PriceChart({
     }, [hoveredPoint, onHover]);
 
     const chartData = useMemo(() => {
-        return data.map(d => ({
+        let processed = data.map(d => ({
             ...d,
-            // For candlestick body height/y
             top: Math.max(d.open, d.close),
             bottom: Math.min(d.open, d.close),
             height: Math.abs(d.open - d.close),
-            // timestamp used for XAxis
             timestamp: d.time * 1000
         }));
-    }, [data]);
+
+        if (livePrice && processed.length > 0) {
+            const lastPoint = processed[processed.length - 1];
+            // If the last point is older than 30 seconds, append the live price
+            if (Date.now() - lastPoint.timestamp > 30000) {
+                processed.push({
+                    ...lastPoint,
+                    close: livePrice,
+                    high: Math.max(lastPoint.high, livePrice),
+                    low: Math.min(lastPoint.low, livePrice),
+                    timestamp: Date.now()
+                });
+            } else {
+                // Otherwise update the last point
+                processed[processed.length - 1] = {
+                    ...lastPoint,
+                    close: livePrice,
+                    high: Math.max(lastPoint.high, livePrice),
+                    low: Math.min(lastPoint.low, livePrice),
+                    timestamp: Date.now()
+                };
+            }
+        }
+        return processed;
+    }, [data, livePrice]);
 
     if (!data.length) return null;
 

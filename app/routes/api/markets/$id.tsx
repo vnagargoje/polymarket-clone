@@ -12,7 +12,8 @@ export async function loader({ params }: LoaderFunctionArgs) {
 
     // Live Data Fetch with Multi-Endpoint Support
     try {
-        let response: Response;
+        let response: Response | null = null;
+        let rawData: any = null;
         let isFromEvents = false;
 
         // 1. Try fetching by ID from Events (Standard)
@@ -22,40 +23,41 @@ export async function loader({ params }: LoaderFunctionArgs) {
 
         if (response.ok) {
             isFromEvents = true;
+            rawData = await response.json();
         } else {
             // 2. Try fetching by slug from Events
-            response = await fetch(`${GAMMA_API_URL}?slug=${id}`, {
+            response = await fetch(`${GAMMA_API_URL}/slug/${id}`, {
                 headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' }
             });
             if (response.ok) {
-                const results = await response.json();
-                if (Array.isArray(results) && results.length > 0) {
+                const result = await response.json();
+                if (result && result.id) {
                     isFromEvents = true;
-                    // We'll pass the first item later
+                    rawData = result;
                 } else {
                     // Try Markets endpoint as fallback for short-duration
                     response = await fetch(`${GAMMA_MARKETS_URL}/${id}`, {
                         headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' }
                     });
-                    if (!response.ok) {
+                    if (response.ok) {
+                        rawData = await response.json();
+                    } else {
                         response = await fetch(`${GAMMA_MARKETS_URL}?slug=${id}`, {
                             headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' }
                         });
+                        if (response.ok) {
+                            rawData = await response.json();
+                        }
                     }
                 }
             }
         }
 
-        if (!response.ok) {
-            throw new Error(`All Gamma API attempts failed for ${id}`);
-        }
-
-        const rawData = await response.json();
-        const eventOrMarket = Array.isArray(rawData) ? rawData[0] : rawData;
-
-        if (!eventOrMarket) {
+        if (!rawData || (Array.isArray(rawData) && rawData.length === 0)) {
             return Response.json({ error: "Market not found" }, { status: 404 });
         }
+
+        const eventOrMarket = Array.isArray(rawData) ? rawData[0] : rawData;
 
         if (!isFromEvents) {
             // Transform directly from Markets endpoint (Short-duration markets)
@@ -76,6 +78,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
 
             return Response.json({
                 id: m.id,
+                slug: m.slug || m.id,
                 eventId: m.eventId || m.id,
                 title: m.question,
                 description: m.description || '',
@@ -194,6 +197,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
 
         const market = {
             id: event.id,
+            slug: event.slug || event.id,
             eventId: event.id,
             title: event.title,
             description: event.description || (event.markets?.[0]?.description) || '',
@@ -212,6 +216,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
                 .join(',') || null,
             resolutionSource: event.resolutionSource,
             rules: event.rules,
+            tags: event.tags,
             commentCount: event.commentCount || 0,
             traderCount: event.traderCount || 0
         };

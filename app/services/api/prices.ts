@@ -20,10 +20,14 @@ export interface OHLCPoint {
 export async function fetchOHLCData(
   symbol: string, 
   interval: string = '1h', 
-  limit: number = 100
+  limit: number = 100,
+  startTime?: number
 ): Promise<OHLCPoint[]> {
   try {
-    const url = `https://api.binance.com/api/v3/klines?symbol=${symbol.toUpperCase()}&interval=${interval}&limit=${limit}`;
+    let url = `https://api.binance.com/api/v3/klines?symbol=${symbol.toUpperCase()}&interval=${interval}&limit=${limit}`;
+    if (startTime) {
+      url += `&startTime=${startTime}`;
+    }
     const response = await fetch(url);
     
     if (!response.ok) {

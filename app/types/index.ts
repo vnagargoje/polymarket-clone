@@ -1,5 +1,6 @@
 export interface Market {
     id: string;
+    slug: string;
     eventId?: string; // Parent event ID for comments
     title: string;
     description: string;
@@ -7,6 +8,8 @@ export interface Market {
     volume: number;
     volume24h?: number;
     endDate: string; // ISO date string
+    startDate?: string;
+    eventStartTime?: string;
     outcomes: Outcome[];
     active: boolean;
     image?: string;
@@ -18,6 +21,7 @@ export interface Market {
     commentCount?: number;
     liquidity?: number;
     traderCount?: number;
+    tags?: { label: string; slug: string }[];
 }
 
 export interface Outcome {

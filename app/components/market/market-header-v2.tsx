@@ -2,6 +2,7 @@ import { cn, formatNumber } from '~/utils/utils';
 
 interface MarketHeaderV2Props {
     title: string;
+    subtitle?: string;
     image?: string;
     yesPrice?: number;
     noPrice?: number;
@@ -10,11 +11,15 @@ interface MarketHeaderV2Props {
     liquidity?: number;
     traders?: number;
     closingDate?: string;
+    yesLabel?: string;
+    noLabel?: string;
+    isBinary?: boolean;
     onVote?: (side: 'yes' | 'no') => void;
 }
 
 export function MarketHeaderV2({
     title,
+    subtitle,
     image,
     yesPrice = 0.5,
     noPrice = 0.5,
@@ -22,11 +27,18 @@ export function MarketHeaderV2({
     volume = 0,
     liquidity = 0,
     traders = 0,
-    closingDate = 'Mar 31',
+    closingDate = '---',
+    yesLabel = 'YES',
+    noLabel = 'NO',
+    isBinary = false,
     onVote
 }: MarketHeaderV2Props) {
     const formatCents = (val: number) => {
         const cents = val * 100;
+        if (isBinary) {
+            return Math.round(cents).toString();
+        }
+        // For multi-choice, show 1 decimal if it's not a round number or if precision is needed
         return Number.isInteger(cents) ? cents.toString() : cents.toFixed(1);
     };
 
@@ -48,19 +60,25 @@ export function MarketHeaderV2({
             )}
 
             {/* Right: Content Column */}
-            <div className="flex flex-col gap-2.5 pt-0.5">
+            <div className="flex flex-col gap-1 pt-0.5">
                 <h1 className="font-bold leading-[1.2] text-white text-[22px] md:text-[28px] tracking-tight max-w-4xl drop-shadow-sm">
                     {title}
                 </h1>
 
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                {subtitle && (
+                    <p className="text-[#8D949E] text-[14px] md:text-[16px] font-medium tracking-tight">
+                        {subtitle}
+                    </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mt-1.5">
                     {/* YES/NO Pills */}
                     <div className="flex items-center gap-2">
                         <button
                             onClick={() => onVote?.('yes')}
                             className="group flex items-center gap-2 bg-[#061d11] border border-[#14532D]/40 hover:border-[#22C55E]/50 hover:bg-[#082a18] transition-all px-2.5 py-1 rounded-lg active:scale-95"
                         >
-                            <span className="text-[11px] font-black tracking-tight text-[#22C55E]">YES</span>
+                            <span className="text-[11px] font-black tracking-tight text-[#22C55E] uppercase">{yesLabel}</span>
                             <span className="text-[13px] font-black text-[#22C55E] tracking-tight">{yesCents}¢</span>
                             <span className={cn(
                                 "text-[10px] font-bold text-[#22C55E]/70",
@@ -74,7 +92,7 @@ export function MarketHeaderV2({
                             onClick={() => onVote?.('no')}
                             className="group flex items-center gap-2 bg-[#1e0a0a] border border-[#7F1D1D]/40 hover:border-[#EF4444]/50 hover:bg-[#2e0f0f] transition-all px-2.5 py-1 rounded-lg active:scale-95"
                         >
-                            <span className="text-[11px] font-black tracking-tight text-[#EF4444]">NO</span>
+                            <span className="text-[11px] font-black tracking-tight text-[#EF4444] uppercase">{noLabel}</span>
                             <span className="text-[13px] font-black text-[#EF4444] tracking-tight">{noCents}¢</span>
                         </button>
                     </div>

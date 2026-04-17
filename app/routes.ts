@@ -2,12 +2,14 @@ import { type RouteConfig, index, route } from "@react-router/dev/routes";
 
 export default [
     index("routes/_index.tsx"),
-    route("market/:id", "routes/market/$id.tsx"),
+    route("event/:slug", "routes/market/$id.tsx", { id: "market-event" }),
+    route("market/:id", "routes/market/$id.tsx", { id: "market-detail" }),
     route("portfolio", "routes/portfolio.tsx"),
 
     route("api/markets", "routes/api/markets/loader.ts"),
+    route("api/sidebar-filters", "routes/api/sidebar-filters/loader.ts"),
     route("api/categories", "routes/api/categories/loader.ts"),
-    route("api/markets/:id", "routes/api/markets/$id.tsx"),
+    route("api/markets/:id", "routes/api/markets/$id.tsx", { id: "api-market-detail" }),
     route("api/markets/:id/holders", "routes/api/markets/$id_.holders.tsx"),
     route("api/markets/:id/positions", "routes/api/markets/$id_.positions.tsx"),
     route("api/markets/:id/activity", "routes/api/markets/$id_.activity.tsx"),
@@ -19,4 +21,5 @@ export default [
     route("api/comments", "routes/api/comments.ts"),
     route("api/stats", "routes/api/stats.ts"),
     route("api/rpc", "routes/api/rpc.ts"),
+    route("api/server-time", "routes/api/server-time.tsx"),
 ] satisfies RouteConfig;
