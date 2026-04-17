@@ -1,0 +1,398 @@
+/**
+ * useTrading — Hook for executing trades against the Polymarket CLOB.
+ * 
+ * Flow:
+ *  1. Build order struct from user inputs
+ *  2. Sign the order EIP-712 via wagmi (browser wallet prompt)
+ *  3. POST signed order through our server proxy (/api/trade)
+ *  4. Manage heartbeat for open orders
+ */
+
+import { useState, useCallback, useRef, useEffect } from 'react';
+import { useAccount, useSignTypedData } from 'wagmi';
+import { type Address } from 'viem';
+import { useStore } from '~/stores/useStore';
+import { toast } from '~/hooks/use-toast';
+import {
+    ORDER_DOMAIN,
+    NEG_RISK_ORDER_DOMAIN,
+    ORDER_TYPES,
+    generateSalt,
+    computeBuyAmounts,
+    computeSellAmounts,
+    type SignedOrder,
+} from '~/services/trading/signing';
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+export interface TradeParams {
+    tokenId: string;
+    side: 'YES' | 'NO';
+    tradeType: 'BUY' | 'SELL';
+    orderType: 'Limit' | 'Market';
+    /** For Limit orders: number of shares */
+    shares?: number;
+    /** For Limit orders: price per share (0-1) */
+    limitPrice?: number;
+    /** For Market orders: dollar amount to spend (BUY) or shares to sell (SELL) */
+    marketAmount?: number;
+    /** Whether this is a neg-risk (multi-outcome) market */
+    negRisk?: boolean;
+    /** Market tick size */
+    tickSize?: string;
+    /** Expiration in seconds from now (0 = no expiration) */
+    expirationSeconds?: number;
+}
+
+export interface TradeResult {
+    success: boolean;
+    orderID?: string;
+    status?: string;
+    errorMsg?: string;
+}
+
+interface OpenOrder {
+    id: string;
+    status: string;
+    market: string;
+    asset_id: string;
+    side: string;
+    original_size: string;
+    size_matched: string;
+    price: string;
+    outcome: string;
+    order_type: string;
+    created_at: string;
+}
+
+// ─── Helper: Call our server proxy ───────────────────────────────────────────
+
+async function callTradeApi(body: Record<string, any>): Promise<any> {
+    const res = await fetch('/api/trade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok && !data.success) {
+        throw new Error(data.errorMsg || data.error || `Trade API error: ${res.status}`);
+    }
+    return data;
+}
+
+// ─── Hook ────────────────────────────────────────────────────────────────────
+
+export function useTrading() {
+    const { address } = useAccount();
+    const { signTypedDataAsync } = useSignTypedData();
+    const { trading } = useStore();
+
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
+    const [isLoadingOrders, setIsLoadingOrders] = useState(false);
+
+    // Heartbeat management
+    const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const heartbeatIdRef = useRef<string>('');
+
+    // ── Fee rate cache ────────────────────────────────────────────────────
+
+    const getFeeRate = useCallback(async (tokenId: string): Promise<number> => {
+        try {
+            const data = await callTradeApi({
+                action: 'get-fee-rate',
+                apiKeys: trading.apiKeys,
+                address,
+                tokenId,
+            });
+            return Number(data.fee_rate_bps || data.feeRateBps || 0);
+        } catch {
+            return 0; // Default to 0 bps if fee check fails
+        }
+    }, [trading.apiKeys, address]);
+
+    // ── Place Order ──────────────────────────────────────────────────────
+
+    const placeOrder = useCallback(async (params: TradeParams): Promise<TradeResult> => {
+        if (!address || !trading.apiKeys || !trading.proxyAddress) {
+            throw new Error('Trading not enabled. Please complete setup first.');
+        }
+
+        setIsSubmitting(true);
+        try {
+            const {
+                tokenId,
+                side,
+                tradeType,
+                orderType,
+                shares = 0,
+                limitPrice = 0,
+                marketAmount = 0,
+                negRisk = false,
+                expirationSeconds = 0,
+            } = params;
+
+            // Determine effective price and size
+            let effectivePrice: number;
+            let effectiveSize: number;
+
+            if (orderType === 'Limit') {
+                effectivePrice = limitPrice;
+                effectiveSize = shares;
+            } else {
+                // Market order: use aggressive price (0.99 for BUY, 0.01 for SELL) as worst-price limit
+                if (tradeType === 'BUY') {
+                    effectivePrice = 0.99; // Worst-case slippage protection
+                    effectiveSize = marketAmount / effectivePrice; // Approximate shares from dollar amount
+                } else {
+                    effectivePrice = 0.01; // Worst-case slippage protection
+                    effectiveSize = marketAmount; // SELL by share count
+                }
+            }
+
+            if (effectiveSize <= 0 || effectivePrice <= 0 || effectivePrice >= 1) {
+                throw new Error('Invalid order parameters');
+            }
+
+            // Get fee rate for this token
+            const feeRateBps = await getFeeRate(tokenId);
+
+            // Build the order struct
+            const sideNum = tradeType === 'BUY' ? 0 : 1;
+            const { makerAmount, takerAmount } = sideNum === 0
+                ? computeBuyAmounts(effectiveSize, effectivePrice)
+                : computeSellAmounts(effectiveSize, effectivePrice);
+
+            const expiration = expirationSeconds > 0
+                ? BigInt(Math.floor(Date.now() / 1000) + 60 + expirationSeconds) // +60s security threshold
+                : 0n;
+
+            const orderStruct = {
+                salt: generateSalt(),
+                maker: trading.proxyAddress as Address, // Funder (proxy wallet)
+                signer: address as Address,             // EOA that signs
+                taker: '0x0000000000000000000000000000000000000000' as Address,
+                tokenId: BigInt(tokenId),
+                makerAmount,
+                takerAmount,
+                expiration,
+                nonce: 0n,
+                feeRateBps: BigInt(feeRateBps),
+                side: sideNum,
+                signatureType: 2, // GNOSIS_SAFE
+            };
+
+            // Choose domain based on neg risk
+            const domain = negRisk ? NEG_RISK_ORDER_DOMAIN : ORDER_DOMAIN;
+
+            // Sign the order via wagmi (prompts MetaMask)
+            const signature = await signTypedDataAsync({
+                domain: { ...domain },
+                types: ORDER_TYPES,
+                primaryType: 'Order',
+                message: orderStruct,
+            });
+
+            // Map order type
+            let clobOrderType: string;
+            if (orderType === 'Market') {
+                clobOrderType = 'FOK'; // Fill-or-kill for market orders
+            } else if (expirationSeconds > 0) {
+                clobOrderType = 'GTD'; // Good-til-date if has expiration
+            } else {
+                clobOrderType = 'GTC'; // Good-til-cancelled for limit orders
+            }
+
+            // Build the signed order payload to post
+            const signedOrder: SignedOrder = {
+                order: {
+                    ...orderStruct,
+                    tokenId: tokenId, // CLOB expects string tokenId
+                },
+                signature,
+                owner: trading.proxyAddress,
+                orderType: clobOrderType,
+            };
+
+            // POST through our server proxy
+            const result = await callTradeApi({
+                action: 'post-order',
+                apiKeys: trading.apiKeys,
+                address,
+                signedOrder,
+            });
+
+            const tradeResult: TradeResult = {
+                success: result.success !== false,
+                orderID: result.orderID,
+                status: result.status,
+                errorMsg: result.errorMsg,
+            };
+
+            if (tradeResult.success) {
+                toast({
+                    title: "Order Placed",
+                    description: `${tradeType} ${side} — ${tradeResult.status === 'matched' ? 'Matched!' : tradeResult.status === 'live' ? 'Resting on book' : tradeResult.status || 'Submitted'}`,
+                });
+
+                // Start heartbeat if we have resting orders
+                if (tradeResult.status === 'live') {
+                    startHeartbeat();
+                }
+            } else {
+                toast({
+                    title: "Order Failed",
+                    description: tradeResult.errorMsg || 'Unknown error',
+                    variant: "destructive",
+                });
+            }
+
+            return tradeResult;
+        } catch (error: any) {
+            const msg = error?.shortMessage || error?.message || 'Order failed';
+            toast({
+                title: "Trade Error",
+                description: msg,
+                variant: "destructive",
+            });
+            throw error;
+        } finally {
+            setIsSubmitting(false);
+        }
+    }, [address, trading, signTypedDataAsync, getFeeRate]);
+
+    // ── Cancel Order ─────────────────────────────────────────────────────
+
+    const cancelOrder = useCallback(async (orderId: string) => {
+        if (!address || !trading.apiKeys) return;
+        try {
+            const result = await callTradeApi({
+                action: 'cancel-order',
+                apiKeys: trading.apiKeys,
+                address,
+                orderId,
+            });
+            toast({ title: "Order Cancelled", description: `Order ${orderId.slice(0, 10)}... cancelled` });
+            return result;
+        } catch (error: any) {
+            toast({ title: "Cancel Failed", description: error.message, variant: "destructive" });
+            throw error;
+        }
+    }, [address, trading.apiKeys]);
+
+    const cancelAllOrders = useCallback(async () => {
+        if (!address || !trading.apiKeys) return;
+        try {
+            const result = await callTradeApi({
+                action: 'cancel-all',
+                apiKeys: trading.apiKeys,
+                address,
+            });
+            toast({ title: "All Orders Cancelled" });
+            stopHeartbeat();
+            return result;
+        } catch (error: any) {
+            toast({ title: "Cancel Failed", description: error.message, variant: "destructive" });
+            throw error;
+        }
+    }, [address, trading.apiKeys]);
+
+    // ── Fetch Open Orders ────────────────────────────────────────────────
+
+    const fetchOpenOrders = useCallback(async () => {
+        if (!address || !trading.apiKeys) return [];
+        setIsLoadingOrders(true);
+        try {
+            const data = await callTradeApi({
+                action: 'get-open-orders',
+                apiKeys: trading.apiKeys,
+                address,
+            });
+            const orders = Array.isArray(data) ? data : (data.orders || []);
+            setOpenOrders(orders);
+            return orders;
+        } catch {
+            return [];
+        } finally {
+            setIsLoadingOrders(false);
+        }
+    }, [address, trading.apiKeys]);
+
+    // ── Fetch Trade History ─────────────────────────────────────────────
+
+    const fetchTrades = useCallback(async () => {
+        if (!address || !trading.apiKeys) return [];
+        try {
+            const data = await callTradeApi({
+                action: 'get-trades',
+                apiKeys: trading.apiKeys,
+                address,
+            });
+            return Array.isArray(data) ? data : (data.trades || []);
+        } catch {
+            return [];
+        }
+    }, [address, trading.apiKeys]);
+
+    // ── Heartbeat ────────────────────────────────────────────────────────
+
+    const startHeartbeat = useCallback(() => {
+        if (heartbeatRef.current) return; // Already running
+        if (!address || !trading.apiKeys) return;
+
+        heartbeatRef.current = setInterval(async () => {
+            try {
+                const data = await callTradeApi({
+                    action: 'heartbeat',
+                    apiKeys: trading.apiKeys,
+                    address,
+                    heartbeatId: heartbeatIdRef.current,
+                });
+                if (data.heartbeat_id) {
+                    heartbeatIdRef.current = data.heartbeat_id;
+                }
+            } catch {
+                // Heartbeat failed — orders may be cancelled by the server
+            }
+        }, 5000);
+    }, [address, trading.apiKeys]);
+
+    const stopHeartbeat = useCallback(() => {
+        if (heartbeatRef.current) {
+            clearInterval(heartbeatRef.current);
+            heartbeatRef.current = null;
+            heartbeatIdRef.current = '';
+        }
+    }, []);
+
+    // Cleanup heartbeat on unmount
+    useEffect(() => {
+        return () => stopHeartbeat();
+    }, [stopHeartbeat]);
+
+    // ── Trading readiness check ──────────────────────────────────────────
+
+    const isTradingReady = !!(
+        address &&
+        trading.isTermsAccepted &&
+        trading.isProxyDeployed &&
+        trading.isApiEnabled &&
+        trading.isTokensApproved &&
+        trading.apiKeys &&
+        trading.proxyAddress
+    );
+
+    return {
+        placeOrder,
+        cancelOrder,
+        cancelAllOrders,
+        fetchOpenOrders,
+        fetchTrades,
+        startHeartbeat,
+        stopHeartbeat,
+        isSubmitting,
+        openOrders,
+        isLoadingOrders,
+        isTradingReady,
+    };
+}
