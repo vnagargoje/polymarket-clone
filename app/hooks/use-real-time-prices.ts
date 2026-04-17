@@ -36,8 +36,8 @@ export function useRealTimePrices(tokenIds: string[] = []) {
             // Subscribe to market updates using the correct format
             const msg = {
                 type: 'subscribe',
-                channel: 'market',
-                token_ids: tokenIds
+                assets: Array.from(tokenIds),
+                channels: ['book']
             };
             ws.send(JSON.stringify(msg));
         };
@@ -54,15 +54,20 @@ export function useRealTimePrices(tokenIds: string[] = []) {
 
                 updates.forEach((update: any) => {
                     if (update.asset_id) {
-                        if (update.price) {
+                        // Priority: Calculate mid from book > mid field > price field
+                        if (update.asks && update.asks.length > 0 && update.bids && update.bids.length > 0) {
+                            newPrices[update.asset_id] = (parseFloat(update.asks[0].price) + parseFloat(update.bids[0].price)) / 2;
+                            hasUpdates = true;
+                        } else if (update.mid) {
+                            newPrices[update.asset_id] = parseFloat(update.mid);
+                            hasUpdates = true;
+                        } else if (update.price) {
                             newPrices[update.asset_id] = parseFloat(update.price);
                             hasUpdates = true;
-                        }
-                        else if (update.asks && update.asks.length > 0) {
+                        } else if (update.asks && update.asks.length > 0) {
                             newPrices[update.asset_id] = parseFloat(update.asks[0].price);
                             hasUpdates = true;
-                        }
-                        else if (update.bids && update.bids.length > 0) {
+                        } else if (update.bids && update.bids.length > 0) {
                             newPrices[update.asset_id] = parseFloat(update.bids[0].price);
                             hasUpdates = true;
                         }
