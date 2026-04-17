@@ -1,7 +1,8 @@
 import type { LoaderFunctionArgs } from "react-router";
+import { POLYMARKET_ENDPOINTS, isNetworkResolutionError } from '../_shared/polymarket-endpoints';
 
-const GAMMA_EVENTS = 'https://gamma-api.polymarket.com/events';
-const DATA_API = 'https://data-api.polymarket.com/trades';
+const GAMMA_EVENTS = `${POLYMARKET_ENDPOINTS.gammaApiBase}/events`;
+const DATA_API = `${POLYMARKET_ENDPOINTS.dataApiBase}/trades`;
 const HEADERS = { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' };
 
 export async function loader({ params, request }: LoaderFunctionArgs) {
@@ -52,7 +53,9 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
         // Map to internal Activity type
         return Response.json(mapActivity(data));
     } catch (e) {
-        console.error('[activity] loader error:', e);
+        if (!isNetworkResolutionError(e)) {
+            console.error('[activity] loader error:', e);
+        }
         return Response.json([]);
     }
 }
@@ -72,7 +75,9 @@ async function fetchConditionIds(marketId: string): Promise<string[]> {
             return (event?.markets ?? []).map((m: any) => m.conditionId).filter(Boolean);
         }
     } catch (e) {
-        console.error('[activity] fetchConditionIds error:', e);
+        if (!isNetworkResolutionError(e)) {
+            console.error('[activity] fetchConditionIds error:', e);
+        }
     }
     return [];
 }

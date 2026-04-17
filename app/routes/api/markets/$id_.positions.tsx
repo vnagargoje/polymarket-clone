@@ -1,8 +1,20 @@
 import type { LoaderFunctionArgs } from "react-router";
+import { POLYMARKET_ENDPOINTS, isNetworkResolutionError } from '../_shared/polymarket-endpoints';
 
-const GAMMA_EVENTS = 'https://gamma-api.polymarket.com/events';
-const DATA_API = 'https://data-api.polymarket.com';
+const GAMMA_EVENTS = `${POLYMARKET_ENDPOINTS.gammaApiBase}/events`;
+const DATA_API = POLYMARKET_ENDPOINTS.dataApiBase;
 const HEADERS = { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' };
+
+
+async function fetchWithTimeout(input: string, init?: RequestInit, timeoutMs = 8000) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(input, { ...init, signal: controller.signal });
+    } finally {
+        clearTimeout(timeout);
+    }
+}
 
 export async function loader({ params, request }: LoaderFunctionArgs) {
     const marketId = params.id!;
@@ -28,7 +40,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
     try {
         // Fetch market positions (Top Holders with P&L and Avg Price)
         const fetchUrl = `${DATA_API}/v1/market-positions?market=${primaryConditionId}&limit=100&sortBy=TOTAL_PNL&sortDirection=DESC`;
-        const res = await fetch(fetchUrl, { headers: HEADERS });
+        const res = await fetchWithTimeout(fetchUrl, { headers: HEADERS }, 8000);
 
         if (!res.ok) {
             return Response.json({ yes: [], no: [] });
@@ -63,7 +75,10 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 
         return Response.json({ yes: yesPositions, no: noPositions });
     } catch (e) {
-        console.error('[positions] loader error:', e);
+        // DNS blocks for data-api are common in some regions; keep endpoint resilient.
+        if (!isNetworkResolutionError(e)) {
+            console.error('[positions] loader error:', e);
+        }
         return Response.json({ yes: [], no: [] });
     }
 }
@@ -83,7 +98,9 @@ async function fetchConditionIds(marketId: string): Promise<string[]> {
             return (event?.markets ?? []).map((m: any) => m.conditionId).filter(Boolean);
         }
     } catch (e) {
-        console.error('[positions] fetchConditionIds error:', e);
+        if (!isNetworkResolutionError(e)) {
+            console.error('[positions] fetchConditionIds error:', e);
+        }
     }
     return [];
 }
