@@ -3,6 +3,67 @@ import type { LoaderFunctionArgs } from "react-router";
 const GAMMA_API_URL = 'https://gamma-api.polymarket.com/events';
 const GAMMA_MARKETS_URL = 'https://gamma-api.polymarket.com/markets';
 
+function parseStringArray(value: unknown): string[] {
+    if (Array.isArray(value)) return value.map((entry) => String(entry)).filter(Boolean);
+    if (typeof value === 'string' && value.trim()) {
+        try {
+            const parsed = JSON.parse(value);
+            return Array.isArray(parsed) ? parsed.map((entry) => String(entry)).filter(Boolean) : [];
+        } catch {
+            return [];
+        }
+    }
+    return [];
+}
+
+function collectTags(source: any): string[] {
+    const tags = new Set<string>();
+    for (const tag of source?.tags || []) {
+        const slug = String(tag?.slug || '').trim().toLowerCase();
+        if (slug) tags.add(slug);
+    }
+    for (const event of source?.events || []) {
+        for (const tag of event?.tags || []) {
+            const slug = String(tag?.slug || '').trim().toLowerCase();
+            if (slug) tags.add(slug);
+        }
+    }
+    return [...tags];
+}
+
+function getDurationMinutes(source: any) {
+    const event = Array.isArray(source?.events) ? source.events[0] : undefined;
+    const start = source?.eventStartTime || source?.startDate || event?.startTime || event?.startDate;
+    const end = source?.endDate || event?.endDate;
+    if (!start || !end) return null;
+    const startMs = new Date(start).getTime();
+    const endMs = new Date(end).getTime();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+    return Math.round((endMs - startMs) / 60000);
+}
+
+function isDirectionalRecurringContract(source: any) {
+    const outcomes = parseStringArray(source?.outcomes).map((outcome) => outcome.trim().toLowerCase());
+    const hasUpDownOutcomes = outcomes.includes('up') && outcomes.includes('down');
+    const question = String(source?.question || source?.title || '').toLowerCase();
+    return hasUpDownOutcomes || /up\s+or\s+down/.test(question);
+}
+
+function isRecurringWindowMarket(source: any) {
+    const tags = collectTags(source);
+    const isTagged = tags.includes('recurring') || tags.includes('crypto-prices') || tags.includes('up-or-down');
+    const isUpDown = isDirectionalRecurringContract(source);
+    if (!isUpDown) return false;
+    // If tagged as recurring/crypto-prices, it's recurring regardless of duration calc
+    if (isTagged) return true;
+    // Fallback: check title for time-range pattern like "4:05AM-4:10AM"
+    const question = String(source?.question || source?.title || '');
+    if (/\d{1,2}:\d{2}(?:AM|PM)-\d{1,2}:\d{2}(?:AM|PM)/i.test(question)) return true;
+    const durationMins = getDurationMinutes(source);
+    const shortWindow = durationMins !== null && durationMins > 0 && durationMins <= 1440;
+    return shortWindow;
+}
+
 export async function loader({ params }: LoaderFunctionArgs) {
     const { id } = params;
 
@@ -14,6 +75,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
     try {
         let response: Response;
         let isFromEvents = false;
+        let prefetchedData: any = null;
 
         // 1. Try fetching by ID from Events (Standard)
         response = await fetch(`${GAMMA_API_URL}/${id}`, {
@@ -24,14 +86,14 @@ export async function loader({ params }: LoaderFunctionArgs) {
             isFromEvents = true;
         } else {
             // 2. Try fetching by slug from Events
-            response = await fetch(`${GAMMA_API_URL}?slug=${id}`, {
+            const slugResponse = await fetch(`${GAMMA_API_URL}?slug=${id}`, {
                 headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' }
             });
-            if (response.ok) {
-                const results = await response.json();
+            if (slugResponse.ok) {
+                const results = await slugResponse.json();
                 if (Array.isArray(results) && results.length > 0) {
                     isFromEvents = true;
-                    // We'll pass the first item later
+                    prefetchedData = results;
                 } else {
                     // Try Markets endpoint as fallback for short-duration
                     response = await fetch(`${GAMMA_MARKETS_URL}/${id}`, {
@@ -46,11 +108,11 @@ export async function loader({ params }: LoaderFunctionArgs) {
             }
         }
 
-        if (!response.ok) {
+        if (!prefetchedData && !response.ok) {
             throw new Error(`All Gamma API attempts failed for ${id}`);
         }
 
-        const rawData = await response.json();
+        const rawData = prefetchedData || await response.json();
         const eventOrMarket = Array.isArray(rawData) ? rawData[0] : rawData;
 
         if (!eventOrMarket) {
@@ -60,9 +122,10 @@ export async function loader({ params }: LoaderFunctionArgs) {
         if (!isFromEvents) {
             // Transform directly from Markets endpoint (Short-duration markets)
             const m = eventOrMarket;
-            const outcomes = m.outcomes ? (typeof m.outcomes === 'string' ? JSON.parse(m.outcomes) : m.outcomes) : [];
-            const clobTokenIds = m.clobTokenIds ? (typeof m.clobTokenIds === 'string' ? JSON.parse(m.clobTokenIds) : m.clobTokenIds) : [];
-            const prices = m.outcomePrices ? (typeof m.outcomePrices === 'string' ? JSON.parse(m.outcomePrices) : m.outcomePrices) : [];
+            const outcomes = parseStringArray(m.outcomes);
+            const clobTokenIds = parseStringArray(m.clobTokenIds);
+            const prices = parseStringArray(m.outcomePrices);
+            const tags = collectTags(m);
 
             const transformedOutcomes = outcomes.map((name: string, i: number) => ({
                 id: `${m.id}-${i}`,
@@ -91,7 +154,12 @@ export async function loader({ params }: LoaderFunctionArgs) {
                 conditionId: m.conditionId || null,
                 resolutionSource: m.resolutionSource,
                 rules: m.rules,
-                commentCount: m.commentCount || 0
+                commentCount: m.commentCount || 0,
+                tags,
+                isRecurring: isRecurringWindowMarket(m),
+                acceptingOrders: m.acceptingOrders !== false,
+                seriesSlug: m.seriesTicker || undefined,
+                slug: m.slug,
             });
         }
 
@@ -143,9 +211,9 @@ export async function loader({ params }: LoaderFunctionArgs) {
         } else {
             // Single-market event (binary or simple multiple choice)
             const mainMarket = event.markets?.[0];
-            const outcomes = mainMarket?.outcomes ? JSON.parse(mainMarket.outcomes) : [];
-            const outcomePrices = mainMarket?.outcomePrices ? JSON.parse(mainMarket.outcomePrices) : [];
-            const clobTokenIds = mainMarket?.clobTokenIds ? JSON.parse(mainMarket.clobTokenIds) : [];
+            const outcomes = parseStringArray(mainMarket?.outcomes);
+            const outcomePrices = parseStringArray(mainMarket?.outcomePrices);
+            const clobTokenIds = parseStringArray(mainMarket?.clobTokenIds);
             allClobTokenIds = clobTokenIds;
             totalVolume = totalVolume || Number(mainMarket?.volume) || 0;
 
@@ -192,16 +260,28 @@ export async function loader({ params }: LoaderFunctionArgs) {
             }
         }
 
+        const eventTags = collectTags(event);
+        const mainMarketRaw = event.markets?.[0];
+        const _isRecurring = isRecurringWindowMarket({
+            ...mainMarketRaw,
+            events: [event],
+            question: mainMarketRaw?.question || event.title,
+        });
+        // For recurring markets prefer the market question (has time window details)
+        const displayTitle = _isRecurring
+            ? (mainMarketRaw?.question || event.title)
+            : event.title;
+        const series = Array.isArray(event.series) ? event.series[0] : undefined;
         const market = {
             id: event.id,
             eventId: event.id,
-            title: event.title,
-            description: event.description || (event.markets?.[0]?.description) || '',
+            title: displayTitle,
+            description: event.description || (mainMarketRaw?.description) || '',
             category: event.tags?.[0]?.label || 'General',
             volume: totalVolume,
             liquidity: Number(event.liquidity) || 0,
-            startDate: event.startDate || event.markets?.[0]?.startDate,
-            endDate: event.endDate || event.markets?.[0]?.endDate,
+            startDate: event.startDate || mainMarketRaw?.startDate,
+            endDate: event.endDate || mainMarketRaw?.endDate,
             active: event.active,
             image: event.image,
             outcomes: transformedOutcomes,
@@ -211,9 +291,14 @@ export async function loader({ params }: LoaderFunctionArgs) {
                 .filter(Boolean)
                 .join(',') || null,
             resolutionSource: event.resolutionSource,
-            rules: event.rules,
+            rules: event.rules || mainMarketRaw?.rules,
             commentCount: event.commentCount || 0,
-            traderCount: event.traderCount || 0
+            traderCount: event.traderCount || 0,
+            tags: eventTags,
+            isRecurring: _isRecurring,
+            acceptingOrders: mainMarketRaw?.acceptingOrders !== false,
+            seriesSlug: series?.slug || series?.ticker || mainMarketRaw?.seriesTicker,
+            slug: event.slug,
         };
 
         return Response.json(market);

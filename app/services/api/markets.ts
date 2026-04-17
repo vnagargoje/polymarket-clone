@@ -8,6 +8,8 @@ export const getMarkets = async (params: {
     search?: string;
     sortBy?: string;
     liveCrypto?: boolean;
+    marketType?: 'recurring-live';
+    full24h?: boolean;
 }) => {
     const { data } = await api.get<ApiResponse<Market[]>>('/markets', { params });
     return data;
