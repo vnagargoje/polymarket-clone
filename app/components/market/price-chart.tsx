@@ -96,8 +96,45 @@ export function PriceChart({
 
     if (!data.length) return null;
 
-    const minPrice = Math.min(...data.map(d => d.low), targetPrice || Infinity) * 0.999;
-    const maxPrice = Math.max(...data.map(d => d.high), targetPrice || -Infinity) * 1.001;
+    // ── Dynamic Y-axis domain (Polymarket-style) ───────────────────────────
+    // Use actual price range with small padding. Only include targetPrice
+    // if it's reasonably close to the price action — otherwise it would
+    // compress the visible movement to a flat line.
+    const prices = data.flatMap(d => [d.low, d.high]);
+    const dataMin = Math.min(...prices);
+    const dataMax = Math.max(...prices);
+    const dataRange = dataMax - dataMin;
+
+    // Include targetPrice only when within 2× of the data range — else ignore
+    const includeTarget =
+        targetPrice !== null && targetPrice !== undefined &&
+        targetPrice >= dataMin - dataRange * 2 &&
+        targetPrice <= dataMax + dataRange * 2;
+
+    const rawMin = includeTarget ? Math.min(dataMin, targetPrice!) : dataMin;
+    const rawMax = includeTarget ? Math.max(dataMax, targetPrice!) : dataMax;
+    const rawRange = rawMax - rawMin;
+
+    // Padding: 15% of range top/bottom, with a minimum absolute padding
+    // so totally flat data still renders visibly.
+    const pad = Math.max(rawRange * 0.15, Math.max(rawMax, 1) * 0.0005);
+    const minPrice = rawMin - pad;
+    const maxPrice = rawMax + pad;
+
+    // Format Y-axis ticks with precision appropriate to the price range
+    const formatYTick = (v: number) => {
+        const range = maxPrice - minPrice;
+        if (v >= 1000) {
+            // For large prices (BTC, ETH), show full dollar amounts with commas
+            if (range < 10) return `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            return `$${Math.round(v).toLocaleString('en-US')}`;
+        }
+        if (v >= 1) {
+            return `$${v.toFixed(range < 0.1 ? 4 : 2)}`;
+        }
+        // Sub-dollar (e.g. DOGE, XRP)
+        return `$${v.toFixed(range < 0.001 ? 6 : 4)}`;
+    };
 
     return (
         <div className="w-full h-full relative">
@@ -133,15 +170,14 @@ export function PriceChart({
                     <YAxis
                         orientation="right"
                         domain={[minPrice, maxPrice]}
-                        tickFormatter={v => {
-                            if (v >= 1000) return `$${(v / 1000).toFixed(0)}k`;
-                            return `$${v.toLocaleString()}`;
-                        }}
+                        tickFormatter={formatYTick}
                         stroke="#2D2D2D"
                         tick={{ fill: '#6e747e', fontSize: 10, fontWeight: '700' }}
                         tickLine={false}
                         axisLine={false}
-                        width={45}
+                        width={70}
+                        tickCount={6}
+                        allowDecimals={true}
                     />
                     <Tooltip
                         contentStyle={{ backgroundColor: '#1a1e23', border: '1px solid #2D2D2D', borderRadius: '8px' }}
@@ -169,20 +205,21 @@ export function PriceChart({
                         />
                     )}
 
-                    {/* Target Price Line - Figma Match */}
-                    {targetPrice && (
+                    {/* Target Price Line — only show when within visible range (Polymarket-style) */}
+                    {targetPrice && includeTarget && (
                         <ReferenceLine
                             y={targetPrice}
-                            stroke="#7c3aed"
-                            strokeDasharray="5 5"
-                            strokeOpacity={0.6}
+                            stroke="#f0a500"
+                            strokeDasharray="4 4"
+                            strokeOpacity={0.5}
                             label={{
-                                position: 'right',
-                                value: `$${targetPrice.toLocaleString()} target`,
-                                fill: '#7c3aed',
-                                fontSize: 10,
-                                fontWeight: '900',
-                                className: 'uppercase tracking-widest'
+                                position: 'insideTopRight',
+                                value: 'Target',
+                                fill: '#f0a500',
+                                fontSize: 9,
+                                fontWeight: '800',
+                                className: 'uppercase tracking-widest',
+                                offset: 4,
                             }}
                         />
                     )}

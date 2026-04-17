@@ -116,6 +116,9 @@
         scrollbar-width: none;
         -ms-overflow-style: none;
     }
+    .safe-area-pb {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
 }
 
 /* Chrome/Safari override outside layer for guaranteed specificity */

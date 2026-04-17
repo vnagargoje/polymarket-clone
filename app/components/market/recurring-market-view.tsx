@@ -11,11 +11,14 @@ import { OrderBook } from './order-book';
 import type { Market } from '~/types';
 import type { MarketAssetInfo } from '~/utils/asset-utils';
 import type { OHLCPoint } from '~/services/api/prices';
+import type { CryptoPriceData, PriceHistoryPoint } from '~/services/api/prices';
 
 interface RecurringMarketViewProps {
     market: Market;
-    ohlcData: OHLCPoint[];
-    isOhlcLoading: boolean;
+    cryptoPrice?: CryptoPriceData;
+    priceHistory?: PriceHistoryPoint[];
+    liveWsPrice?: number | null;
+    isPriceLoading: boolean;
     assetInfo: MarketAssetInfo | null;
     activeOutcome: any;
     orderBookSide: 'YES' | 'NO';
@@ -34,8 +37,10 @@ interface RecurringMarketViewProps {
 
 export function RecurringMarketView({
     market,
-    ohlcData,
-    isOhlcLoading,
+    cryptoPrice,
+    priceHistory,
+    liveWsPrice,
+    isPriceLoading,
     assetInfo,
     activeOutcome,
     orderBookSide,
@@ -103,16 +108,93 @@ export function RecurringMarketView({
         });
     }, [market.endDate, slotNavItems, windowMinutes]);
 
-    // Price To Beat = opening price of the oldest candle in the 1m window
-    // Current Price = latest close
-    const priceToBeat = ohlcData.length > 0 ? ohlcData[0].open : null;
-    const currentPrice = ohlcData.length > 0 ? ohlcData[ohlcData.length - 1].close : null;
+    // Price To Beat = openPrice from Polymarket oracle (Chainlink) — authoritative
+    // Current Price = Binance WebSocket (instant) → Polymarket closePrice (fallback)
+    const priceToBeat = cryptoPrice?.openPrice ?? null;
+    const currentPrice = liveWsPrice ?? cryptoPrice?.closePrice ?? null;
     const priceIsUp =
         currentPrice !== null && priceToBeat !== null && currentPrice > priceToBeat;
     const priceDelta =
         currentPrice !== null && priceToBeat !== null
             ? currentPrice - priceToBeat
             : null;
+
+    // ── Live WS tick buffer ────────────────────────────────────────────────
+    // Accumulate WebSocket ticks over time so the chart shows dense
+    // intra-minute motion (like Polymarket), not just historical minutely data.
+    // Reset whenever the window changes (new slot).
+    const [wsTicks, setWsTicks] = useState<Array<{ time: number; price: number }>>([]);
+    const lastTickRef = useRef<{ time: number; price: number } | null>(null);
+
+    // Reset buffer when the slot window changes
+    useEffect(() => {
+        setWsTicks([]);
+        lastTickRef.current = null;
+    }, [windowStartMs, windowEndMs]);
+
+    useEffect(() => {
+        if (liveWsPrice === null || liveWsPrice === undefined) return;
+        const nowSec = Math.floor(Date.now() / 1000);
+
+        // Dedupe: skip if same price within the same second
+        const last = lastTickRef.current;
+        if (last && last.time === nowSec && last.price === liveWsPrice) return;
+
+        const tick = { time: nowSec, price: liveWsPrice };
+        lastTickRef.current = tick;
+
+        setWsTicks((prev) => {
+            const startSec = windowStartMs ? Math.floor(windowStartMs / 1000) : 0;
+            const endSec = windowEndMs ? Math.floor(windowEndMs / 1000) : Infinity;
+            // Keep only ticks within the window, cap at 600 points for performance
+            const next = [...prev, tick]
+                .filter((t) => t.time >= startSec && t.time <= endSec);
+            if (next.length > 600) next.splice(0, next.length - 600);
+            return next;
+        });
+    }, [liveWsPrice, windowStartMs, windowEndMs]);
+
+    // Build final chart series: historical minutely points + buffered WS ticks.
+    // WS ticks after the last historical point form the live tail.
+    const chartData: OHLCPoint[] = useMemo(() => {
+        const historyPoints: OHLCPoint[] = (priceHistory || []).map((p) => ({
+            time: Math.floor(p.timestamp / 1000),
+            open: p.value,
+            high: p.value,
+            low: p.value,
+            close: p.value,
+        }));
+
+        if (wsTicks.length === 0) {
+            // No WS data yet — fall back to history + single live point if available
+            if (liveWsPrice !== null && liveWsPrice !== undefined) {
+                const nowSec = Math.floor(Date.now() / 1000);
+                historyPoints.push({
+                    time: nowSec,
+                    open: liveWsPrice,
+                    high: liveWsPrice,
+                    low: liveWsPrice,
+                    close: liveWsPrice,
+                });
+            }
+            return historyPoints;
+        }
+
+        // Only keep historical points older than our earliest WS tick to avoid
+        // duplicate/overlapping x values (historical is minutely, WS is per-tick)
+        const earliestWsTime = wsTicks[0].time;
+        const filteredHistory = historyPoints.filter((h) => h.time < earliestWsTime);
+
+        const wsPoints: OHLCPoint[] = wsTicks.map((t) => ({
+            time: t.time,
+            open: t.price,
+            high: t.price,
+            low: t.price,
+            close: t.price,
+        }));
+
+        return [...filteredHistory, ...wsPoints];
+    }, [priceHistory, wsTicks, liveWsPrice]);
 
     // Header time window label
     const windowLabel = useMemo(() => {
@@ -127,6 +209,8 @@ export function RecurringMarketView({
 
     const isExpired = countdown.mins === 0 && countdown.secs === 0;
     const canNavigateSlots = Boolean(slotNavItems && slotNavItems.length > 0 && onSelectSlot);
+
+    const orderBookRef = useRef<HTMLDivElement>(null);
 
     const fmtPrice = (p: number) =>
         p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -275,14 +359,14 @@ export function RecurringMarketView({
                     <span className="text-[11px] font-bold text-[#616880]">1m • live</span>
                 </div>
                 <div className="h-[240px] w-full">
-                    {isOhlcLoading ? (
+                    {isPriceLoading ? (
                         <div className="flex items-center justify-center h-full text-[#616880] animate-pulse gap-3">
                             <TrendingUp className="w-5 h-5" />
                             <span className="text-[13px]">Loading price data…</span>
                         </div>
-                    ) : ohlcData.length > 0 ? (
+                    ) : chartData.length > 0 ? (
                         <PriceChart
-                            data={ohlcData}
+                            data={chartData}
                             isCandlestick={false}
                             assetLabel={assetInfo?.label}
                             targetPrice={priceToBeat ?? undefined}
@@ -305,7 +389,7 @@ export function RecurringMarketView({
             />
 
             {/* ── Order Book (Trade Up / Trade Down) ───────────────────── */}
-            <Card className="bg-[#161a24] border-white/[0.03] rounded-2xl overflow-hidden shadow-2xl">
+            <Card ref={orderBookRef} className="bg-[#161a24] border-white/[0.03] rounded-2xl overflow-hidden shadow-2xl">
                 <div className="px-6 py-4 border-b border-white/[0.03] flex items-center justify-between">
                     <h3 className="text-base font-semibold text-[#B0B8CC] flex items-center gap-2">
                         Order Book
@@ -348,6 +432,32 @@ export function RecurringMarketView({
                     )}
                 </div>
             </Card>
+
+            {/* ── Mobile Sticky Buy Up / Buy Down Footer ─────────────── */}
+            {!isExpired && (
+                <div className="fixed bottom-0 left-0 right-0 z-50 md:hidden bg-[#0e1116]/95 backdrop-blur-xl border-t border-white/[0.06] px-4 py-3 flex gap-3 safe-area-pb">
+                    <button
+                        onClick={() => {
+                            onOrderBookSideChange('YES');
+                            orderBookRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }}
+                        className="flex-1 h-[48px] rounded-xl bg-[#22c55e]/15 border border-[#22c55e]/30 text-[#22c55e] text-[14px] font-black uppercase tracking-wider flex items-center justify-center gap-2 active:scale-[0.97] transition-all"
+                    >
+                        <TrendingUp size={16} />
+                        Buy Up
+                    </button>
+                    <button
+                        onClick={() => {
+                            onOrderBookSideChange('NO');
+                            orderBookRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }}
+                        className="flex-1 h-[48px] rounded-xl bg-[#ef4444]/15 border border-[#ef4444]/30 text-[#ef4444] text-[14px] font-black uppercase tracking-wider flex items-center justify-center gap-2 active:scale-[0.97] transition-all"
+                    >
+                        <TrendingDown size={16} />
+                        Buy Down
+                    </button>
+                </div>
+            )}
         </>
     );
 }

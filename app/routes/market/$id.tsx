@@ -1,4 +1,4 @@
-import { useMarketQuery, useMarketOutcomesQuery, useOHLCQuery } from '~/hooks/queries/markets';
+import { useMarketQuery, useMarketOutcomesQuery, useOHLCQuery, useCryptoPriceQuery, useCryptoPriceHistoryQuery } from '~/hooks/queries/markets';
 import { usePositionsQuery } from '~/hooks/queries/portfolio';
 import { useAccount } from 'wagmi';
 // date-fns format no longer needed — using formatET from utils
@@ -31,6 +31,7 @@ import { getUnderlyingAsset, extractTargetPrice } from '~/utils/asset-utils';
 import { YourPositions } from '~/components/market/your-positions';
 import { RelatedMarkets } from '~/components/market/related-markets';
 import { RecurringMarketView } from '~/components/market/recurring-market-view';
+import { useBinanceWsPrice } from '~/hooks/use-binance-ws-price';
 import { getMarkets } from '~/services/api/markets';
 
 function parseRecurringDurationFromTitle(title: string) {
@@ -315,8 +316,9 @@ export default function MarketPage() {
         const centerIndex = selectedDurationIndex >= 0 ? selectedDurationIndex : 0;
 
         return selectedDurationMarkets.map((entry, i) => {
-            // Extract time label from title, e.g. "5:30AM" from "Bitcoin Up or Down - April 18, 5:30AM-5:35AM ET"
-            const timeMatch = (entry.title || '').match(/(\d{1,2}:\d{2}(?:AM|PM))/i);
+            // Use END time for slot labels (matching Polymarket convention)
+            // e.g. "Bitcoin Up or Down - April 18, 5:30AM-5:35AM ET" → label "5:35AM"
+            const timeMatch = (entry.title || '').match(/\d{1,2}:\d{2}(?:AM|PM)\s*-\s*(\d{1,2}:\d{2}(?:AM|PM))/i);
             const label = timeMatch ? timeMatch[1] : formatET(new Date(entry.endDate), 'time');
             return {
                 id: String(entry.id),
@@ -449,19 +451,63 @@ export default function MarketPage() {
         }
     };
 
-    // Fetch Asset OHLC Data — always active for recurring markets (need 1m data for price band)
+    // ── Polymarket Oracle Prices (Chainlink) for recurring markets ──────────
+    const isRecurringLive = isRecurring && recurringWindow && recurringWindow.endMs > Date.now();
+
+    const eventStartTimeISO = useMemo(() => {
+        if (!recurringWindow?.startMs) return '';
+        return new Date(recurringWindow.startMs).toISOString();
+    }, [recurringWindow?.startMs]);
+
+    const eventEndTimeISO = useMemo(() => {
+        if (!recurringWindow?.endMs) return '';
+        return new Date(recurringWindow.endMs).toISOString();
+    }, [recurringWindow?.endMs]);
+
+    const polymarketSymbol = assetInfo?.polymarketSymbol || '';
+
+    // Map duration bucket to Polymarket variant string
+    // NOTE: Naming is inconsistent on Polymarket's side — 5-min is "fiveminute"
+    // but 15-min is just "fifteen" (not "fifteenminute"). Verified from their SSR.
+    const polymarketVariant = useMemo(() => {
+        if (currentRecurringDuration <= 7) return 'fiveminute';
+        if (currentRecurringDuration <= 30) return 'fifteen';
+        return 'daily';
+    }, [currentRecurringDuration]);
+
+    // Binance WebSocket for instant Current Price (sub-second updates)
+    const binanceWsPrice = useBinanceWsPrice(
+        assetInfo?.symbol,
+        !!isRecurringLive,
+    );
+
+    const { data: cryptoPrice, isLoading: isCryptoPriceLoading } = useCryptoPriceQuery({
+        variables: { symbol: polymarketSymbol, eventStartTime: eventStartTimeISO, variant: polymarketVariant },
+        enabled: isRecurring && !!polymarketSymbol && !!eventStartTimeISO,
+        refetchInterval: isRecurringLive ? 5_000 : undefined, // Real-time updates every 5s
+    });
+
+    const { data: priceHistory, isLoading: isPriceHistoryLoading } = useCryptoPriceHistoryQuery({
+        variables: {
+            symbol: polymarketSymbol,
+            eventStartTime: eventStartTimeISO,
+            eventEndTime: eventEndTimeISO || undefined,
+        },
+        enabled: isRecurring && !!polymarketSymbol && !!eventStartTimeISO,
+        refetchInterval: isRecurringLive ? 5_000 : undefined, // Real-time chart updates every 5s
+    });
+
+    // Binance OHLC — only for non-recurring candlestick/asset charts
     const { data: ohlcData, isLoading: isOhlcLoading } = useOHLCQuery({
         variables: {
             symbol: assetInfo?.symbol || '',
-            interval: isRecurring
-                ? '1m'
-                : chartInterval === '1h' ? '1m' :
+            interval: chartInterval === '1h' ? '1m' :
                     chartInterval === '6h' ? '5m' :
                         chartInterval === '1d' ? '15m' :
                             chartInterval === '1w' ? '1h' : '4h',
-            limit: isRecurring ? 60 : 100,
+            limit: 100,
         },
-        enabled: !!assetInfo?.symbol && (isRecurring || activeChartTab === 'candlestick' || activeChartTab === 'asset'),
+        enabled: !isRecurring && !!assetInfo?.symbol && (activeChartTab === 'candlestick' || activeChartTab === 'asset'),
     });
 
 
@@ -742,14 +788,16 @@ export default function MarketPage() {
 
                 <div className="flex flex-col lg:flex-row gap-8">
                     {/* Left Column */}
-                    <div ref={leftColRef} className="flex-1 min-w-0 space-y-6 pb-8">
+                    <div ref={leftColRef} className="flex-1 min-w-0 space-y-6 pb-24 md:pb-8">
 
                         {/* ── Recurring market layout ───────────────────────── */}
                         {isRecurring && (
                             <RecurringMarketView
                                 market={market}
-                                ohlcData={ohlcData || []}
-                                isOhlcLoading={isOhlcLoading}
+                                cryptoPrice={cryptoPrice ?? undefined}
+                                priceHistory={priceHistory ?? undefined}
+                                liveWsPrice={binanceWsPrice}
+                                isPriceLoading={isCryptoPriceLoading || isPriceHistoryLoading}
                                 assetInfo={assetInfo}
                                 activeOutcome={activeOutcome}
                                 orderBookSide={orderBookSide}
