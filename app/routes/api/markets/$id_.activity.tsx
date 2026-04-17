@@ -1,5 +1,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 
+import { fetchWithRetry } from "~/utils/fetch-utils";
+
 const GAMMA_EVENTS = 'https://gamma-api.polymarket.com/events';
 const DATA_API = 'https://data-api.polymarket.com/trades';
 const HEADERS = { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' };
@@ -41,7 +43,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
     }
 
     try {
-        const res = await fetch(fetchUrl.toString(), { headers: HEADERS });
+        const res = await fetchWithRetry(fetchUrl.toString());
 
         if (!res.ok) {
             return Response.json([]);
@@ -59,13 +61,13 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 
 async function fetchConditionIds(marketId: string): Promise<string[]> {
     try {
-        const res = await fetch(`${GAMMA_EVENTS}/${marketId}`, { headers: HEADERS });
+        const res = await fetchWithRetry(`${GAMMA_EVENTS}/${marketId}`);
         if (res.ok) {
             const event = await res.json();
             const ids = (event.markets ?? []).map((m: any) => m.conditionId).filter(Boolean);
             if (ids.length > 0) return ids;
         }
-        const res2 = await fetch(`${GAMMA_EVENTS}?slug=${marketId}&limit=1`, { headers: HEADERS });
+        const res2 = await fetchWithRetry(`${GAMMA_EVENTS}?slug=${marketId}&limit=1`);
         if (res2.ok) {
             const arr = await res2.json();
             const event = Array.isArray(arr) ? arr[0] : arr;
