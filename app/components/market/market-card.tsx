@@ -8,6 +8,7 @@ import { useSparklineQuery } from '~/hooks/queries/history';
 import { formatNumber, cn, formatDate, truncateMiddle } from '~/utils/utils';
 import { TrendingUp, TrendingDown, Clock, Activity, BarChart3 } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, YAxis } from 'recharts';
+import { getMarketDisplayTitle } from '~/utils/market-utils';
 
 function formatProbability(p: number) {
     if (p > 0 && p < 0.01) return '<1%';
@@ -159,11 +160,13 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
 
     const probability = isDirectional ? (upOutcome?.price || 0) : (topOutcome?.price || 0.5);
 
+    const { main: displayTitle, sub: displaySub } = getMarketDisplayTitle(market);
+
     return (
         <motion.div
             whileHover={{ y: -4, scale: 1.01 }}
             className="h-full group cursor-pointer"
-            onClick={() => navigate(`/market/${market.id}`)}
+            onClick={() => navigate(`/event/${market.slug || market.id}`)}
         >
             <div className="h-full min-h-[300px] flex flex-col bg-[#16171d] border border-border/40 hover:border-surge-purple/40 rounded-3xl overflow-hidden transition-all duration-300 relative shadow-xl">
 
@@ -177,11 +180,11 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                         </div>
                     )}
                     <div className="flex-1 min-w-0">
-                        <h3 className="text-[15px] leading-snug line-clamp-2 text-foreground group-hover:text-white transition-colors">
-                            {market.title}
+                        <h3 className="text-[15px] leading-snug line-clamp-2 text-foreground group-hover:text-white transition-colors font-bold">
+                            {displayTitle}
                         </h3>
                         <span className="text-[11px] text-muted-foreground font-medium uppercase tracking-wider mt-1 block">
-                            {market.category || "General"}
+                            {displaySub || market.category || "General"}
                         </span>
                     </div>
 
@@ -204,7 +207,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         const upId = outcomesWithPrices.find(o => o.name.toLowerCase() === 'up')?.id;
-                                        navigate(`/market/${market.id}?outcomeId=${upId}&side=YES`);
+                                        navigate(`/event/${market.slug || market.id}?outcomeId=${upId}&side=YES`);
                                     }}
                                     className="flex-1 h-11 rounded-xl bg-surge-green/10 border border-surge-green/20 text-surge-green font-black flex items-center justify-center gap-2 hover:bg-surge-green/20 transition-all uppercase tracking-tighter"
                                 >
@@ -214,7 +217,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         const downId = outcomesWithPrices.find(o => o.name.toLowerCase() === 'down')?.id;
-                                        navigate(`/market/${market.id}?outcomeId=${downId}&side=NO`);
+                                        navigate(`/event/${market.slug || market.id}?outcomeId=${downId}&side=NO`);
                                     }}
                                     className="flex-1 h-11 rounded-xl bg-surge-red/10 border border-surge-red/20 text-surge-red font-black flex items-center justify-center gap-2 hover:bg-surge-red/20 transition-all uppercase tracking-tighter"
                                 >
@@ -239,7 +242,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                                 <button
                                                     onClick={(e) => {
                                                         e.stopPropagation();
-                                                        navigate(`/market/${market.id}?outcomeId=${outcome.id}&side=YES`);
+                                                        navigate(`/event/${market.slug || market.id}?outcomeId=${outcome.id}&side=YES`);
                                                     }}
                                                     className="bg-surge-green/10 text-surge-green px-2 py-0.5 rounded text-[10px] font-black border border-surge-green/10 hover:bg-surge-green/20"
                                                 >
@@ -248,7 +251,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                                 <button
                                                     onClick={(e) => {
                                                         e.stopPropagation();
-                                                        navigate(`/market/${market.id}?outcomeId=${outcome.id}&side=NO`);
+                                                        navigate(`/event/${market.slug || market.id}?outcomeId=${outcome.id}&side=NO`);
                                                     }}
                                                     className="bg-surge-red/10 text-surge-red px-2 py-0.5 rounded text-[10px] font-black border border-surge-red/10 hover:bg-surge-red/20"
                                                 >
@@ -285,7 +288,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                 <button
                                     onClick={(e) => {
                                         e.stopPropagation();
-                                        navigate(`/market/${market.id}?outcomeId=${topOutcome?.id}&side=YES`);
+                                        navigate(`/event/${market.slug || market.id}?outcomeId=${topOutcome?.id}&side=YES`);
                                     }}
                                     className="flex-1 h-11 rounded-xl bg-surge-green/10 border border-surge-green/20 text-surge-green font-black flex items-center justify-center hover:bg-surge-green/20 transition-all uppercase tracking-widest"
                                 >
@@ -294,7 +297,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                 <button
                                     onClick={(e) => {
                                         e.stopPropagation();
-                                        navigate(`/market/${market.id}?outcomeId=${topOutcome?.id}&side=NO`);
+                                        navigate(`/event/${market.slug || market.id}?outcomeId=${topOutcome?.id}&side=NO`);
                                     }}
                                     className="flex-1 h-11 rounded-xl bg-surge-red/10 border border-surge-red/20 text-surge-red font-black flex items-center justify-center hover:bg-surge-red/20 transition-all uppercase tracking-widest"
                                 >
@@ -329,7 +332,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                         key={o.id}
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            navigate(`/market/${market.id}?outcomeId=${o.id}&side=YES`);
+                                            navigate(`/event/${market.slug || market.id}?outcomeId=${o.id}&side=YES`);
                                         }}
                                         className={cn(
                                             "flex-1 h-11 rounded-xl border font-black text-[11px] uppercase tracking-tighter transition-all",
