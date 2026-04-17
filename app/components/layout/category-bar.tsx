@@ -128,6 +128,8 @@ export function CategoryBar() {
                                     key={cat.slug || 'all'}
                                     onClick={() => {
                                         setFilter('category', cat.slug || null);
+                                        setFilter('timeFilter', null);
+                                        setFilter('assetFilter', null);
                                         if (location.pathname !== '/') {
                                             navigate('/');
                                         }
