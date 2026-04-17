@@ -229,7 +229,7 @@ export function PortfolioTable({ activePositions, closedPositions }: PortfolioTa
                                                             Claim {formatCurrency(pos.size)}
                                                         </Button>
                                                     ) : (
-                                                        <Link to={`/market/${pos.conditionId}`}>
+                                                        <Link to={`/event/${pos.eventSlug || pos.conditionId}`}>
                                                             <Button variant="ghost" size="sm" className="bg-[#1a1c22] border border-white/[0.05] hover:bg-white/[0.08] text-[10px] font-black px-4 h-8 rounded-lg transition-all">
                                                                 Manage
                                                             </Button>
