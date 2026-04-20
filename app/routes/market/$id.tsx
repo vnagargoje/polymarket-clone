@@ -33,9 +33,6 @@ import { RelatedMarkets } from '~/components/market/related-markets';
 import { RecurringMarketView } from '~/components/market/recurring-market-view';
 import { useBinanceWsPrice } from '~/hooks/use-binance-ws-price';
 import { getMarkets } from '~/services/api/markets';
-import { ContinuousMarketHeader } from '~/components/market/continuous-market-header';
-import { fetchCurrentPrice } from '~/services/api/prices';
-import { getMarketDisplayTitle } from '~/utils/market-utils';
 
 function parseRecurringDurationFromTitle(title: string) {
     // Parse actual slot duration from time range: "5:30AM-5:35AM" → 5 min
@@ -245,13 +242,6 @@ export default function MarketPage() {
         // Match either "5 Minutes" style or "4:05AM-4:10AM" time-range style
         return /(\d+\s*min|1\s*day)/i.test(t) || /\d{1,2}:\d{2}(?:AM|PM)-\d{1,2}:\d{2}(?:AM|PM)/i.test(t);
     }, [market]);
-
-        // Detect continuous crypto market (non-recurring from Vaibhav's implementation)
-        const isContinuousCrypto = useMemo(() => {
-            if (isRecurring) return false;
-            return market?.tags?.some((t: any) => t.slug === 'crypto-prices') && 
-                   market?.tags?.some((t: any) => t.slug === 'up-or-down');
-        }, [market, isRecurring]);
 
     const recurringAssetSearch = useMemo(() => {
         if (!market) return '';
@@ -771,41 +761,6 @@ export default function MarketPage() {
         );
     }
 
-        // Dispatch to appropriate market view based on market type
-        // RecurringMarketView for up/down recurring crypto markets
-        // ContinuousMarketHeader for non-recurring crypto markets  
-        // Default page layout for other markets
-        if (isRecurring) {
-            return (
-                <RecurringMarketView
-                    market={market}
-                    cryptoPrice={cryptoPriceData}
-                    priceHistory={priceHistoryData}
-                    liveWsPrice={liveWsPrice}
-                    isPriceLoading={isPriceLoading}
-                    assetInfo={assetInfo}
-                    activeOutcome={activeOutcome}
-                    orderBookSide={orderBookSide}
-                    onOrderBookSideChange={setOrderBookSide}
-                    recurringTitle={cleanRecurringTitle(market.title)}
-                    windowStartMs={recurringWindow?.startMs}
-                    windowEndMs={recurringWindow?.endMs}
-                    slotNavItems={recurringSlotItems}
-                    onSelectSlot={(nextId) => navigate(`/market/${nextId}`)}
-                    onGoPrevSlot={handleRecurringSlotNav.bind(null, -1)}
-                    onGoNextSlot={handleRecurringSlotNav.bind(null, 1)}
-                    hasPrevSlot={selectedDurationIndex > 0}
-                    hasNextSlot={selectedDurationIndex < recurringSlotItems.length - 1}
-                    liveMarketId={liveMarketId}
-                />
-            );
-        }
-
-        if (isContinuousCrypto) {
-            // For continuous markets, use ContinuousMarketHeader if available
-            // Otherwise fall through to default layout
-            // TODO: Integrate ContinuousMarketHeader  
-        }
 
     return (
         <div className="bg-[#0d0e12]">

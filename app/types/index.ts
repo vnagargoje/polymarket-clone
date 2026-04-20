@@ -1,6 +1,5 @@
 export interface Market {
     id: string;
-    slug: string;
     eventId?: string; // Parent event ID for comments
     slug?: string;
     title: string;
@@ -9,7 +8,6 @@ export interface Market {
     volume: number;
     volume24h?: number;
     liquidity?: number;
-    startDate?: string; // ISO date string
     endDate: string; // ISO date string
     startDate?: string;
     eventStartTime?: string;
