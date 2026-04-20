@@ -34,12 +34,20 @@ export function useBinanceWsPrice(
             cleanup();
             return;
         }
+       const lastUpdateTime = useRef<number>(0);
+       const pendingPrice = useRef<number | null>(null);
+       const throttleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+       const THROTTLE_MS = 100; // Max 10 updates/second instead of per-tick
 
         const sym = symbol.toLowerCase();
 
         function connect() {
             cleanup();
 
+           if (throttleTimer.current) {
+               clearTimeout(throttleTimer.current);
+               throttleTimer.current = null;
+           }
             // Binance aggregate trade stream — one message per trade
             const ws = new WebSocket(
                 `wss://stream.binance.com:9443/ws/${sym}@aggTrade`,
@@ -47,6 +55,15 @@ export function useBinanceWsPrice(
             wsRef.current = ws;
 
             ws.onopen = () => {
+       // Throttled update function
+       const pushUpdate = useCallback(() => {
+           if (pendingPrice.current !== null) {
+               setPrice(pendingPrice.current);
+               lastUpdateTime.current = Date.now();
+               pendingPrice.current = null;
+           }
+           throttleTimer.current = null;
+       }, []);
                 reconnectAttempt.current = 0;
             };
 
@@ -74,7 +91,18 @@ export function useBinanceWsPrice(
                     10000,
                 ) + Math.random() * 250;
                 reconnectAttempt.current += 1;
-
+                           pendingPrice.current = parseFloat(data.p);
+                           const now = Date.now();
+                           const timeSinceLastUpdate = now - lastUpdateTime.current;
+                       
+                           // If enough time passed, push update immediately
+                           if (timeSinceLastUpdate >= THROTTLE_MS) {
+                               pushUpdate();
+                           } else if (!throttleTimer.current) {
+                               // Otherwise schedule a throttled update
+                               const delay = THROTTLE_MS - timeSinceLastUpdate;
+                               throttleTimer.current = setTimeout(pushUpdate, delay);
+                           }
                 reconnectTimer.current = setTimeout(connect, delay);
             };
         }
