@@ -5,6 +5,15 @@ export interface DisplayTitle {
     sub: string;
 }
 
+function getTagSlug(tag: unknown): string {
+    if (typeof tag === 'string') return tag;
+    if (tag && typeof tag === 'object' && 'slug' in tag) {
+        const slug = (tag as { slug?: unknown }).slug;
+        return typeof slug === 'string' ? slug : '';
+    }
+    return '';
+}
+
 /**
  * Splits a market title into a main title and a subtitle (e.g. for crypto markets)
  * matching Polymarket production UI.
@@ -12,7 +21,7 @@ export interface DisplayTitle {
 export function getMarketDisplayTitle(market?: Market): DisplayTitle {
     if (!market?.title) return { main: '', sub: '' };
 
-    const isDirectional = market.tags?.some((t: any) => t.slug === 'up-or-down') ||
+    const isDirectional = market.tags?.some((tag) => getTagSlug(tag) === 'up-or-down') ||
         market.title.toLowerCase().includes('up or down');
 
     if (isDirectional) {
@@ -21,13 +30,14 @@ export function getMarketDisplayTitle(market?: Market): DisplayTitle {
             const main = parts[0];
             const sub = parts[1];
 
-            const durationTag = market.tags?.find((t: any) =>
-                ['5M', '15M', '1H', '1D'].includes(t.slug.toUpperCase())
-            );
+            const durationTag = market.tags?.find((tag) => {
+                const slug = getTagSlug(tag);
+                return ['5M', '15M', '1H', '4H', '1D'].includes(slug.toUpperCase());
+            });
 
             let durationText = '';
             if (durationTag) {
-                const slug = durationTag.slug.toUpperCase();
+                const slug = getTagSlug(durationTag).toUpperCase();
                 if (slug === '5M') durationText = '5 Minutes';
                 else if (slug === '15M') durationText = '15 Minutes';
                 else if (slug === '1H') durationText = 'Hourly';

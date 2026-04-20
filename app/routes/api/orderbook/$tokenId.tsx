@@ -33,8 +33,8 @@ export async function loader({ params }: LoaderFunctionArgs) {
                     return Response.json({ bids: [], asks: [], error: "Forbidden (Geo-blocked)" }, { status: 200 });
                 }
                 if (res.status === 404) {
-                    // Don't spam terminal for markets that simply don't have an orderbook
-                    return Response.json({ bids: [], asks: [], error: "Orderbook not found" }, { status: 200 });
+                    // Contract already resolved or never existed — no point retrying
+                    return Response.json({ bids: [], asks: [], error: "Market resolved or not found" }, { status: 200 });
                 }
                 throw new Error(`CLOB API error: ${res.status}`);
             }

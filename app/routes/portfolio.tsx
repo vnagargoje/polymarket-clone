@@ -180,7 +180,7 @@ export default function PortfolioPage() {
                             <div className="w-1 h-1 rounded-full bg-border" />
                             <div className="flex items-center gap-1.5">
                                 <Calendar className="w-4 h-4 text-surge-blue" />
-                                Joined {profile?.createdAt ? new Date(profile.createdAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : 'Recently'}
+                                Joined {profile?.createdAt ? new Date(profile.createdAt).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', year: 'numeric' }) : 'Recently'}
                             </div>
                         </div>
                     </div>

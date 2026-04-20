@@ -1,12 +1,13 @@
 export interface Market {
     id: string;
-    slug: string;
     eventId?: string; // Parent event ID for comments
+    slug?: string;
     title: string;
     description: string;
     category: string;
     volume: number;
     volume24h?: number;
+    liquidity?: number;
     endDate: string; // ISO date string
     startDate?: string;
     eventStartTime?: string;
@@ -19,9 +20,14 @@ export interface Market {
     rules?: string;
     percentChange?: number;
     commentCount?: number;
-    liquidity?: number;
     traderCount?: number;
-    tags?: { label: string; slug: string }[];
+    tags?: Array<string | { label?: string; slug?: string } | undefined>;
+    isRecurring?: boolean;
+    acceptingOrders?: boolean;
+    seriesSlug?: string;
+    updatedAt?: string;
+    eventSlug?: string;
+    polymarketSymbol?: string;
 }
 
 export interface Outcome {
@@ -42,6 +48,7 @@ export interface MarketFilter {
     search?: string;
     sortBy?: 'volume' | 'endDate' | 'liquidity';
     sortDirection?: 'asc' | 'desc';
+    marketType?: 'recurring-live';
 }
 
 export interface Comment {

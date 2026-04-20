@@ -13,7 +13,7 @@ import {
     ComposedChart,
     ZAxis,
 } from 'recharts';
-import { format } from 'date-fns';
+import { formatET } from '~/utils/utils';
 import { UserCircle, ShoppingCart } from 'lucide-react';
 import type { OutcomeSeries } from './multi-outcome-chart';
 
@@ -73,7 +73,7 @@ export function UserActivityChart({ outcome, interval }: UserActivityChartProps)
                         type="number"
                         scale="time"
                         domain={['dataMin', 'dataMax']}
-                        tickFormatter={v => format(new Date(v), 'HH:mm')}
+                        tickFormatter={v => formatET(new Date(v), 'time24')}
                         stroke="#2D2D2D"
                         tick={{ fill: '#6e747e', fontSize: 10 }}
                         tickLine={false}
@@ -97,7 +97,7 @@ export function UserActivityChart({ outcome, interval }: UserActivityChartProps)
                         contentStyle={{ backgroundColor: '#1a1e23', border: '1px solid #2D2D2D', borderRadius: '8px' }}
                         itemStyle={{ color: '#fff', fontSize: '12px' }}
                         labelStyle={{ color: '#6e747e', fontSize: '10px', marginBottom: '4px' }}
-                        labelFormatter={v => format(new Date(v), 'MMM d, HH:mm')}
+                        labelFormatter={v => `${formatET(new Date(v), 'datetime24')} ET`}
                     />
 
                     {/* The main outcome path */}
