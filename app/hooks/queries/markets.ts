@@ -1,6 +1,6 @@
 import { createQuery } from 'react-query-kit';
 import { getMarket, getMarkets, getMarketOutcomes, getMarketHolders, getMarketPositions, getMarketActivity, getRelatedMarkets } from '~/services/api/markets';
-import { fetchOHLCData } from '~/services/api/prices';
+import { fetchOHLCData, fetchCryptoPrice, fetchCryptoPriceHistory } from '~/services/api/prices';
 
 export const useMarketsQuery = createQuery({
   queryKey: ['markets'],
@@ -23,11 +23,13 @@ interface OHLCParams {
   symbol: string;
   interval?: string;
   limit?: number;
+  startTimeMs?: number;
+  endTimeMs?: number;
 }
 
 export const useOHLCQuery = createQuery({
   queryKey: ['ohlc'],
-  fetcher: (params: OHLCParams) => fetchOHLCData(params.symbol, params.interval, params.limit),
+  fetcher: (params: OHLCParams) => fetchOHLCData(params.symbol, params.interval, params.limit, params.startTimeMs, params.endTimeMs),
 });
 
 export const useMarketHoldersQuery = createQuery({
@@ -53,4 +55,30 @@ export const useRelatedMarketsQuery = createQuery({
   queryKey: ['related-markets'],
   fetcher: (params: { id: string; eventId?: string }) => getRelatedMarkets(params),
   staleTime: 5000,
+});
+
+// ── Polymarket Oracle Price Hooks (Chainlink) ────────────────────────────
+
+interface CryptoPriceParams {
+  symbol: string;
+  eventStartTime: string;
+  variant?: string;
+}
+
+export const useCryptoPriceQuery = createQuery({
+  queryKey: ['crypto-price'],
+  fetcher: (params: CryptoPriceParams) =>
+    fetchCryptoPrice(params.symbol, params.eventStartTime, params.variant),
+});
+
+interface CryptoPriceHistoryParams {
+  symbol: string;
+  eventStartTime: string;
+  eventEndTime?: string;
+}
+
+export const useCryptoPriceHistoryQuery = createQuery({
+  queryKey: ['crypto-price-history'],
+  fetcher: (params: CryptoPriceHistoryParams) =>
+    fetchCryptoPriceHistory(params.symbol, params.eventStartTime, params.eventEndTime),
 });

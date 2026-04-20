@@ -22,4 +22,6 @@ export default [
     route("api/stats", "routes/api/stats.ts"),
     route("api/rpc", "routes/api/rpc.ts"),
     route("api/server-time", "routes/api/server-time.tsx"),
+    route("api/crypto/price", "routes/api/crypto/price.ts"),
+    route("api/crypto/history", "routes/api/crypto/history.ts"),
 ] satisfies RouteConfig;

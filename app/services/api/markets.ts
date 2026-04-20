@@ -1,22 +1,6 @@
 import api from './client';
 import { Market, Outcome, ApiResponse, Comment } from '~/types';
 
-/** Unified response from /api/markets that includes both cards and sidebar */
-export interface UnifiedMarketsResponse {
-    data: Market[];
-    meta: {
-        total: number;
-        hasMore: boolean;
-        page: number;
-        limit: number;
-    };
-    sidebar: {
-        timeFilters: any[];
-        topicFilters: any[];
-        totalCount: number;
-    };
-}
-
 export const getMarkets = async (params: {
     limit?: number;
     offset?: number;
@@ -24,10 +8,10 @@ export const getMarkets = async (params: {
     search?: string;
     sortBy?: string;
     liveCrypto?: boolean;
-    timeFilter?: string;
-    assetFilter?: string;
-}): Promise<UnifiedMarketsResponse> => {
-    const { data } = await api.get<UnifiedMarketsResponse>('/markets', { params });
+    marketType?: 'recurring-live';
+    full24h?: boolean;
+}) => {
+    const { data } = await api.get<ApiResponse<Market[]>>('/markets', { params });
     return data;
 };
 
@@ -91,17 +75,5 @@ export const getRelatedMarkets = async ({ id, eventId }: { id: string; eventId?:
     const params: Record<string, string> = {};
     if (eventId) params.eventId = eventId;
     const { data } = await api.get<any[]>(`/markets/${id}/related`, { params });
-    return data;
-};
-
-// DEPRECATED: sidebar-filters endpoint is no longer the primary source.
-// Sidebar data now comes embedded in the /markets response.
-// Keeping this for backward compatibility only.
-export const getSidebarFilters = async (params: { category?: string; search?: string }) => {
-    const { data } = await api.get<{
-        timeFilters: any[];
-        topicFilters: any[];
-        totalCount: number;
-    }>('/sidebar-filters', { params });
     return data;
 };
