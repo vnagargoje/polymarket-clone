@@ -141,8 +141,8 @@ function parseAssetLabel(title: string): string {
 }
 
 export default function MarketPage() {
-    const { id } = useParams<{ id: string }>();
-    const marketId = id as string;
+    const { id, slug } = useParams<{ id?: string; slug?: string }>();
+    const marketId = (slug || id) as string;
 
     const [searchParams] = useSearchParams();
     const urlOutcomeId = searchParams.get('outcomeId');
@@ -264,6 +264,28 @@ export default function MarketPage() {
         refetchInterval: 30000,
     });
 
+    const getRecurringMarketHref = React.useCallback((entry: { id?: string; slug?: string }) => {
+        const target = entry.slug || entry.id;
+        return target ? `/event/${target}` : null;
+    }, []);
+
+    const matchesRecurringEntry = React.useCallback((entry: { id?: string; eventId?: string; slug?: string }) => {
+        const candidates = [
+            entry.id,
+            entry.eventId,
+            entry.slug,
+            marketId,
+            market?.id,
+            market?.eventId,
+            market?.slug,
+        ]
+            .filter(Boolean)
+            .map((value) => String(value));
+
+        const entryKeys = new Set(candidates.slice(0, 3));
+        return candidates.slice(3).some((value) => entryKeys.has(value));
+    }, [market?.eventId, market?.id, market?.slug, marketId]);
+
     // Fetch ALL recurring markets (all assets) for the related markets sidebar
     const allRecurringQuery = useQuery({
         queryKey: ['recurring-market-all'],
@@ -309,7 +331,7 @@ export default function MarketPage() {
     }, [recurringPoolQuery.data?.data]);
 
     const selectedDurationMarkets = recurringDurationBuckets.get(selectedRecurringDuration) || [];
-    const selectedDurationIndex = selectedDurationMarkets.findIndex((entry) => String(entry.id) === String(marketId));
+    const selectedDurationIndex = selectedDurationMarkets.findIndex((entry) => matchesRecurringEntry(entry));
 
     const recurringSlotItems = useMemo(() => {
         if (!selectedDurationMarkets.length) return [];
@@ -330,15 +352,25 @@ export default function MarketPage() {
     }, [selectedDurationIndex, selectedDurationMarkets]);
 
     // Find the currently live market in this duration bucket (first one whose endDate hasn't passed)
-    const liveMarketId = useMemo(() => {
+    const liveMarket = useMemo(() => {
         const now = Date.now();
         for (const entry of selectedDurationMarkets) {
             if (new Date(entry.endDate).getTime() > now) {
-                return String(entry.id);
+                return entry;
             }
         }
         return null;
     }, [selectedDurationMarkets]);
+
+    const liveMarketHref = useMemo(() => {
+        if (!liveMarket) return null;
+        return getRecurringMarketHref(liveMarket);
+    }, [getRecurringMarketHref, liveMarket]);
+
+    const isCurrentLiveMarket = useMemo(() => {
+        if (!liveMarket) return false;
+        return matchesRecurringEntry(liveMarket);
+    }, [liveMarket, matchesRecurringEntry]);
 
     const recurringWindow = useMemo(() => {
         if (!market) return null;
@@ -438,16 +470,18 @@ export default function MarketPage() {
                 return Math.abs(aEnd - now) - Math.abs(bEnd - now);
             })[0];
 
-        if (target && String(target.id) !== String(marketId)) {
-            navigate(`/market/${target.id}`);
+        const href = target ? getRecurringMarketHref(target) : null;
+        if (target && href && !matchesRecurringEntry(target)) {
+            navigate(href);
         }
     };
 
     const goToRecurringSlotIndex = (nextIndex: number) => {
         if (nextIndex < 0 || nextIndex >= selectedDurationMarkets.length) return;
         const target = selectedDurationMarkets[nextIndex];
-        if (target && String(target.id) !== String(marketId)) {
-            navigate(`/market/${target.id}`);
+        const href = target ? getRecurringMarketHref(target) : null;
+        if (target && href && !matchesRecurringEntry(target)) {
+            navigate(href);
         }
     };
 
@@ -807,12 +841,19 @@ export default function MarketPage() {
                                 windowStartMs={recurringWindow?.startMs}
                                 windowEndMs={recurringWindow?.endMs}
                                 slotNavItems={recurringSlotItems}
-                                onSelectSlot={(nextMarketId) => navigate(`/market/${nextMarketId}`)}
+                                onSelectSlot={(nextMarketId) => {
+                                    const target = selectedDurationMarkets.find((entry) => String(entry.id) === String(nextMarketId));
+                                    const href = target ? getRecurringMarketHref(target) : null;
+                                    if (target && href && !matchesRecurringEntry(target)) {
+                                        navigate(href);
+                                    }
+                                }}
                                 onGoPrevSlot={() => goToRecurringSlotIndex(selectedDurationIndex - 1)}
                                 onGoNextSlot={() => goToRecurringSlotIndex(selectedDurationIndex + 1)}
                                 hasPrevSlot={selectedDurationIndex > 0}
                                 hasNextSlot={selectedDurationIndex >= 0 && selectedDurationIndex < selectedDurationMarkets.length - 1}
-                                liveMarketId={liveMarketId}
+                                liveMarketHref={liveMarketHref}
+                                showGoToLiveMarket={!isCurrentLiveMarket}
                             />
                         )}
 

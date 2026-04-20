@@ -32,7 +32,8 @@ interface RecurringMarketViewProps {
     onGoNextSlot?: () => void;
     hasPrevSlot?: boolean;
     hasNextSlot?: boolean;
-    liveMarketId?: string | null;
+    liveMarketHref?: string | null;
+    showGoToLiveMarket?: boolean;
 }
 
 export function RecurringMarketView({
@@ -54,7 +55,8 @@ export function RecurringMarketView({
     onGoNextSlot,
     hasPrevSlot = false,
     hasNextSlot = false,
-    liveMarketId,
+    liveMarketHref,
+    showGoToLiveMarket = false,
 }: RecurringMarketViewProps) {
 
     // Parse window duration from title time range (e.g. "5:30AM-5:35AM") then fallback to "N Minutes"
@@ -246,9 +248,9 @@ export function RecurringMarketView({
                     </div>
 
                     {/* LIVE badge / Go to live market */}
-                    {isExpired && liveMarketId && String(liveMarketId) !== String(market.id) ? (
+                    {isExpired && showGoToLiveMarket && liveMarketHref ? (
                         <Link
-                            to={`/market/${liveMarketId}`}
+                            to={liveMarketHref}
                             className="flex items-center gap-2 px-4 py-2 bg-[#ef4444]/10 border border-[#ef4444]/20 rounded-full flex-shrink-0 hover:bg-[#ef4444]/15 transition-colors group/live"
                         >
                             <span className="w-2 h-2 rounded-full bg-[#ef4444] block" />
@@ -529,9 +531,9 @@ function TimeSlotNavigator({
                 ref={scrollRef}
                 className="flex items-center gap-1 overflow-x-auto no-scrollbar px-4 py-3"
             >
-                {timeSlots.map((slot) => (
+                {timeSlots.map((slot, index) => (
                     <button
-                        key={slot.id}
+                        key={`${slot.id}-${slot.label}-${index}`}
                         ref={slot.isActive ? activeRef : undefined}
                         onClick={() => {
                             if (!canNavigateSlots) return;

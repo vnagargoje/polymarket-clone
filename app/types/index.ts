@@ -21,7 +21,7 @@ export interface Market {
     percentChange?: number;
     commentCount?: number;
     traderCount?: number;
-    tags?: { label: string; slug: string }[];
+    tags?: Array<string | { label?: string; slug?: string } | undefined>;
     isRecurring?: boolean;
     acceptingOrders?: boolean;
     seriesSlug?: string;
