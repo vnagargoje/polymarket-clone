@@ -113,7 +113,27 @@ export function RecurringMarketView({
     // Price To Beat = openPrice from Polymarket oracle (Chainlink) — authoritative
     // Current Price = Binance WebSocket (instant) → Polymarket closePrice (fallback)
     const priceToBeat = cryptoPrice?.openPrice ?? null;
-    const currentPrice = liveWsPrice ?? cryptoPrice?.closePrice ?? null;
+    const liveCurrentPrice = liveWsPrice ?? cryptoPrice?.closePrice ?? null;
+
+    // Phase 1 stability: the displayed current price / direction / delta update
+    // on a 250ms cadence so the number stops flickering when Binance emits
+    // dozens of trades per second. The raw `liveCurrentPrice` keeps feeding
+    // the chart-tick buffer at full cadence (see below). This matches
+    // Polymarket's own UI rhythm.
+    const CHART_FLUSH_MS = 250;
+    const liveCurrentPriceRef = useRef<number | null>(liveCurrentPrice);
+    liveCurrentPriceRef.current = liveCurrentPrice;
+    const [currentPrice, setCurrentPrice] = useState<number | null>(liveCurrentPrice);
+    useEffect(() => {
+        // Seed immediately from the first non-null value, then throttle updates.
+        setCurrentPrice((prev) => (prev === null ? liveCurrentPriceRef.current : prev));
+        const id = setInterval(() => {
+            const next = liveCurrentPriceRef.current;
+            setCurrentPrice((prev) => (prev === next ? prev : next));
+        }, CHART_FLUSH_MS);
+        return () => clearInterval(id);
+    }, []);
+
     const priceIsUp =
         currentPrice !== null && priceToBeat !== null && currentPrice > priceToBeat;
     const priceDelta =
@@ -124,37 +144,63 @@ export function RecurringMarketView({
     // ── Live WS tick buffer ────────────────────────────────────────────────
     // Accumulate WebSocket ticks over time so the chart shows dense
     // intra-minute motion (like Polymarket), not just historical minutely data.
-    // Reset whenever the window changes (new slot).
+    //
+    // Phase 1 stability: ticks are pushed into a ref synchronously (cheap) and
+    // the React state that drives the chart is only updated on a 250ms
+    // interval. That caps chart re-renders at ~4fps regardless of how many
+    // trades Binance sends, eliminating the price-number flicker while still
+    // feeling smooth to the eye (Polymarket's own chart updates at similar
+    // cadence). Reset whenever the window changes (new slot).
     const [wsTicks, setWsTicks] = useState<Array<{ time: number; price: number }>>([]);
+    const wsTicksRef = useRef<Array<{ time: number; price: number }>>([]);
     const lastTickRef = useRef<{ time: number; price: number } | null>(null);
+    const tickDirtyRef = useRef(false);
 
     // Reset buffer when the slot window changes
     useEffect(() => {
-        setWsTicks([]);
+        wsTicksRef.current = [];
         lastTickRef.current = null;
+        tickDirtyRef.current = false;
+        setWsTicks([]);
     }, [windowStartMs, windowEndMs]);
 
+    // Ingest every live price into the ref (sync, no render).
     useEffect(() => {
         if (liveWsPrice === null || liveWsPrice === undefined) return;
         const nowSec = Math.floor(Date.now() / 1000);
 
-        // Dedupe: skip if same price within the same second
         const last = lastTickRef.current;
         if (last && last.time === nowSec && last.price === liveWsPrice) return;
+
+        const startSec = windowStartMs ? Math.floor(windowStartMs / 1000) : 0;
+        const endSec = windowEndMs ? Math.floor(windowEndMs / 1000) : Infinity;
+        if (nowSec < startSec || nowSec > endSec) return;
 
         const tick = { time: nowSec, price: liveWsPrice };
         lastTickRef.current = tick;
 
-        setWsTicks((prev) => {
-            const startSec = windowStartMs ? Math.floor(windowStartMs / 1000) : 0;
-            const endSec = windowEndMs ? Math.floor(windowEndMs / 1000) : Infinity;
-            // Keep only ticks within the window, cap at 600 points for performance
-            const next = [...prev, tick]
-                .filter((t) => t.time >= startSec && t.time <= endSec);
-            if (next.length > 600) next.splice(0, next.length - 600);
-            return next;
-        });
+        // If a tick already exists for this second, replace it (keep last price
+        // per second). Otherwise append. Cap the buffer at 600 points.
+        const buf = wsTicksRef.current;
+        const tail = buf[buf.length - 1];
+        if (tail && tail.time === nowSec) {
+            tail.price = tick.price;
+        } else {
+            buf.push(tick);
+            if (buf.length > 600) buf.splice(0, buf.length - 600);
+        }
+        tickDirtyRef.current = true;
     }, [liveWsPrice, windowStartMs, windowEndMs]);
+
+    // Flush the ref buffer into React state at a fixed cadence.
+    useEffect(() => {
+        const id = setInterval(() => {
+            if (!tickDirtyRef.current) return;
+            tickDirtyRef.current = false;
+            setWsTicks(wsTicksRef.current.slice());
+        }, CHART_FLUSH_MS);
+        return () => clearInterval(id);
+    }, []);
 
     // Build final chart series: historical minutely points + buffered WS ticks.
     // WS ticks after the last historical point form the live tail.

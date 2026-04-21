@@ -25,6 +25,10 @@ async function fetchOrderBook(tokenId: string): Promise<OrderBookData> {
 export const useOrderBookQuery = createQuery({
   queryKey: ['orderbook'],
   fetcher: fetchOrderBook,
-  refetchInterval: 2000,
-  staleTime: 1000,
+  // Order books still update via the CLOB websocket book/price_change events
+  // for the subscribed asset. This REST poll is a safety net only — slow it
+  // down to reduce overlapping network traffic on the market page.
+  refetchInterval: 4000,
+  refetchIntervalInBackground: false,
+  staleTime: 2000,
 });

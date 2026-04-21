@@ -260,8 +260,9 @@ export default function MarketPage() {
             full24h: true,
         }),
         enabled: isRecurring && !!recurringAssetSearch,
-        staleTime: 30000,
-        refetchInterval: 30000,
+        staleTime: 60000,
+        refetchInterval: 60000,
+        refetchIntervalInBackground: false,
     });
 
     const getRecurringMarketHref = React.useCallback((entry: { id?: string; slug?: string }) => {
@@ -294,8 +295,9 @@ export default function MarketPage() {
             marketType: 'recurring-live',
         }),
         enabled: isRecurring,
-        staleTime: 30000,
-        refetchInterval: 30000,
+        staleTime: 60000,
+        refetchInterval: 60000,
+        refetchIntervalInBackground: false,
     });
 
     const currentRecurringDuration = useMemo(() => {
@@ -518,7 +520,11 @@ export default function MarketPage() {
     const { data: cryptoPrice, isLoading: isCryptoPriceLoading } = useCryptoPriceQuery({
         variables: { symbol: polymarketSymbol, eventStartTime: eventStartTimeISO, variant: polymarketVariant },
         enabled: isRecurring && !!polymarketSymbol && !!eventStartTimeISO,
-        refetchInterval: isRecurringLive ? 5_000 : undefined, // Real-time updates every 5s
+        // openPrice is Chainlink-locked at window start — it does NOT change
+        // during the window. closePrice is superseded by the Binance WS feed.
+        // So a slow reconciler is sufficient.
+        refetchInterval: isRecurringLive ? 15_000 : undefined,
+        refetchIntervalInBackground: false,
     });
 
     const { data: priceHistory, isLoading: isPriceHistoryLoading } = useCryptoPriceHistoryQuery({
@@ -528,7 +534,10 @@ export default function MarketPage() {
             eventEndTime: eventEndTimeISO || undefined,
         },
         enabled: isRecurring && !!polymarketSymbol && !!eventStartTimeISO,
-        refetchInterval: isRecurringLive ? 5_000 : undefined, // Real-time chart updates every 5s
+        // Historical minutely data — Binance WS fills the live tail, we only
+        // need the server history occasionally to reconcile older minutes.
+        refetchInterval: isRecurringLive ? 30_000 : undefined,
+        refetchIntervalInBackground: false,
     });
 
     // Binance OHLC — only for non-recurring candlestick/asset charts
