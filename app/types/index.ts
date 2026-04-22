@@ -79,6 +79,14 @@ export interface Profile {
     profileImage?: string;
 }
 
+export interface SidebarFilter {
+    label: string;
+    slug: string;
+    count: number;
+    image?: string;
+    children?: SidebarFilter[];
+}
+
 export interface ApiResponse<T> {
     data: T;
     meta?: {
@@ -86,6 +94,11 @@ export interface ApiResponse<T> {
         page: number;
         limit: number;
         hasMore?: boolean;
+    };
+    sidebar?: {
+        timeFilters: SidebarFilter[];
+        topicFilters: SidebarFilter[];
+        totalCount: number;
     };
 }
 
