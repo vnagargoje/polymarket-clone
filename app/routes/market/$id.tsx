@@ -22,6 +22,7 @@ import { useStore } from '~/stores/useStore';
 import { EnableTradingModal } from '~/components/Modals/EnableTradingModal';
 import { TermsModal } from '~/components/Modals/TermsModal';
 import { toast } from '~/hooks/use-toast';
+import { useTrading } from '~/hooks/use-trading';
 import { CommentSection } from '~/components/market/comment-section';
 import { ChartHeader, type ChartTab } from '~/components/market/chart-header';
 import { MarketHeaderV2 } from '~/components/market/market-header-v2';
@@ -138,6 +139,32 @@ function cleanRecurringTitle(title: string) {
 function parseAssetLabel(title: string): string {
     const match = title.match(/^(Bitcoin|Ethereum|Solana|XRP|Dogecoin|BNB|Hyperliquid|Cardano|SUI|HYPE)/i);
     return match ? match[1] : 'Unknown';
+}
+
+/**
+ * Convert an expiration-menu token (e.g. "5m", "1h", "1d", "end-of-day") into
+ * a positive number of seconds from now for the CLOB `expiration` field.
+ * Returns 0 for GTC (no expiration).
+ */
+function parseExpirationOption(opt: string): number {
+    if (!opt) return 0;
+    const match = opt.match(/^(\d+)\s*([smhd])$/i);
+    if (match) {
+        const n = parseInt(match[1], 10);
+        const unit = match[2].toLowerCase();
+        switch (unit) {
+            case 's': return n;
+            case 'm': return n * 60;
+            case 'h': return n * 3600;
+            case 'd': return n * 86400;
+        }
+    }
+    if (opt === 'end-of-day') {
+        const end = new Date();
+        end.setHours(23, 59, 59, 0);
+        return Math.max(0, Math.floor((end.getTime() - Date.now()) / 1000));
+    }
+    return 0;
 }
 
 export default function MarketPage() {
@@ -584,8 +611,35 @@ export default function MarketPage() {
 
     const { trading, optimisticPositions, applyOptimisticTrade } = useStore();
     const queryClient = useQueryClient();
+    const { placeOrder, isSubmitting } = useTrading();
 
-    const handleTradeClick = () => {
+    /**
+     * Resolve the CLOB tokenId for the chosen side.
+     *
+     * Binary markets with "Yes" / "No" outcomes: side=YES → Yes token, NO → No token.
+     * Recurring Up/Down markets: outcomes are "Up" (index 0) and "Down" (index 1);
+     * we fall back to positional mapping via market.clobTokenIds[0|1] when name
+     * lookup fails.
+     */
+    const resolveTokenId = (): string | null => {
+        const ids = market?.clobTokenIds || [];
+        if (side === 'YES') {
+            return (
+                yesOutcome?.clobTokenId ||
+                activeOutcome?.clobTokenId ||
+                ids[0] ||
+                null
+            );
+        }
+        return (
+            noOutcome?.clobTokenId ||
+            (activeOutcome as any)?.clobTokenIdNo ||
+            ids[1] ||
+            null
+        );
+    };
+
+    const handleTradeClick = async () => {
         if (!trading.isTermsAccepted) {
             setIsTermsModalOpen(true);
             return;
@@ -596,55 +650,95 @@ export default function MarketPage() {
             return;
         }
 
-        if (tradeType === 'SELL') {
-            if (sellStep === 'input') {
-                setSellStep('confirm');
-                return;
-            }
-            if (sellStep === 'confirm') {
-                // Optimistic sell
-                const sellShares = parseFloat(shares || '0');
-                if (sellShares > 0) {
-                    applyOptimisticTrade({
-                        marketId,
-                        outcome: side,
-                        shares: sellShares,
-                        price: parseFloat(limitPrice || '0') || displayPrice,
-                        type: 'SELL',
-                    });
-                }
-                setSellStep('success');
-                toast({
-                    title: "Position Sold!",
-                    description: `Successfully sold ${shares} ${side} shares.`,
-                });
-                return;
-            }
-        }
-
-        // Optimistic BUY
-        const buyShares = parseFloat(orderType === 'Market' ? (parseFloat(marketAmount || '0') / (displayPrice || 1)).toFixed(0) : (shares || '0'));
-        if (buyShares > 0) {
-            applyOptimisticTrade({
-                marketId,
-                outcome: side,
-                shares: buyShares,
-                price: orderType === 'Market' ? displayPrice : (parseFloat(limitPrice || '0') || displayPrice),
-                type: 'BUY',
-                title: market?.title,
-                conditionId: marketId,
-                endDate: market?.endDate,
-                icon: market?.image,
+        const tokenId = resolveTokenId();
+        if (!tokenId) {
+            toast({
+                title: 'Missing token id',
+                description: 'Could not resolve the CLOB tokenId for this market/side.',
+                variant: 'destructive',
             });
+            return;
         }
 
-        // Refetch positions from API in the background after 2s
-        setTimeout(() => queryClient.invalidateQueries({ queryKey: ['positions'] }), 2000);
+        // Compute order parameters from the panel state.
+        const parsedShares = parseFloat(shares || '0');
+        const parsedLimit = parseFloat(limitPrice || '0');
+        const parsedAmount = parseFloat(marketAmount || '0');
 
-        toast({
-            title: "Trade Submitted",
-            description: `Placing ${tradeType} ${side} order for ${orderType === 'Limit' ? shares : marketAmount} shares...`,
-        });
+        if (tradeType === 'BUY') {
+            if (orderType === 'Limit' && (!(parsedShares > 0) || !(parsedLimit > 0))) {
+                toast({ title: 'Enter shares and limit price', variant: 'destructive' });
+                return;
+            }
+            if (orderType === 'Market' && !(parsedAmount > 0)) {
+                toast({ title: 'Enter a USDC amount to spend', variant: 'destructive' });
+                return;
+            }
+        } else {
+            if (!(parsedShares > 0)) {
+                toast({ title: 'Enter shares to sell', variant: 'destructive' });
+                return;
+            }
+            if (orderType === 'Limit' && !(parsedLimit > 0)) {
+                toast({ title: 'Enter a limit price', variant: 'destructive' });
+                return;
+            }
+        }
+
+        try {
+            const result = await placeOrder({
+                tokenId,
+                side,
+                tradeType,
+                orderType,
+                shares: parsedShares,
+                limitPrice: parsedLimit,
+                marketAmount: parsedAmount,
+                negRisk: (market as any)?.negRisk || false,
+                tickSize: (market as any)?.orderPriceMinTickSize || '0.01',
+                expirationSeconds: isExpirationEnabled
+                    ? parseExpirationOption(expirationOption)
+                    : 0,
+            });
+
+            if (!result.success) {
+                // placeOrder already toasted the error; just bail.
+                return;
+            }
+
+            // Optimistic position update (only after CLOB accepted the order).
+            const filledShares = tradeType === 'BUY' && orderType === 'Market'
+                ? parsedAmount / (displayPrice || 1)
+                : parsedShares;
+            const fillPrice = orderType === 'Limit' ? parsedLimit : displayPrice;
+
+            if (filledShares > 0) {
+                applyOptimisticTrade({
+                    marketId,
+                    outcome: side,
+                    shares: filledShares,
+                    price: fillPrice,
+                    type: tradeType,
+                    title: market?.title,
+                    conditionId: marketId,
+                    endDate: market?.endDate,
+                    icon: market?.image,
+                });
+            }
+
+            // Refetch positions + orders shortly after so the server view catches up.
+            setTimeout(() => {
+                queryClient.invalidateQueries({ queryKey: ['positions'] });
+                queryClient.invalidateQueries({ queryKey: ['open-orders'] });
+            }, 2000);
+
+            // Reset the input state so the user can place another trade.
+            setShares('');
+            setMarketAmount('');
+            setSellStep('success');
+        } catch {
+            // useTrading already shows an error toast.
+        }
     };
 
     const handleResetTrade = () => {
@@ -1486,10 +1580,13 @@ export default function MarketPage() {
                                         <div className="pt-2 flex flex-col gap-3">
                                             <Button
                                                 onClick={handleTradeClick}
-                                                className="w-full h-[54px] bg-[#A855F7] hover:bg-[#9333EA] text-white text-[15px] font-bold rounded-xl shadow-[0_4px_20px_rgba(168,85,247,0.3)] flex items-center justify-center gap-2 group"
+                                                disabled={isSubmitting}
+                                                className="w-full h-[54px] bg-[#A855F7] hover:bg-[#9333EA] text-white text-[15px] font-bold rounded-xl shadow-[0_4px_20px_rgba(168,85,247,0.3)] flex items-center justify-center gap-2 group disabled:opacity-60 disabled:pointer-events-none"
                                             >
-                                                Confirm Sell
-                                                <motion.span animate={{ x: [0, 4, 0] }} transition={{ repeat: Infinity, duration: 1.5 }}>→</motion.span>
+                                                {isSubmitting ? 'Submitting…' : 'Confirm Sell'}
+                                                {!isSubmitting && (
+                                                    <motion.span animate={{ x: [0, 4, 0] }} transition={{ repeat: Infinity, duration: 1.5 }}>→</motion.span>
+                                                )}
                                             </Button>
                                             <p className="text-center text-[11px] text-[#71717A]">
                                                 By confirming you agree to SURGE's <a href="#" className="text-white/60 underline">Terms of Use</a>
@@ -2206,20 +2303,21 @@ export default function MarketPage() {
                                         <Button
                                             onClick={handleTradeClick}
                                             disabled={
-                                                tradeType === 'SELL' && (
+                                                isSubmitting ||
+                                                (tradeType === 'SELL' && (
                                                     !activePosition ||
                                                     parseFloat(shares || '0') <= 0 ||
                                                     parseFloat(shares || '0') > parseFloat(activePosition.size)
-                                                )
+                                                ))
                                             }
                                             className={cn(
-                                                "w-full h-[54px] text-[15px] font-bold rounded-xl transition-all hover:-translate-y-0.5 active:translate-y-0 shadow-lg",
+                                                "w-full h-[54px] text-[15px] font-bold rounded-xl transition-all hover:-translate-y-0.5 active:translate-y-0 shadow-lg disabled:opacity-60 disabled:pointer-events-none",
                                                 tradeType === 'BUY'
                                                     ? "bg-[#22C55E] hover:bg-[#16A34A] text-[#052E16] shadow-[#22C55E]/20"
                                                     : "bg-[#EF4444] hover:bg-[#DC2626] text-white shadow-[#EF4444]/20"
                                             )}
                                         >
-                                            {tradeType === 'BUY' ? (
+                                            {isSubmitting ? 'Submitting…' : tradeType === 'BUY' ? (
                                                 orderType === 'Market'
                                                     ? `Buy ${side} · $${marketAmount || '0'}`
                                                     : `Place Limit ${side} · $${(parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toFixed(2)}`

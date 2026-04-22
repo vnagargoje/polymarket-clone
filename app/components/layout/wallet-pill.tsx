@@ -6,12 +6,14 @@ import { Button } from '~/components/ui/button';
 import { Activity } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { polygon } from 'wagmi/chains';
+import { DepositModal } from '~/components/Modals/DepositModal';
 
 // USDC on Polygon
 const POLYGON_USDC = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
 
 export function WalletPill() {
     const [mounted, setMounted] = useState(false);
+    const [isDepositOpen, setIsDepositOpen] = useState(false);
     const { address } = useAccount();
 
     const { data: usdcBalance } = useBalance({
@@ -31,11 +33,13 @@ export function WalletPill() {
         : '0.00';
 
     return (
+        <>
         <ConnectButton.Custom>
             {({
                 account,
                 chain,
                 openConnectModal,
+                openChainModal,
                 mounted: rainbowMounted,
             }: any) => {
                 const ready = rainbowMounted;
@@ -76,9 +80,16 @@ export function WalletPill() {
                             </span>
                         </div>
 
-                        {/* Deposit Button */}
+                        {/* Deposit Button — opens our DepositModal (address, QR-less copy, USDC.e + MATIC balances) */}
                         <button
-                            onClick={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                if (chain?.unsupported && openChainModal) {
+                                    openChainModal();
+                                    return;
+                                }
+                                setIsDepositOpen(true);
+                            }}
                             className="bg-[#6d28d9] hover:bg-[#5b21b6] text-white rounded-xl h-[44px] px-6 font-bold text-[15px] transition-all shadow-lg shadow-purple-900/20 active:scale-[0.98]"
                         >
                             Deposit
@@ -87,5 +98,7 @@ export function WalletPill() {
                 );
             }}
         </ConnectButton.Custom>
+        <DepositModal isOpen={isDepositOpen} onClose={() => setIsDepositOpen(false)} />
+        </>
     );
 }
