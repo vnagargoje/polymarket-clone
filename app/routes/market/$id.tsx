@@ -19,6 +19,7 @@ import type { OutcomeSeries, ChartInterval } from '~/components/market/multi-out
 import { OrderBook } from '~/components/market/order-book';
 import { useRealTimePrices } from '~/hooks/use-real-time-prices';
 import { useStore } from '~/stores/useStore';
+import { useTrading } from '~/hooks/use-trading';
 import { EnableTradingModal } from '~/components/Modals/EnableTradingModal';
 import { TermsModal } from '~/components/Modals/TermsModal';
 import { toast } from '~/hooks/use-toast';
@@ -55,12 +56,16 @@ function parseRecurringDurationFromTitle(title: string) {
     const minMatch = lower.match(/(\d+)\s*min/);
     if (minMatch?.[1]) return Number(minMatch[1]);
     if (/1\s*day|24\s*hour/.test(lower)) return 1440;
+    if (/4\s*hour/.test(lower)) return 240;
+    if (/hourly|1\s*hour/.test(lower)) return 60;
     return 5;
 }
 
 function normaliseDurationBucket(minutes: number): number {
     if (minutes <= 7) return 5;
     if (minutes <= 30) return 15;
+    if (minutes <= 90) return 60;
+    if (minutes <= 300) return 240;
     return 1440;
 }
 
@@ -77,17 +82,9 @@ function resolveWindowBounds(startDate: string | undefined, endDate: string | un
     const startMs = startDate ? new Date(startDate).getTime() : NaN;
     const endMs = endDate ? new Date(endDate).getTime() : NaN;
 
-    if (Number.isFinite(startMs) && Number.isFinite(endMs)) {
-        const mins = Math.round((endMs - startMs) / 60000);
-        if (mins > 0 && mins <= 90) {
-            return { startMs, endMs };
-        }
-        if (mins > 90) {
-            return {
-                startMs,
-                endMs: startMs + fallbackMinutes * 60 * 1000,
-            };
-        }
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+        // Trust API dates directly — they are the authoritative slot bounds
+        return { startMs, endMs };
     }
 
     if (Number.isFinite(startMs)) {
@@ -128,6 +125,8 @@ function cleanRecurringTitle(title: string) {
         const diff = e - s;
         if (diff <= 7) return `${base} - 5 Minutes`;
         if (diff <= 30) return `${base} - 15 Minutes`;
+        if (diff <= 90) return `${base} - 1 Hour`;
+        if (diff <= 300) return `${base} - 4 Hours`;
         return `${base} - 1 Day`;
     }
     // Fallback: check if "N Minutes" or "1 Day" already present
@@ -239,8 +238,8 @@ export default function MarketPage() {
         const t = market.title || '';
         const isUpDown = /up\s+or\s+down/i.test(t);
         if (!isUpDown) return false;
-        // Match either "5 Minutes" style or "4:05AM-4:10AM" time-range style
-        return /(\d+\s*min|1\s*day)/i.test(t) || /\d{1,2}:\d{2}(?:AM|PM)-\d{1,2}:\d{2}(?:AM|PM)/i.test(t);
+        // Match "5 Minutes", "1 Day", "Hourly", "4:05AM-4:10AM", or "7AM ET" style
+        return /(\d+\s*min|1\s*day|hourly|\d+\s*hour)/i.test(t) || /\d{1,2}:\d{2}(?:AM|PM)-\d{1,2}:\d{2}(?:AM|PM)/i.test(t) || /\d{1,2}(?:AM|PM)\s*ET/i.test(t);
     }, [market]);
 
     const recurringAssetSearch = useMemo(() => {
@@ -411,6 +410,26 @@ export default function MarketPage() {
             return { startMs, endMs };
         }
 
+        // Try single-time pattern: "Hourly April 23, 7AM ET" → endMs = that time, startMs = endMs - 1h
+        const singleTimeMatch = market.title.match(
+            /(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(\d{1,2})(AM|PM)\s*ET/i
+        );
+        if (singleTimeMatch) {
+            const monthNames = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+            const month = monthNames.indexOf(singleTimeMatch[1].toLowerCase());
+            const dayOfMonth = parseInt(singleTimeMatch[2]);
+            let hour = parseInt(singleTimeMatch[3]);
+            const ampm = singleTimeMatch[4].toUpperCase();
+            if (ampm === 'PM' && hour !== 12) hour += 12;
+            if (ampm === 'AM' && hour === 12) hour = 0;
+            const ref = new Date(market.endDate || market.startDate || Date.now());
+            const year = ref.getUTCFullYear();
+            const offsetHours = 4; // EDT
+            const startMs = Date.UTC(year, month, dayOfMonth, hour + offsetHours, 0);
+            const titleDuration = parseRecurringDurationFromTitle(market.title);
+            return { startMs, endMs: startMs + titleDuration * 60 * 1000 };
+        }
+
         // Fallback: derive from endDate + duration
         const titleDuration = parseRecurringDurationFromTitle(market.title);
         return resolveWindowBounds(market.startDate, market.endDate, titleDuration);
@@ -486,12 +505,18 @@ export default function MarketPage() {
     };
 
     // ── Polymarket Oracle Prices (Chainlink) for recurring markets ──────────
-    const isRecurringLive = isRecurring && recurringWindow && recurringWindow.endMs > Date.now();
+    // Use API active flag as primary. Fall back to window check if active is undefined.
+    const isRecurringLive = isRecurring && (
+        market?.active === true ||
+        (market?.active === undefined && recurringWindow && recurringWindow.endMs > Date.now())
+    );
 
     const eventStartTimeISO = useMemo(() => {
+        // Use API-provided eventStartTime if available — it's the authoritative slot start
+        if (market?.eventStartTime) return market.eventStartTime;
         if (!recurringWindow?.startMs) return '';
         return new Date(recurringWindow.startMs).toISOString();
-    }, [recurringWindow?.startMs]);
+    }, [market?.eventStartTime, recurringWindow?.startMs]);
 
     const eventEndTimeISO = useMemo(() => {
         if (!recurringWindow?.endMs) return '';
@@ -574,68 +599,129 @@ export default function MarketPage() {
     const livePrices = useRealTimePrices(market?.clobTokenIds || []);
 
     const { trading, optimisticPositions, applyOptimisticTrade } = useStore();
+    const { placeOrder, isSubmitting } = useTrading();
     const queryClient = useQueryClient();
 
-    const handleTradeClick = () => {
+    const handleTradeClick = async () => {
+        // Gate 1: Wallet must be connected
+        if (!address) {
+            toast({
+                title: 'Wallet Required',
+                description: 'Please connect your wallet to trade.',
+                variant: 'destructive',
+            });
+            return;
+        }
+
+        // Gate 2: Terms must be accepted
         if (!trading.isTermsAccepted) {
             setIsTermsModalOpen(true);
             return;
         }
 
+        // Gate 3: Trading must be enabled (proxy + API keys + token approval)
         if (!trading.isProxyDeployed || !trading.isApiEnabled || !trading.isTokensApproved) {
             setIsEnableTradingModalOpen(true);
             return;
         }
 
+        // ── SELL flow ─────────────────────────────────────────────────────────
         if (tradeType === 'SELL') {
             if (sellStep === 'input') {
                 setSellStep('confirm');
                 return;
             }
             if (sellStep === 'confirm') {
-                // Optimistic sell
                 const sellShares = parseFloat(shares || '0');
-                if (sellShares > 0) {
-                    applyOptimisticTrade({
-                        marketId,
-                        outcome: side,
+                const tokenId = activeOutcome?.clobTokenId;
+
+                if (!sellShares || !tokenId) return;
+
+                try {
+                    const result = await placeOrder({
+                        tokenId,
+                        side,
+                        tradeType: 'SELL',
+                        orderType,
                         shares: sellShares,
-                        price: parseFloat(limitPrice || '0') || displayPrice,
-                        type: 'SELL',
+                        limitPrice: parseFloat(limitPrice || '0') || displayPrice,
+                        negRisk: !isBinaryMain,
+                        expirationSeconds: isExpirationEnabled ? (
+                            expirationOption === '5m' ? 300 :
+                            expirationOption === '1h' ? 3600 :
+                            expirationOption === '1d' ? 86400 : 0
+                        ) : 0,
                     });
+
+                    if (result.success) {
+                        applyOptimisticTrade({
+                            marketId,
+                            outcome: side,
+                            shares: sellShares,
+                            price: parseFloat(limitPrice || '0') || displayPrice,
+                            type: 'SELL',
+                        });
+                        setSellStep('success');
+                        setTimeout(() => queryClient.invalidateQueries({ queryKey: ['positions'] }), 3000);
+                    }
+                } catch {
+                    // Error toast is already shown by useTrading
                 }
-                setSellStep('success');
-                toast({
-                    title: "Position Sold!",
-                    description: `Successfully sold ${shares} ${side} shares.`,
-                });
                 return;
             }
         }
 
-        // Optimistic BUY
-        const buyShares = parseFloat(orderType === 'Market' ? (parseFloat(marketAmount || '0') / (displayPrice || 1)).toFixed(0) : (shares || '0'));
-        if (buyShares > 0) {
-            applyOptimisticTrade({
-                marketId,
-                outcome: side,
-                shares: buyShares,
-                price: orderType === 'Market' ? displayPrice : (parseFloat(limitPrice || '0') || displayPrice),
-                type: 'BUY',
-                title: market?.title,
-                conditionId: marketId,
-                endDate: market?.endDate,
-                icon: market?.image,
-            });
+        // ── BUY flow ──────────────────────────────────────────────────────────
+        const tokenId = activeOutcome?.clobTokenId;
+        if (!tokenId) {
+            toast({ title: 'No token', description: 'Could not determine market token ID.', variant: 'destructive' });
+            return;
         }
 
-        // Refetch positions from API in the background after 2s
-        setTimeout(() => queryClient.invalidateQueries({ queryKey: ['positions'] }), 2000);
+        const buyShares = orderType === 'Market'
+            ? parseFloat((parseFloat(marketAmount || '0') / (displayPrice || 1)).toFixed(0))
+            : parseFloat(shares || '0');
 
-        toast({
-            title: "Trade Submitted",
-            description: `Placing ${tradeType} ${side} order for ${orderType === 'Limit' ? shares : marketAmount} shares...`,
-        });
+        if (!buyShares || buyShares <= 0) {
+            toast({ title: 'Invalid amount', description: 'Please enter a valid number of shares.', variant: 'destructive' });
+            return;
+        }
+
+        try {
+            const result = await placeOrder({
+                tokenId,
+                side,
+                tradeType: 'BUY',
+                orderType,
+                shares: orderType === 'Limit' ? buyShares : undefined,
+                limitPrice: orderType === 'Limit' ? (parseFloat(limitPrice || '0') || displayPrice) : undefined,
+                marketAmount: orderType === 'Market' ? parseFloat(marketAmount || '0') : undefined,
+                negRisk: !isBinaryMain,
+                expirationSeconds: isExpirationEnabled ? (
+                    expirationOption === '5m' ? 300 :
+                    expirationOption === '1h' ? 3600 :
+                    expirationOption === '1d' ? 86400 : 0
+                ) : 0,
+            });
+
+            if (result.success) {
+                applyOptimisticTrade({
+                    marketId,
+                    outcome: side,
+                    shares: buyShares,
+                    price: orderType === 'Market' ? displayPrice : (parseFloat(limitPrice || '0') || displayPrice),
+                    type: 'BUY',
+                    title: market?.title,
+                    conditionId: marketId,
+                    endDate: market?.endDate,
+                    icon: market?.image,
+                });
+                // Refetch positions from API in the background after 3s
+                setTimeout(() => queryClient.invalidateQueries({ queryKey: ['positions'] }), 3000);
+            }
+        } catch {
+            // Error toast is already shown by useTrading
+        }
     };
 
     const handleResetTrade = () => {
@@ -1477,10 +1563,11 @@ export default function MarketPage() {
                                         <div className="pt-2 flex flex-col gap-3">
                                             <Button
                                                 onClick={handleTradeClick}
+                                                disabled={isSubmitting}
                                                 className="w-full h-[54px] bg-[#A855F7] hover:bg-[#9333EA] text-white text-[15px] font-bold rounded-xl shadow-[0_4px_20px_rgba(168,85,247,0.3)] flex items-center justify-center gap-2 group"
                                             >
-                                                Confirm Sell
-                                                <motion.span animate={{ x: [0, 4, 0] }} transition={{ repeat: Infinity, duration: 1.5 }}>→</motion.span>
+                                                {isSubmitting ? 'Signing...' : 'Confirm Sell'}
+                                                {!isSubmitting && <motion.span animate={{ x: [0, 4, 0] }} transition={{ repeat: Infinity, duration: 1.5 }}>→</motion.span>}
                                             </Button>
                                             <p className="text-center text-[11px] text-[#71717A]">
                                                 By confirming you agree to SURGE's <a href="#" className="text-white/60 underline">Terms of Use</a>
@@ -2197,11 +2284,12 @@ export default function MarketPage() {
                                         <Button
                                             onClick={handleTradeClick}
                                             disabled={
-                                                tradeType === 'SELL' && (
+                                                isSubmitting ||
+                                                (tradeType === 'SELL' && (
                                                     !activePosition ||
                                                     parseFloat(shares || '0') <= 0 ||
                                                     parseFloat(shares || '0') > parseFloat(activePosition.size)
-                                                )
+                                                ))
                                             }
                                             className={cn(
                                                 "w-full h-[54px] text-[15px] font-bold rounded-xl transition-all hover:-translate-y-0.5 active:translate-y-0 shadow-lg",
@@ -2210,7 +2298,7 @@ export default function MarketPage() {
                                                     : "bg-[#EF4444] hover:bg-[#DC2626] text-white shadow-[#EF4444]/20"
                                             )}
                                         >
-                                            {tradeType === 'BUY' ? (
+                                            {isSubmitting ? 'Signing...' : tradeType === 'BUY' ? (
                                                 orderType === 'Market'
                                                     ? `Buy ${side} · $${marketAmount || '0'}`
                                                     : `Place Limit ${side} · $${(parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toFixed(2)}`
@@ -2261,8 +2349,10 @@ export default function MarketPage() {
                                 {[
                                     { label: '5 Min', value: 5 },
                                     { label: '15 Min', value: 15 },
+                                    { label: '1 Hour', value: 60 },
+                                    { label: '4 Hours', value: 240 },
                                     { label: '1 Day', value: 1440 },
-                                ].map((dur) => (
+                                ].filter(d => recurringDurationBuckets.has(d.value)).map((dur) => (
                                     <button
                                         key={dur.value}
                                         onClick={() => handleRecurringDurationSelect(dur.value)}
