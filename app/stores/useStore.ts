@@ -20,10 +20,11 @@ interface AppState {
         sortBy: 'volume' | 'endDate' | 'liquidity' | null;
         timeFilter: string | null;
         assetFilter: string | null;
+        topFilter: string | null;
     };
-    user: {
-        email: string | null;
-    };
+    /** Currently connected wallet address (synced from wagmi via useWalletSync) */
+    walletAddress: string | null;
+    setWalletAddress: (address: string | null) => void;
     trading: {
         isProxyDeployed: boolean;
         isApiEnabled: boolean;
@@ -35,6 +36,7 @@ interface AppState {
             passphrase: string;
         } | null;
         isTermsAccepted: boolean;
+        /** Live USDC balance in dollars — synced from chain via useWalletSync */
         balance: number;
     };
     optimisticPositions: OptimisticPosition[];
@@ -44,8 +46,6 @@ interface AppState {
     addRecentSearch: (item: any) => void;
     removeRecentSearch: (id: string) => void;
     setFilter: (key: keyof AppState['filter'], value: string | null) => void;
-    login: (email: string) => void;
-    logout: () => void;
     resetFilters: () => void;
     isSidebarOpen: boolean;
     toggleSidebar: () => void;
@@ -63,10 +63,10 @@ export const useStore = create<AppState>()(
                 sortBy: 'volume',
                 timeFilter: null,
                 assetFilter: null,
+                topFilter: null,
             },
-            user: {
-                email: null,
-            },
+            walletAddress: null,
+            setWalletAddress: (address) => set({ walletAddress: address }),
             trading: {
                 isProxyDeployed: false,
                 isApiEnabled: false,
@@ -137,11 +137,9 @@ export const useStore = create<AppState>()(
                 set((state) => ({
                     filter: { ...state.filter, [key]: value },
                 })),
-            login: (email) => set({ user: { email } }),
-            logout: () => set({ user: { email: null } }),
             resetFilters: () =>
                 set({
-                    filter: { category: null, search: '', sortBy: 'volume', timeFilter: null, assetFilter: null },
+                    filter: { category: null, search: '', sortBy: 'volume', timeFilter: null, assetFilter: null, topFilter: null },
                 }),
             isSidebarOpen: false,
             toggleSidebar: () => set((state) => ({ isSidebarOpen: !state.isSidebarOpen })),
@@ -171,7 +169,7 @@ export const useStore = create<AppState>()(
             partialize: (state) => ({
                 trading: state.trading,
                 recentSearches: state.recentSearches
-            }), // Persist trading and search history
+            }), // Persist trading state and search history; walletAddress is re-synced on mount
         }
     )
 );
