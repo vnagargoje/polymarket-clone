@@ -4,25 +4,40 @@ import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { useSearchParams } from 'react-router';
 import { PortfolioStats } from '~/components/portfolio/portfolio-stats';
 import { PortfolioTable } from '~/components/portfolio/portfolio-table';
-import { getPublicProfile, getPositions, getClosedPositions, truncateMiddle, cn, formatCurrency, formatDate } from '~/utils/utils';
+import { getPublicProfile, getPositions, getClosedPositions, getUserTrades, truncateMiddle, cn, formatCurrency, formatDate, type UserTrade } from '~/utils/utils';
 import { Button } from '~/components/ui/button';
 import { Wallet, ShieldCheck, Calendar, ExternalLink, Loader2, Search } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { useTradingWallet } from '~/hooks/use-trading-wallet';
+import { useClaimRewards } from '~/hooks/use-claim-rewards';
+import { useToast } from '~/hooks/use-toast';
 
 export default function PortfolioPage() {
     const { address: connectedAddress, isConnected } = useAccount();
+    const { walletAddress: tradingWalletAddress } = useTradingWallet();
     const [searchParams, setSearchParams] = useSearchParams();
     const { openConnectModal } = useConnectModal();
-    
-    // Use address from URL if present, otherwise use connected wallet
-    const address = searchParams.get('address') || connectedAddress;
-    const isOwnProfile = !!connectedAddress && address === connectedAddress;
+
+    // Address resolution:
+    //   1. ?address=… in the URL always wins (used to view someone else's profile)
+    //   2. Otherwise use the user's trading wallet — which is the Polymarket
+    //      proxy (Gnosis Safe) when signatureType=2. All positions / trades on
+    //      data-api are keyed by this proxy address, NOT the EOA.
+    //   3. Fall back to the connected EOA if no proxy is set yet.
+    const address = searchParams.get('address') || tradingWalletAddress || connectedAddress;
+    const isOwnProfile = !!connectedAddress && (
+        address === connectedAddress || address === tradingWalletAddress
+    );
 
     const [loading, setLoading] = useState(true);
     const [profile, setProfile] = useState<any>(null);
     const [activePositions, setActivePositions] = useState<any[]>([]);
     const [closedPositions, setClosedPositions] = useState<any[]>([]);
+    const [trades, setTrades] = useState<UserTrade[]>([]);
     const [searchInput, setSearchInput] = useState('');
+
+    const { claim, isClaiming } = useClaimRewards();
+    const { toast } = useToast();
 
     useEffect(() => {
         async function fetchData() {
@@ -33,15 +48,17 @@ export default function PortfolioPage() {
 
             setLoading(true);
             try {
-                const [prof, active, closed] = await Promise.all([
+                const [prof, active, closed, userTrades] = await Promise.all([
                     getPublicProfile(address),
                     getPositions(address),
-                    getClosedPositions(address)
+                    getClosedPositions(address),
+                    getUserTrades(address, { limit: 200 }),
                 ]);
 
                 setProfile(prof);
                 setActivePositions(active || []);
                 setClosedPositions(closed || []);
+                setTrades(userTrades || []);
             } catch (error) {
                 console.error("Error fetching portfolio data:", error);
             } finally {
@@ -133,6 +150,41 @@ export default function PortfolioPage() {
     // Check for redeemable rewards
     const redeemableValue = activePositions.filter(p => p.redeemable).reduce((acc, p) => acc + Number(p.size), 0);
     const hasRewards = redeemableValue > 0;
+    const redeemablePositions = activePositions.filter(p => p.redeemable).map(p => ({
+        conditionId: p.conditionId,
+        outcomeIndex: Number(p.outcomeIndex) || 0,
+        size: Number(p.size) || 0,
+        negativeRisk: !!p.negativeRisk,
+    }));
+
+    const handleClaim = async () => {
+        if (!hasRewards || isClaiming) return;
+        try {
+            const hash = await claim(redeemablePositions);
+            toast({
+                title: 'Rewards claimed',
+                description: hash
+                    ? `Tx submitted: ${hash.slice(0, 10)}…${hash.slice(-6)}`
+                    : 'Redemption complete',
+            });
+            // Reload positions so the Claim button state reflects redemption.
+            if (address) {
+                const [active, closed] = await Promise.all([
+                    getPositions(address),
+                    getClosedPositions(address),
+                ]);
+                setActivePositions(active || []);
+                setClosedPositions(closed || []);
+            }
+        } catch (e: unknown) {
+            const msg = e instanceof Error ? e.message : String(e);
+            toast({
+                title: 'Claim failed',
+                description: msg.length > 140 ? msg.slice(0, 140) + '…' : msg,
+                variant: 'destructive',
+            });
+        }
+    };
 
     return (
         <div className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8">
@@ -193,13 +245,16 @@ export default function PortfolioPage() {
                                 Edit Profile
                             </Button>
                             <Button 
-                                disabled={!hasRewards}
+                                disabled={!hasRewards || isClaiming}
+                                onClick={handleClaim}
                                 className={cn(
                                     "flex-1 md:flex-none rounded-xl font-bold h-11 px-8 transition-all active:scale-95",
                                     hasRewards ? "bg-surge-purple hover:bg-surge-purple/90 text-white shadow-lg shadow-surge-purple/20" : "bg-muted/20 text-muted-foreground border border-border/50"
                                 )}
                             >
-                                {hasRewards ? `Claim ${formatCurrency(redeemableValue)}` : 'No Rewards'}
+                                {isClaiming ? (
+                                    <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Claiming…</span>
+                                ) : hasRewards ? `Claim ${formatCurrency(redeemableValue)}` : 'No Rewards'}
                             </Button>
                         </>
                     ) : (
@@ -237,6 +292,7 @@ export default function PortfolioPage() {
                 <PortfolioTable 
                     activePositions={activePositions}
                     closedPositions={closedPositions}
+                    trades={trades}
                 />
             </section>
         </div>

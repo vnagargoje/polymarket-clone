@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { cn } from '~/utils/utils';
 import { ArrowUp, ArrowDown } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { useMarketActivityQuery } from '~/hooks/queries/markets';
 import { useParams } from 'react-router';
+import { getUserTrades, type UserTrade } from '~/utils/utils';
+import { useTradingWallet } from '~/hooks/use-trading-wallet';
 
 interface ActivityItem {
     id: string;
@@ -18,6 +20,7 @@ interface ActivityItem {
     usdcSize: number;
     outcome: string;
     candidate?: string;
+    isSelf?: boolean;
 }
 
 function ActivitySkeleton() {
@@ -69,6 +72,68 @@ export function MarketActivity({
         variables: { id: marketId!, eventId, conditionId, limit: 50, offset: 0 },
         enabled: !!marketId,
     });
+
+    // ── Merge in the connected user's own trades for this market ──
+    // The shared /trades feed can lag a few seconds behind the CLOB, so we
+    // fetch /api/trades?user=&market= separately and splice results into the
+    // live activity so users always see their own order appear immediately.
+    // IMPORTANT: data-api keys trades by the Polymarket proxy wallet (Gnosis
+    // Safe for sigType=2), NOT the EOA — use the trading wallet helper.
+    const { walletAddress: address } = useTradingWallet();
+    const [selfTrades, setSelfTrades] = useState<UserTrade[]>([]);
+    useEffect(() => {
+        if (!address || !conditionId) {
+            setSelfTrades([]);
+            return;
+        }
+        let cancelled = false;
+        let timer: ReturnType<typeof setInterval> | null = null;
+
+        const run = async () => {
+            // conditionId can be a comma-separated list for multi-market events.
+            // Fire one fetch per condition and flatten.
+            const ids = conditionId.split(',').map(s => s.trim()).filter(Boolean);
+            const batches = await Promise.all(
+                ids.map(cid => getUserTrades(address, { conditionId: cid, limit: 50 })),
+            );
+            if (cancelled) return;
+            const flat = batches.flat();
+            // Dedupe by id in case the same trade appears in multiple batches.
+            const seen = new Set<string>();
+            const unique: UserTrade[] = [];
+            for (const t of flat) {
+                if (seen.has(t.id)) continue;
+                seen.add(t.id);
+                unique.push(t);
+            }
+            setSelfTrades(unique);
+        };
+
+        run();
+        timer = setInterval(run, 15_000);
+        return () => {
+            cancelled = true;
+            if (timer) clearInterval(timer);
+        };
+    }, [address, conditionId]);
+
+    const selfActivityItems: ActivityItem[] = useMemo(
+        () => selfTrades.map(t => ({
+            id: t.id,
+            timestamp: t.timestamp,
+            userAddress: address || '',
+            userName: 'You',
+            profileImage: undefined,
+            type: 'TRADE',
+            side: t.side,
+            size: t.size,
+            price: t.price,
+            usdcSize: t.usdcSize,
+            outcome: t.outcome,
+            isSelf: true,
+        })),
+        [selfTrades, address],
+    );
 
     // Handle initial and live updates (Only prepend if user is at the top)
     useEffect(() => {
@@ -158,7 +223,17 @@ export function MarketActivity({
         }
     };
 
-    const filtered = allActivity.filter(a => filter === 'all' || a.side === filter);
+    const filtered = useMemo(() => {
+        // Merge own trades on top of the shared feed and dedupe by id/tx.
+        const byId = new Map<string, ActivityItem>();
+        for (const item of allActivity) byId.set(item.id, item);
+        for (const self of selfActivityItems) {
+            // Prefer the self record (it has isSelf=true) if ids collide.
+            byId.set(self.id, self);
+        }
+        const merged = Array.from(byId.values()).sort((a, b) => b.timestamp - a.timestamp);
+        return merged.filter(a => filter === 'all' || a.side === filter);
+    }, [allActivity, selfActivityItems, filter]);
 
     return (
         <div className="space-y-6">
@@ -198,7 +273,10 @@ export function MarketActivity({
                 ) : (
                     <>
                         {filtered.map((item) => (
-                            <div key={item.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-4 py-4 group hover:bg-white/[0.01] transition-all px-2 rounded-xl">
+                            <div key={item.id} className={cn(
+                                "grid grid-cols-[auto_1fr_auto] items-center gap-4 py-4 group transition-all px-2 rounded-xl",
+                                item.isSelf ? "bg-surge-purple/[0.06] hover:bg-surge-purple/[0.10] border border-surge-purple/20" : "hover:bg-white/[0.01]",
+                            )}>
                                 {/* Status Icon */}
                                 <div className={cn(
                                     "w-8 h-8 rounded-full flex items-center justify-center shrink-0 border transition-transform group-hover:scale-105",
@@ -212,9 +290,17 @@ export function MarketActivity({
                                 {/* Activity Text */}
                                 <div className="min-w-0">
                                     <div className="text-[13px] leading-relaxed">
-                                        <span className="font-bold text-[#F4F4F5] hover:text-white cursor-pointer transition-colors">
+                                        <span className={cn(
+                                            "font-bold cursor-pointer transition-colors",
+                                            item.isSelf ? "text-surge-purple" : "text-[#F4F4F5] hover:text-white",
+                                        )}>
                                             {item.userName || (item.userAddress ? `${item.userAddress.slice(0, 6)}...${item.userAddress.slice(-4)}` : 'Anonymous')}
                                         </span>
+                                        {item.isSelf && (
+                                            <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-black tracking-wider uppercase bg-surge-purple/20 text-surge-purple border border-surge-purple/30">
+                                                You
+                                            </span>
+                                        )}
                                         <span className="text-[#71717A] mx-1.5">{item.side === 'BUY' ? 'bought' : 'sold'}</span>
                                         <span className="font-bold text-[#F4F4F5]">{Math.abs(Math.round(item.size)).toLocaleString()}</span>
                                         <span className={cn(
