@@ -1693,7 +1693,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
                                             )}
                                         >
-                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#71717A]")}>{isRecurring ? 'UP' : 'YES'}</span>
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#71717A]")}>{isRecurring ? 'TRADE UP' : 'YES'}</span>
                                             <div className="flex flex-col items-start mb-2">
                                                 <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'YES' ? "text-[#22C55E]" : "text-[#F4F4F5]")}>
                                                     {(yesPrice * 100).toFixed(1)}¢
@@ -1722,7 +1722,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
                                             )}
                                         >
-                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#71717A]")}>{isRecurring ? 'DOWN' : 'NO'}</span>
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#71717A]")}>{isRecurring ? 'TRADE DOWN' : 'NO'}</span>
                                             <div className="flex flex-col items-start mb-2">
                                                 <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'NO' ? "text-[#EF4444]" : "text-[#F4F4F5]")}>
                                                     {(noPrice * 100).toFixed(1)}¢
@@ -1754,7 +1754,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
                                             )}
                                         >
-                                            {isRecurring ? 'UP' : 'YES'}
+                                            {isRecurring ? 'Trade Up' : 'YES'}
                                         </button>
 
                                         <button
@@ -1766,7 +1766,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
                                             )}
                                         >
-                                            {isRecurring ? 'DOWN' : 'NO'}
+                                            {isRecurring ? 'Trade Down' : 'NO'}
                                         </button>
                                     </div>
                                 ) : null}
