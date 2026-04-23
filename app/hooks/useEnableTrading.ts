@@ -36,11 +36,8 @@ export function useEnableTrading() {
     useEffect(() => {
         if (address) {
             checkProxyAddress();
-            if (trading.isProxyDeployed && !trading.proxyAddress && typeof window !== 'undefined' && window.location.hostname === 'localhost') {
-                setTradingState('proxyAddress', '0x1234567890abcdef1234567890abcdef12345678');
-            }
         }
-    }, [address, checkProxyAddress, trading.isProxyDeployed, trading.proxyAddress, setTradingState]);
+    }, [address, checkProxyAddress]);
 
     const deployProxy = useCallback(async () => {
         if (!address) return;
@@ -57,10 +54,7 @@ export function useEnableTrading() {
                 },
             });
             setTradingState('isProxyDeployed', true);
-            const proxy = await checkProxyAddress();
-            if (!proxy && !trading.proxyAddress) {
-                setTradingState('proxyAddress', '0x1234567890abcdef1234567890abcdef12345678');
-            }
+            await checkProxyAddress();
         } catch (error) {
             console.error('Step 1 failed:', error);
         } finally {
