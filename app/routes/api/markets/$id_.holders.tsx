@@ -1,5 +1,6 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { POLYMARKET_ENDPOINTS, isNetworkResolutionError } from '../_shared/polymarket-endpoints';
+import { polymarketFetch } from '../_shared/polymarket-fetch';
 
 const GAMMA_EVENTS = `${POLYMARKET_ENDPOINTS.gammaApiBase}/events`;
 const DATA_API = POLYMARKET_ENDPOINTS.dataApiBase;
@@ -35,7 +36,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 
         const pages = await Promise.all(offsets.map(async (offset) => {
             try {
-                const res = await fetch(
+                const res = await polymarketFetch(
                     `${DATA_API}/holders?market=${batch.join(',')}&limit=${PAGE}&offset=${offset}&minBalance=1`,
                     { headers: HEADERS }
                 );
