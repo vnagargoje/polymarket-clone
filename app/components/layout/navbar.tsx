@@ -31,14 +31,14 @@ export function Navbar() {
                 <Link to="/" className="flex items-center gap-2 group">
                     <div className="relative flex items-center justify-center w-10 h-10 rounded-xl overflow-hidden shadow-lg shadow-surge-purple/10 transition-transform group-hover:scale-105 border border-white/5">
                         <img
-                            src="/logo.png"
-                            alt="Surge Logo"
+                            src="/blindspotlight.png"
+                            alt="Blindspot Logo"
                             className="w-full h-full object-cover rounded-xl"
                         />
                         <div className="absolute inset-0 rounded-xl animate-pulse-slow bg-surge-purple/5 blur-sm" />
                     </div>
-                    <span className="text-[20px] font-black tracking-tight text-foreground uppercase">
-                        SURGE
+                    <span className="text-[24px] font-bold tracking-tight text-foreground">
+                        Blindspot
                     </span>
                 </Link>
 

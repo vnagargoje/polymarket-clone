@@ -8,6 +8,7 @@ import {
     LayoutGrid,
     Hash,
 } from 'lucide-react';
+import { useNavigate, useParams, useLocation } from 'react-router';
 
 interface SidebarData {
     timeFilters: any[];
@@ -17,12 +18,15 @@ interface SidebarData {
 
 interface MarketSidebarProps {
     sidebarData: SidebarData | null;
+    category: string | null;
 }
 
-export function MarketSidebar({ sidebarData }: MarketSidebarProps) {
+export function MarketSidebar({ sidebarData, category }: MarketSidebarProps) {
+    const navigate = useNavigate();
+    const { sub, leaf } = useParams();
     const { filter, setFilter } = useStore();
 
-    const activeFilter = filter.timeFilter || filter.assetFilter;
+    const activeFilter = filter.timeFilter || sub || leaf;
     const hasFilters = !!sidebarData && (
         (sidebarData.timeFilters?.length ?? 0) > 0 ||
         (sidebarData.topicFilters?.length ?? 0) > 0
@@ -38,8 +42,8 @@ export function MarketSidebar({ sidebarData }: MarketSidebarProps) {
                 {/* 'All' Selection */}
                 <button
                     onClick={() => {
+                        navigate(category ? `/${category}` : '/');
                         setFilter('timeFilter', null);
-                        setFilter('assetFilter', null);
                     }}
                     className={cn(
                         "flex items-center justify-between px-4 py-3 rounded-2xl transition-all duration-300 group relative mb-4",
@@ -72,12 +76,11 @@ export function MarketSidebar({ sidebarData }: MarketSidebarProps) {
                                 <button
                                     key={tf.slug}
                                     onClick={() => {
-                                        setFilter('timeFilter', tf.label);
-                                        setFilter('assetFilter', null);
+                                        navigate(`/${category || 'all'}/${tf.slug}`);
                                     }}
                                     className={cn(
                                         "w-full flex items-center justify-between px-4 py-2.5 rounded-xl transition-all duration-200 group relative",
-                                        filter.timeFilter === tf.label
+                                        sub === tf.slug
                                             ? "bg-white/5 text-foreground"
                                             : "hover:bg-white/[0.02] text-muted-foreground/70 hover:text-foreground"
                                     )}
@@ -85,7 +88,7 @@ export function MarketSidebar({ sidebarData }: MarketSidebarProps) {
                                     <div className="flex items-center gap-3">
                                         <Clock size={16} className={cn(
                                             "transition-colors",
-                                            filter.timeFilter === tf.label ? "text-surge-purple" : "text-muted-foreground/30 group-hover:text-muted-foreground/60"
+                                            sub === tf.slug ? "text-surge-purple" : "text-muted-foreground/30 group-hover:text-muted-foreground/60"
                                         )} />
                                         <span className="text-[13px] font-bold">{tf.label}</span>
                                     </div>
@@ -110,7 +113,9 @@ export function MarketSidebar({ sidebarData }: MarketSidebarProps) {
                                 <SidebarGroup
                                     key={group.slug}
                                     group={group}
-                                    filter={filter}
+                                    category={category}
+                                    activeSub={sub}
+                                    activeLeaf={leaf}
                                     setFilter={setFilter}
                                 />
                             ))}
@@ -132,9 +137,10 @@ export function MarketSidebar({ sidebarData }: MarketSidebarProps) {
     );
 }
 
-function SidebarGroup({ group, filter, setFilter }: { group: any, filter: any, setFilter: any }) {
+function SidebarGroup({ group, category, activeSub, activeLeaf, setFilter }: { group: any, category: string | null, activeSub?: string, activeLeaf?: string, setFilter: any }) {
+    const navigate = useNavigate();
     const hasChildren = group.children && group.children.length > 0;
-    const isGroupActive = filter.assetFilter === group.label || group.children?.some((c: any) => c.label === filter.assetFilter);
+    const isGroupActive = activeSub === group.slug || group.children?.some((c: any) => c.slug === activeLeaf);
 
     // Accordion state (expanded if active or if user clicks)
     const [isOpen, setIsOpen] = React.useState(isGroupActive);
@@ -145,17 +151,16 @@ function SidebarGroup({ group, filter, setFilter }: { group: any, filter: any, s
     }, [isGroupActive]);
 
     if (!hasChildren) {
-        const isActive = filter.assetFilter === group.label;
         return (
             <button
                 key={group.slug}
                 onClick={() => {
-                    setFilter('assetFilter', group.label);
+                    navigate(`/${category}/${group.slug}`);
                     setFilter('timeFilter', null);
                 }}
                 className={cn(
                     "w-full flex items-center justify-between px-4 py-2.5 rounded-xl transition-all duration-200 group relative",
-                    isActive
+                    activeSub === group.slug
                         ? "bg-white/10 text-foreground ring-1 ring-white/10 shadow-[0_4px_12px_rgba(0,0,0,0.1)]"
                         : "hover:bg-white/[0.04] text-muted-foreground/70 hover:text-foreground"
                 )}
@@ -165,7 +170,7 @@ function SidebarGroup({ group, filter, setFilter }: { group: any, filter: any, s
                         {group.image ? (
                             <img src={group.image} className="w-full h-full object-cover" alt="" />
                         ) : (
-                            <Hash size={12} className={cn("transition-colors", isActive ? "text-surge-purple" : "text-muted-foreground/30")} />
+                            <Hash size={12} className={cn("transition-colors", activeSub === group.slug ? "text-surge-purple" : "text-muted-foreground/30")} />
                         )}
                     </div>
                     <span className="text-[13px] font-bold truncate">{group.label}</span>
@@ -184,7 +189,7 @@ function SidebarGroup({ group, filter, setFilter }: { group: any, filter: any, s
                 onClick={() => setIsOpen(!isOpen)}
                 className={cn(
                     "w-full flex items-center justify-between px-4 py-2.5 rounded-xl transition-all duration-200 group relative",
-                    isGroupActive && !filter.assetFilter?.includes(group.label)
+                    isGroupActive && activeSub !== group.slug
                         ? "text-foreground bg-white/[0.02]"
                         : "text-muted-foreground hover:text-foreground hover:bg-white/[0.04]"
                 )}
@@ -210,12 +215,12 @@ function SidebarGroup({ group, filter, setFilter }: { group: any, filter: any, s
             {isOpen && (
                 <div className="pl-6 space-y-1 mt-1 border-l border-white/5 ml-6">
                     {group.children.map((child: any) => {
-                        const isChildActive = filter.assetFilter === child.label;
+                        const isChildActive = activeLeaf === child.slug;
                         return (
                             <button
                                 key={child.slug}
                                 onClick={() => {
-                                    setFilter('assetFilter', child.label);
+                                    navigate(`/${category}/${group.slug}/${child.slug}`);
                                     setFilter('timeFilter', null);
                                 }}
                                 className={cn(

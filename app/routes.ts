@@ -24,4 +24,8 @@ export default [
     route("api/server-time", "routes/api/server-time.tsx"),
     route("api/crypto/price", "routes/api/crypto/price.ts"),
     route("api/crypto/history", "routes/api/crypto/history.ts"),
+
+    route(":category", "routes/$category.tsx"),
+    route(":category/:sub", "routes/$category.$sub.tsx"),
+    route(":category/:sub/:leaf", "routes/$category.$sub.$leaf.tsx"),
 ] satisfies RouteConfig;

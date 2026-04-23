@@ -54,9 +54,7 @@ function isRecurringWindowMarket(source: any) {
     const isTagged = tags.includes('recurring') || tags.includes('crypto-prices') || tags.includes('up-or-down');
     const isUpDown = isDirectionalRecurringContract(source);
     if (!isUpDown) return false;
-    // If tagged as recurring/crypto-prices, it's recurring regardless of duration calc
     if (isTagged) return true;
-    // Fallback: check title for time-range pattern like "4:05AM-4:10AM"
     const question = String(source?.question || source?.title || '');
     if (/\d{1,2}:\d{2}(?:AM|PM)-\d{1,2}:\d{2}(?:AM|PM)/i.test(question)) return true;
     const durationMins = getDurationMinutes(source);
@@ -66,18 +64,13 @@ function isRecurringWindowMarket(source: any) {
 
 export async function loader({ params }: LoaderFunctionArgs) {
     const { id } = params;
+    if (!id) return Response.json({ error: "Market ID is required" }, { status: 400 });
 
-    if (!id) {
-        return Response.json({ error: "Market ID is required" }, { status: 400 });
-    }
-
-    // Live Data Fetch with Multi-Endpoint Support
     try {
         let response: Response;
         let isFromEvents = false;
         let prefetchedData: any = null;
 
-        // 1. Try fetching by ID from Events (Standard)
         response = await fetch(`${GAMMA_API_URL}/${id}`, {
             headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' }
         });
@@ -85,7 +78,6 @@ export async function loader({ params }: LoaderFunctionArgs) {
         if (response.ok) {
             isFromEvents = true;
         } else {
-            // 2. Try fetching by slug from Events
             const slugResponse = await fetch(`${GAMMA_API_URL}?slug=${id}`, {
                 headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' }
             });
@@ -95,7 +87,6 @@ export async function loader({ params }: LoaderFunctionArgs) {
                     isFromEvents = true;
                     prefetchedData = results;
                 } else {
-                    // Try Markets endpoint as fallback for short-duration
                     response = await fetch(`${GAMMA_MARKETS_URL}/${id}`, {
                         headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' }
                     });
@@ -108,19 +99,13 @@ export async function loader({ params }: LoaderFunctionArgs) {
             }
         }
 
-        if (!prefetchedData && !response.ok) {
-            throw new Error(`All Gamma API attempts failed for ${id}`);
-        }
+        if (!prefetchedData && !response.ok) throw new Error(`All Gamma API attempts failed for ${id}`);
 
         const rawData = prefetchedData || await response.json();
         const eventOrMarket = Array.isArray(rawData) ? rawData[0] : rawData;
-
-        if (!eventOrMarket) {
-            return Response.json({ error: "Market not found" }, { status: 404 });
-        }
+        if (!eventOrMarket) return Response.json({ error: "Market not found" }, { status: 404 });
 
         if (!isFromEvents) {
-            // Transform directly from Markets endpoint (Short-duration markets)
             const m = eventOrMarket;
             const outcomes = parseStringArray(m.outcomes);
             const clobTokenIds = parseStringArray(m.clobTokenIds);
@@ -164,35 +149,24 @@ export async function loader({ params }: LoaderFunctionArgs) {
         }
 
         const event = eventOrMarket;
-
         const isMultiMarket = event.markets && event.markets.length > 1;
-
         let transformedOutcomes: any[] = [];
         let allClobTokenIds: string[] = [];
         let totalVolume = Number(event.volume) || 0;
 
         if (isMultiMarket) {
-            // For multi-market events (e.g., "2026 Men's French Open Winner"), 
-            // each market in the event represents an outcome (a player).
-            // Filter out placeholder outcomes like 'Driver E' or 'Club C' that are inactive or closed
             const validMarkets = event.markets.filter((m: any) => m.active && !m.closed);
-
             transformedOutcomes = validMarkets.map((market: any, index: number) => {
                 const mapOutcomes = market.outcomes ? JSON.parse(market.outcomes) : [];
                 const mapPrices = market.outcomePrices ? JSON.parse(market.outcomePrices) : [];
                 const mapTokens = market.clobTokenIds ? JSON.parse(market.clobTokenIds) : [];
-
-                // Usually "Yes" is the target for these categorical-like markets
                 const yesIndex = mapOutcomes.findIndex((o: string) => o.toLowerCase() === 'yes');
                 const targetIndex = yesIndex >= 0 ? yesIndex : 0;
-
                 const clobTokenId = mapTokens[targetIndex] || mapTokens[0];
                 const noIndex = mapOutcomes.findIndex((o: string) => o.toLowerCase() === 'no');
                 const clobTokenIdNo = noIndex >= 0 ? mapTokens[noIndex] : (mapTokens.length === 2 ? mapTokens[1 - targetIndex] : null);
-
                 if (clobTokenId) allClobTokenIds.push(clobTokenId);
                 if (clobTokenIdNo) allClobTokenIds.push(clobTokenIdNo);
-
                 return {
                     id: market.id || `${event.id}-${index}`,
                     name: market.groupItemTitle || market.title || `Outcome ${index + 1}`,
@@ -205,59 +179,34 @@ export async function loader({ params }: LoaderFunctionArgs) {
                     image: market.image || event.image
                 };
             });
-
             const calcVol = validMarkets.reduce((acc: number, m: any) => acc + (Number(m.volume) || 0), 0);
             if (calcVol > totalVolume) totalVolume = calcVol;
         } else {
-            // Single-market event (binary or simple multiple choice)
             const mainMarket = event.markets?.[0];
             const outcomes = parseStringArray(mainMarket?.outcomes);
             const outcomePrices = parseStringArray(mainMarket?.outcomePrices);
             const clobTokenIds = parseStringArray(mainMarket?.clobTokenIds);
             allClobTokenIds = clobTokenIds;
             totalVolume = totalVolume || Number(mainMarket?.volume) || 0;
-
-            if (clobTokenIds.length === 2 && outcomes.length === 2) {
-                // Simplified direct mapping for binary markets
-                // Frontend handles live price correction
-                transformedOutcomes = outcomes.map((outcome: string, index: number) => ({
+            transformedOutcomes = outcomes.map((outcome: string, index: number) => {
+                const yesIndex = outcomes.findIndex((o: string) => o.toLowerCase() === 'yes' || o === 'Yes');
+                const noIndex = outcomes.findIndex((o: string) => o.toLowerCase() === 'no' || o === 'No');
+                const clobTokenId = clobTokenIds[index];
+                let clobTokenIdNo = null;
+                if (clobTokenIds.length === 2) clobTokenIdNo = clobTokenIds[1 - index];
+                else if (noIndex >= 0 && clobTokenIds[noIndex]) clobTokenIdNo = clobTokenIds[noIndex];
+                return {
                     id: `${mainMarket?.id}-${index}`,
                     name: outcome,
                     price: Number(outcomePrices[index] || 0),
+                    noPrice: noIndex >= 0 ? Number(outcomePrices[noIndex] || (1 - Number(outcomePrices[index] || 0))) : (1 - Number(outcomePrices[index] || 0)),
                     volume: 0,
-                    clobTokenId: clobTokenIds[index],
-                    clobTokenIdNo: clobTokenIds[1 - index],
+                    clobTokenId: clobTokenId,
+                    clobTokenIdNo: clobTokenIdNo,
                     conditionId: mainMarket?.conditionId,
                     image: event.image
-                }));
-            } else {
-                transformedOutcomes = outcomes.map((outcome: string, index: number) => {
-                    const yesIndex = outcomes.findIndex((o: string) => o.toLowerCase() === 'yes' || o === 'Yes');
-                    const noIndex = outcomes.findIndex((o: string) => o.toLowerCase() === 'no' || o === 'No');
-
-                    // If it's the main Yes outcome, identify its No counterpart
-                    const clobTokenId = clobTokenIds[index];
-                    let clobTokenIdNo = null;
-
-                    if (clobTokenIds.length === 2) {
-                        clobTokenIdNo = clobTokenIds[1 - index];
-                    } else if (noIndex >= 0 && clobTokenIds[noIndex]) {
-                        clobTokenIdNo = clobTokenIds[noIndex];
-                    }
-
-                    return {
-                        id: `${mainMarket?.id}-${index}`,
-                        name: outcome,
-                        price: Number(outcomePrices[index] || 0),
-                        noPrice: noIndex >= 0 ? Number(outcomePrices[noIndex] || (1 - Number(outcomePrices[index] || 0))) : (index === yesIndex && clobTokenIds.length === 2 ? Number(outcomePrices[1 - index] || (1 - Number(outcomePrices[index]))) : (1 - Number(outcomePrices[index] || 0))),
-                        volume: 0,
-                        clobTokenId: clobTokenId,
-                        clobTokenIdNo: clobTokenIdNo,
-                        conditionId: mainMarket?.conditionId,
-                        image: event.image
-                    };
-                });
-            }
+                };
+            });
         }
 
         const eventTags = collectTags(event);
@@ -267,16 +216,13 @@ export async function loader({ params }: LoaderFunctionArgs) {
             events: [event],
             question: mainMarketRaw?.question || event.title,
         });
-        // For recurring markets prefer the market question (has time window details)
-        const displayTitle = _isRecurring
-            ? (mainMarketRaw?.question || event.title)
-            : event.title;
+        const displayTitle = _isRecurring ? (mainMarketRaw?.question || event.title) : event.title;
         const series = Array.isArray(event.series) ? event.series[0] : undefined;
-        const market = {
+        return Response.json({
             id: event.id,
             eventId: event.id,
             title: displayTitle,
-            description: event.description || (mainMarketRaw?.description) || '',
+            description: event.description || mainMarketRaw?.description || '',
             category: event.tags?.[0]?.label || 'General',
             volume: totalVolume,
             liquidity: Number(event.liquidity) || 0,
@@ -286,10 +232,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
             image: event.image,
             outcomes: transformedOutcomes,
             clobTokenIds: allClobTokenIds,
-            conditionId: (event.markets || [])
-                .map((m: any) => m.conditionId)
-                .filter(Boolean)
-                .join(',') || null,
+            conditionId: (event.markets || []).map((m: any) => m.conditionId).filter(Boolean).join(',') || null,
             resolutionSource: event.resolutionSource,
             rules: event.rules || mainMarketRaw?.rules,
             commentCount: event.commentCount || 0,
@@ -299,15 +242,8 @@ export async function loader({ params }: LoaderFunctionArgs) {
             acceptingOrders: mainMarketRaw?.acceptingOrders !== false,
             seriesSlug: series?.slug || series?.ticker || mainMarketRaw?.seriesTicker,
             slug: event.slug,
-        };
-
-        return Response.json(market);
-
+        });
     } catch (error) {
-        console.error(`Error fetching market ${id}:`, error);
-        return Response.json(
-            { error: "Failed to fetch market details" },
-            { status: 500 }
-        );
+        return Response.json({ error: "Failed to fetch market details" }, { status: 500 });
     }
 }

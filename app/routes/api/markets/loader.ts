@@ -7,6 +7,120 @@ const GAMMA_SEARCH_URL = 'https://gamma-api.polymarket.com/search-v2';
 let _full24hCache: { data: any[]; ts: number } | null = null;
 const FULL24H_CACHE_TTL = 30_000; // 30 seconds
 
+// Map multiple tag variations to canonical buckets for consistent filtering and counts
+const TIMEFRAME_MAP: Record<string, { label: string; slug: string }> = {
+    '5-min': { label: '5 Min', slug: '5m' },
+    '5m': { label: '5 Min', slug: '5m' },
+    '15-min': { label: '15 Min', slug: '15m' },
+    '15m': { label: '15 Min', slug: '15m' },
+    '1-hour': { label: '1 Hour', slug: '1h' },
+    '1h': { label: '1 Hour', slug: '1h' },
+    'hourly': { label: '1 Hour', slug: '1h' },
+    '4 hr': { label: '4 Hours', slug: '4h' },
+    'daily': { label: 'Daily', slug: '1d' },
+    '1d': { label: 'Daily', slug: '1d' },
+    '1-day': { label: 'Daily', slug: '1d' },
+    'weekly': { label: 'Weekly', slug: '1w' },
+    '1w': { label: 'Weekly', slug: '1w' },
+    '1-week': { label: 'Weekly', slug: '1w' },
+    'monthly': { label: 'Monthly', slug: '1mo' },
+    '1mo': { label: 'Monthly', slug: '1mo' },
+    'yearly': { label: 'Yearly', slug: '1y' },
+    '1y': { label: 'Yearly', slug: '1y' }
+};
+
+function toTitleCase(str: string): string {
+    if (!str) return '';
+    return str.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function buildTopicFilters(markets: any[], categoryFilter: string | null = null): any[] {
+    const groupMap = new Map<string, {
+        label: string;
+        count: number;
+        image?: string;
+        children: Map<string, { label: string; count: number; image?: string }>;
+        hasRealSubCategory: boolean;
+    }>();
+
+    const skipTags = new Set(categoryFilter ? [categoryFilter.toLowerCase()] : []);
+
+    for (const market of markets) {
+        const tags = (market.tags || []) as any[];
+        const sub = market.subCategory?.toLowerCase() ?? null;
+
+        if (sub) {
+            if (!groupMap.has(sub)) {
+                // Find tag info for sub if it exists in tags
+                const subTag = tags.find(t => t.slug === sub);
+                groupMap.set(sub, {
+                    label: subTag?.label || toTitleCase(sub),
+                    count: 0,
+                    image: subTag?.image,
+                    children: new Map(),
+                    hasRealSubCategory: true
+                });
+            }
+            const group = groupMap.get(sub)!;
+            group.count++;
+
+            const childTags = tags.filter(t => !skipTags.has(t.slug) && t.slug !== sub && !TIMEFRAME_MAP[t.slug?.toLowerCase()]);
+            for (const tag of childTags) {
+                if (!tag.slug) continue;
+                const existing = group.children.get(tag.slug);
+                if (existing) {
+                    existing.count++;
+                    if (!existing.image && tag.image) existing.image = tag.image;
+                }
+                else group.children.set(tag.slug, { label: tag.label || toTitleCase(tag.slug), count: 1, image: tag.image });
+            }
+        } else {
+            for (const tag of tags) {
+                if (!tag.slug || skipTags.has(tag.slug)) continue;
+                // Skip timeframe tags — they belong in timeFilters, not topicFilters
+                if (TIMEFRAME_MAP[tag.slug.toLowerCase()]) continue;
+                if (!groupMap.has(tag.slug)) {
+                    groupMap.set(tag.slug, {
+                        label: tag.label || toTitleCase(tag.slug),
+                        count: 0,
+                        image: tag.image,
+                        children: new Map(),
+                        hasRealSubCategory: false
+                    });
+                }
+                const group = groupMap.get(tag.slug)!;
+                group.count++;
+                if (!group.image && tag.image) group.image = tag.image;
+            }
+        }
+    }
+
+    const MIN_GROUP_COUNT = 2;
+    const MIN_CHILD_COUNT = 2;
+
+    return [...groupMap.entries()]
+        .filter(([, { count }]) => count >= MIN_GROUP_COUNT)
+        .sort((a, b) => b[1].count - a[1].count)
+        .slice(0, 30)
+        .map(([slug, { label, count, image, children, hasRealSubCategory }]) => ({
+            label,
+            slug,
+            count,
+            image,
+            children: hasRealSubCategory
+                ? [...children.entries()]
+                    .filter(([, { count: cc }]) => cc >= MIN_CHILD_COUNT)
+                    .sort((a, b) => b[1].count - a[1].count)
+                    .map(([childSlug, { label: childLabel, count: childCount, image: childImage }]) => ({
+                        label: childLabel,
+                        slug: childSlug,
+                        count: childCount,
+                        image: childImage
+                    }))
+                : [],
+        }));
+}
+
 function getPriceChange(market: any): number {
     return Number(market.oneDayPriceChange || 0) * 100;
 }
@@ -24,27 +138,6 @@ function parseStringArray(value: unknown): string[] {
     return [];
 }
 
-function includesSearchTerm(search: string | null, source: any) {
-    if (!search) return true;
-    const term = search.trim().toLowerCase();
-    if (!term) return true;
-
-    const values = [
-        source?.question,
-        source?.title,
-        source?.slug,
-        source?.description,
-        ...(Array.isArray(source?.tags) ? source.tags.map((tag: any) => tag?.label || tag?.slug) : []),
-        ...((Array.isArray(source?.markets) ? source.markets : []).flatMap((m: any) => [
-            m?.question,
-            m?.slug,
-        ])),
-    ]
-        .filter(Boolean)
-        .map((entry) => String(entry).toLowerCase());
-
-    return values.some((entry) => entry.includes(term));
-}
 
 /** Parse the slot duration from the title time range, e.g. "5:30AM-5:35AM" → 5 */
 function parseTitleDurationMinutes(title: string): number | null {
@@ -63,66 +156,127 @@ function parseTitleDurationMinutes(title: string): number | null {
     return endMin - startMin;
 }
 
-/** Normalise a raw duration into one of the standard buckets (5, 15, 240+) */
-function normaliseDuration(minutes: number | null): number {
-    if (minutes === null) return 5;
-    if (minutes <= 7) return 5;
-    if (minutes <= 30) return 15;
-    return 1440; // "1 Day" bucket (actual slot may be 4h or longer)
+/** Map a duration in minutes to a canonical slug (5m, 15m, 1h, 4h, 1d) */
+function minutesToTimeframeSlug(minutes: number | null): string {
+    if (minutes === null) return '';
+    if (minutes <= 7) return '5m';
+    if (minutes <= 30) return '15m';
+    if (minutes <= 90) return '1h';
+    if (minutes <= 300) return '4h';
+    if (minutes <= 1500) return '1d';
+    return '1w';
 }
 
-/** Extract the crypto asset name from a title. */
 function parseAssetFromTitle(title: string): string {
     const match = title.match(/^(Bitcoin|Ethereum|Solana|XRP|Dogecoin|BNB|Hyperliquid|Cardano|SUI|HYPE)/i);
     return match ? match[1] : 'Unknown';
 }
 
-function matchesCategory(category: string | null, market: { category?: string; tags?: string[] }) {
+function matchesCategory(category: string | null, market: { category?: string; tags?: any[] }) {
     if (!category) return true;
     const lowerCategory = category.toLowerCase();
-    return market.category?.toLowerCase() === lowerCategory || (market.tags || []).includes(lowerCategory);
+    return market.category?.toLowerCase() === lowerCategory || (market.tags || []).some(t => t.slug === lowerCategory);
 }
 
-/**
- * Transform a Gamma /events item (with nested markets[]) into our recurring market shape.
- * Each event typically contains exactly one market for recurring crypto contracts.
+/** Helper to identify the timeframe of an event based on its tags or title */
+function getEventTimeframeSlug(event: any): string {
+    const title = (event.title || event.markets?.[0]?.question || '').toLowerCase();
+
+    // 1. Check tags
+    if (event.tags && Array.isArray(event.tags)) {
+        for (const tag of event.tags) {
+            const slug = (tag.slug || tag).toLowerCase();
+            if (TIMEFRAME_MAP[slug]) return TIMEFRAME_MAP[slug].slug;
+        }
+    }
+
+    // 2. Check title duration (e.g. "5:30AM-5:35AM")
+    const mins = parseTitleDurationMinutes(title);
+    if (mins) return minutesToTimeframeSlug(mins);
+
+    return '';
+}
+
+/** 
+ * Checks if a market title's time range (e.g. "4:05AM-4:10AM") is currently active.
+ * We'll use this as a final safety check.
  */
+function isTitleTimeActive(title: string): boolean {
+    const timeMatch = title.match(/(\d{1,2}:\d{2})(AM|PM)-(\d{1,2}:\d{2})(AM|PM)/i);
+
+    // Handle single-time format: "April 23, 1AM ET" or "Hourly\nApril 23, 7AM ET"
+    if (!timeMatch) {
+        const singleMatch = title.match(/(\d{1,2})(AM|PM)\s*ET/i);
+        if (singleMatch) {
+            const now = new Date();
+            const et = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+            const currentHour = et.getHours();
+            let titleHour = parseInt(singleMatch[1], 10);
+            const ampm = singleMatch[2].toUpperCase();
+            if (ampm === 'PM' && titleHour !== 12) titleHour += 12;
+            if (ampm === 'AM' && titleHour === 12) titleHour = 0;
+            return currentHour === titleHour;
+        }
+        return true; // No time pattern at all — standard non-timeframe event
+    }
+
+    // Get current time in New York (ET)
+    const now = new Date();
+    const et = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+    const currentTotalSeconds = et.getHours() * 3600 + et.getMinutes() * 60 + et.getSeconds();
+
+    function toMinutes(time: string, ampm: string) {
+        const [h, m] = time.split(':').map(Number);
+        let hours = h;
+        if (ampm.toUpperCase() === 'PM' && h !== 12) hours += 12;
+        if (ampm.toUpperCase() === 'AM' && h === 12) hours = 0;
+        return hours * 60 + m;
+    }
+
+    const startMinutes = toMinutes(timeMatch[1], timeMatch[2]);
+    let endMinutes = toMinutes(timeMatch[3], timeMatch[4]);
+    if (endMinutes <= startMinutes) endMinutes += 24 * 60;
+
+    const startSeconds = startMinutes * 60;
+    const endSeconds = endMinutes * 60;
+
+    const isActiveNow = (currentTotalSeconds >= startSeconds - 5) && (currentTotalSeconds <= endSeconds + 10);
+
+    return isActiveNow;
+}
+
 function transformRecurringEvent(event: any) {
     const m = Array.isArray(event.markets) ? event.markets[0] : undefined;
     if (!m) return null;
 
-    const series = (Array.isArray(event.series) ? event.series[0] : undefined)
-        || (Array.isArray(m.series) ? m.series[0] : undefined);
-
-    const tags: string[] = (event.tags || [])
-        .map((t: any) => String(t?.slug || '').toLowerCase())
-        .filter(Boolean);
+    const tags: any[] = (event.tags || [])
+        .map((t: any) => ({
+            slug: String(t?.slug || '').toLowerCase(),
+            label: t?.label || t?.slug || '',
+            image: t?.image || t?.icon
+        }))
+        .filter((t: any) => !!t.slug);
 
     const outcomes = parseStringArray(m.outcomes);
     const outcomePrices = parseStringArray(m.outcomePrices);
     const clobTokenIds = parseStringArray(m.clobTokenIds);
-
-    // Duration parsed from title (the authoritative source)
-    const titleDuration = parseTitleDurationMinutes(m.question || event.title || '');
-    const durationBucket = normaliseDuration(titleDuration);
+    const title = m.question || event.title || '';
+    const timeframeSlug = getEventTimeframeSlug({ ...event, title });
 
     return {
         id: String(m.id),
         eventId: event.id ? String(event.id) : undefined,
         slug: m.slug || event.slug,
-        title: m.question || event.title,
+        title: title,
         description: m.description || event.description || '',
         category: 'Crypto',
-        volume: Number(m.volumeNum ?? m.volume ?? m.liquidityNum ?? m.liquidity ?? event.volume) || 0,
-        volume24h: Number(event.volume24hr ?? m.volume24hr ?? m.volume24hrClob) || undefined,
-        liquidity: Number(m.liquidityNum ?? m.liquidityClob ?? m.liquidity) || 0,
-        startDate: m.startDate || m.eventStartTime || event.startDate,
+        volume: Number(m.volumeNum ?? m.volume ?? event.volume) || 0,
         endDate: m.endDate || event.endDate,
+        startDate: m.startDate || m.eventStartTime || event.startDate,
         outcomes: outcomes.map((name, index) => ({
             id: `${m.id}-${index}`,
             name: name.trim() || `Outcome ${index + 1}`,
             price: Number(outcomePrices[index] || 0),
-            volume: 0,
             clobTokenId: clobTokenIds[index] || null,
             percentChange: getPriceChange(m),
         })),
@@ -130,117 +284,138 @@ function transformRecurringEvent(event: any) {
         image: event.image || m.image || m.icon,
         clobTokenIds: clobTokenIds.filter(Boolean),
         conditionId: m.conditionId || null,
-        resolutionSource: m.resolutionSource || event.resolutionSource,
-        rules: m.rules || event.rules,
         percentChange: getPriceChange(m),
-        commentCount: Number(event.commentCount || 0),
         tags,
         isRecurring: true,
-        acceptingOrders: m.acceptingOrders !== false,
-        seriesSlug: series?.slug || series?.ticker,
-        updatedAt: m.updatedAt || event.updatedAt,
-        // Extra recurring-specific fields
-        asset: parseAssetFromTitle(m.question || event.title || ''),
-        durationMinutes: titleDuration,
-        durationBucket,
+        asset: parseAssetFromTitle(title),
+        timeframeSlug
     };
 }
 
-/** Fetch a single page of events from Gamma. Returns the raw event array. */
-async function fetchGammaEventsPage(baseUrl: URL, offset: number, pageSize: number): Promise<any[]> {
-    const url = new URL(baseUrl.toString());
-    url.searchParams.set('offset', String(offset));
-    url.searchParams.set('limit', String(pageSize));
+function transformEvent(event: any): any {
+    const isMultiMarket = Array.isArray(event.markets) && event.markets.length > 1;
+    let transformedOutcomes: any[] = [];
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    const response = await fetch(url.toString(), {
-        headers: { 'Accept': 'application/json', 'User-Agent': 'PolymarketWeb/1.0' },
-        signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!response.ok) throw new Error(`Gamma API responded with ${response.status}`);
-    const rawData = await response.json();
-    return Array.isArray(rawData) ? rawData : (rawData.events || []);
+    if (isMultiMarket) {
+        const validMarkets = event.markets.filter((m: any) => m.active && !m.closed);
+        transformedOutcomes = validMarkets.slice(0, 4).map((m: any, idx: number) => {
+            const mOutcomes = parseStringArray(m.outcomes);
+            const mPrices = parseStringArray(m.outcomePrices);
+            const mClobs = parseStringArray(m.clobTokenIds);
+            const yesIdx = mOutcomes.findIndex((o: string) => o.toLowerCase() === 'yes');
+            const targetIdx = yesIdx !== -1 ? yesIdx : 0;
+            return {
+                id: m.id,
+                name: (m.groupItemTitle || m.title || mOutcomes[targetIdx] || `Option ${idx + 1}`).trim(),
+                price: Number(mPrices[targetIdx] || 0),
+                clobTokenId: mClobs[targetIdx] || null,
+                percentChange: getPriceChange(m)
+            };
+        });
+    } else {
+        const mainMarket = event.markets?.[0] || event;
+        const mOutcomes = parseStringArray(mainMarket.outcomes);
+        const mPrices = parseStringArray(mainMarket.outcomePrices);
+        const mClobs = parseStringArray(mainMarket.clobTokenIds);
+        transformedOutcomes = mOutcomes.map((o: string, index: number) => ({
+            id: `${mainMarket.id}-${index}`,
+            name: (o || '').trim() || `Outcome ${index + 1}`,
+            price: Number(mPrices[index] || 0),
+            clobTokenId: mClobs[index] || null,
+            percentChange: getPriceChange(mainMarket)
+        }));
+    }
+
+    const mainMarket = event.markets?.[0] || event;
+    return {
+        id: event.id,
+        slug: event.slug || event.id,
+        title: event.title,
+        description: event.description || (event.markets && event.markets[0]?.description) || '',
+        category: event.tags?.[0]?.label || 'General',
+        volume: Number(event.volume) || Number(mainMarket?.volume) || 0,
+        endDate: event.endDate || mainMarket?.endDate,
+        startDate: event.startDate || mainMarket?.startDate,
+        active: event.active,
+        image: event.image,
+        outcomes: transformedOutcomes,
+        clobTokenIds: transformedOutcomes.map((o: any) => o.clobTokenId).filter((id: any) => !!id),
+        percentChange: getPriceChange(mainMarket),
+        tags: (event.tags || []).map((t: any) => ({
+            slug: String(t.slug || t).toLowerCase(),
+            label: t.label || t.slug || t,
+            image: t.image || t.icon
+        })).filter((t: any) => !!t.slug),
+        subCategory: event.subCategory ?? event.sub_category ?? event.subcategory ?? null,
+        timeframeSlug: getEventTimeframeSlug(event),
+        isRecurring: false
+    };
 }
 
-/** Fetch live recurring crypto markets from the Gamma /events endpoint. */
+async function fetchGammaEventsPage(baseUrl: URL, offset: number, pageSize: number): Promise<any[]> {
+    try {
+        const url = new URL(baseUrl.toString());
+        url.searchParams.set('offset', String(offset));
+        url.searchParams.set('limit', String(pageSize));
+        const response = await fetch(url.toString(), {
+            headers: {
+                'Accept': 'application/json',
+                'User-Agent': 'PolymarketWeb/1.0'
+            }
+        });
+        if (!response.ok) {
+            console.warn(`Gamma API error ${response.status} for ${url.toString()}`);
+            return [];
+        }
+        const rawData = await response.json();
+        return Array.isArray(rawData) ? rawData : (rawData.events || []);
+    } catch (err) {
+        console.error('Failed to fetch from Gamma:', err);
+        return [];
+    }
+}
+
 async function fetchRecurringLiveMarkets(params: {
     limit: number;
     offset: number;
-    search: string | null;
-    category: string | null;
     full24h?: boolean;
 }) {
-    // Use current time (minus 2-min buffer) so we only get markets that haven't ended yet
-    const minEnd = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const now = new Date();
+    const minEnd = new Date(now.getTime() - 5 * 60 * 1000).toISOString();
+    const maxEnd = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+
+
     const gammaUrl = new URL(GAMMA_API_URL);
     gammaUrl.searchParams.set('tag_slug', 'crypto-prices');
-    gammaUrl.searchParams.set('active', 'true');
-    gammaUrl.searchParams.set('closed', 'false');
     gammaUrl.searchParams.set('end_date_min', minEnd);
-    // Sort by endDate ascending so current/soonest-ending markets come first
+    gammaUrl.searchParams.set('end_date_max', maxEnd);
     gammaUrl.searchParams.set('order', 'endDate');
     gammaUrl.searchParams.set('ascending', 'true');
-
-    if (params.full24h) {
-        // Cap at 24 hours from now
-        const maxEnd = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-        gammaUrl.searchParams.set('end_date_max', maxEnd);
-    }
 
     const PAGE_SIZE = 500;
     let eventsArray: any[];
 
     if (params.full24h) {
-        // Check in-memory cache first
         if (_full24hCache && (Date.now() - _full24hCache.ts) < FULL24H_CACHE_TTL) {
             eventsArray = _full24hCache.data;
         } else {
-            // Fetch first page to determine total, then remaining pages in parallel
             const firstPage = await fetchGammaEventsPage(gammaUrl, 0, PAGE_SIZE);
             eventsArray = [...firstPage];
-
             if (firstPage.length === PAGE_SIZE) {
-                // More pages likely exist — fetch remaining pages in parallel
-                const MAX_PAGES = 7; // 7 × 500 = 3500, enough for 24h across all assets
-                const parallelFetches = [];
-                for (let page = 1; page < MAX_PAGES; page++) {
-                    parallelFetches.push(fetchGammaEventsPage(gammaUrl, page * PAGE_SIZE, PAGE_SIZE));
-                }
-                const results = await Promise.all(parallelFetches);
-                for (const pageData of results) {
-                    eventsArray.push(...pageData);
-                    if (pageData.length < PAGE_SIZE) break; // Last page
-                }
+                const results = await Promise.all([1, 2, 3].map(p => fetchGammaEventsPage(gammaUrl, p * PAGE_SIZE, PAGE_SIZE)));
+                results.forEach(p => eventsArray.push(...p));
             }
             _full24hCache = { data: eventsArray, ts: Date.now() };
         }
     } else {
-        // Default: single page for the home feed
-        const pageData = await fetchGammaEventsPage(gammaUrl, 0, 200);
-        eventsArray = pageData;
+        eventsArray = await fetchGammaEventsPage(gammaUrl, 0, 500);
     }
 
-    // Transform events → market objects, filter for up/down contracts
-    const markets = eventsArray
-        .filter((event: any) => {
-            const title = (event.title || event.markets?.[0]?.question || '').toLowerCase();
-            return /up\s+or\s+down/.test(title);
-        })
-        .map(transformRecurringEvent)
-        .filter((m): m is NonNullable<typeof m> => m !== null)
-        .filter((m) => m.clobTokenIds.length > 0)
-        .filter((m) => includesSearchTerm(params.search, m))
-        .filter((m) => matchesCategory(params.category, m));
 
-    // Sort: soonest endDate first, then by liquidity
-    markets.sort((a, b) => {
-        const endA = a.endDate ? new Date(a.endDate).getTime() : Number.MAX_SAFE_INTEGER;
-        const endB = b.endDate ? new Date(b.endDate).getTime() : Number.MAX_SAFE_INTEGER;
-        if (endA !== endB) return endA - endB;
-        return (b.liquidity || 0) - (a.liquidity || 0);
-    });
+    let markets = eventsArray
+        .filter(e => /up\s+or\s+down/i.test(e.title || e.markets?.[0]?.question || ''))
+        .map(transformRecurringEvent)
+        .filter((m): m is NonNullable<typeof m> => m !== null && m.clobTokenIds.length > 0);
 
     return params.full24h ? markets : markets.slice(params.offset, params.offset + params.limit);
 }
@@ -251,172 +426,171 @@ export async function loader({ request }: LoaderFunctionArgs) {
     const offset = Number(url.searchParams.get('offset') || '0');
     const search = url.searchParams.get('search');
     const category = url.searchParams.get('category');
-    const sortBy = url.searchParams.get('sortBy');
+    const timeFilter = url.searchParams.get('timeFilter');
+    const topFilter = url.searchParams.get('topFilter');
+
     const liveCrypto = url.searchParams.get('liveCrypto') === 'true';
     const full24h = url.searchParams.get('full24h') === 'true';
     const marketType = url.searchParams.get('marketType') || (liveCrypto ? 'recurring-live' : null);
-    const isRecurringLiveFeed = marketType === 'recurring-live';
 
-    // Use Search API if query is present, otherwise use Events/Markets
-    let gammaUrl: URL;
-    if (search && search.trim() && !isRecurringLiveFeed) {
+    if (marketType === 'recurring-live') {
+        const rawMarkets = await fetchRecurringLiveMarkets({ limit: 50, offset, full24h });
+        const nowMs = Date.now();
+        const activeMarkets = rawMarkets.filter(m => {
+            if (m.endDate && new Date(m.endDate).getTime() < nowMs) return false;
+            return isTitleTimeActive(m.title);
+        });
+        const markets = activeMarkets.slice(0, limit);
+        return Response.json({
+            data: markets,
+            meta: { total: markets.length, hasMore: false, page: 1, limit },
+        });
+    }
+
+    let gammaUrl = new URL(GAMMA_API_URL);
+    if (search && search.trim()) {
         gammaUrl = new URL(GAMMA_SEARCH_URL);
         gammaUrl.searchParams.set('q', search);
         gammaUrl.searchParams.set('limit_per_type', limit.toString());
-        // Search API uses page instead of offset
-        const page = Math.floor(offset / limit) + 1;
-        gammaUrl.searchParams.set('page', page.toString());
+        gammaUrl.searchParams.set('page', (Math.floor(offset / limit) + 1).toString());
         gammaUrl.searchParams.set('type', 'events');
-        gammaUrl.searchParams.set('optimized', 'true');
-    } else if (!isRecurringLiveFeed) {
-        gammaUrl = new URL(GAMMA_API_URL);
+    } else {
         gammaUrl.searchParams.set('closed', 'false');
-        gammaUrl.searchParams.set('limit', limit.toString());
-        gammaUrl.searchParams.set('offset', offset.toString());
-
-        // Sort by volume/liquidity by default (trending markets)
-        if (sortBy === 'volume' || !sortBy) {
-            gammaUrl.searchParams.set('order', 'liquidity');
-            gammaUrl.searchParams.set('ascending', 'false');
-        }
-
-        if (category) {
-            gammaUrl.searchParams.set('tag_slug', category.toLowerCase());
-        }
+        gammaUrl.searchParams.set('limit', '1000');
+        if (category) gammaUrl.searchParams.set('tag_slug', category.toLowerCase());
+        gammaUrl.searchParams.set('order', 'liquidity');
+        gammaUrl.searchParams.set('ascending', 'false');
     }
 
     try {
-        // ── Recurring-live feed: dedicated fetch path ──
-        if (isRecurringLiveFeed) {
-            const markets = await fetchRecurringLiveMarkets({ limit, offset, search, category, full24h });
-            return Response.json({
-                data: markets,
-                meta: { total: markets.length, hasMore: false, page: 1, limit },
+        let eventsArray: any[] = [];
+        if (category?.toLowerCase() === 'crypto') {
+            // full24h: true fetches 4 pages (up to 2000 events) so longer-timeframe markets
+            // (4h, daily) aren't crowded out by the hundreds of 5-min/15-min slots on page 1.
+            const recurring = await fetchRecurringLiveMarkets({
+                limit: 300, offset: 0, full24h: true
             });
+            eventsArray = [...recurring];
         }
 
-        const timeout = new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error('Gamma API Timeout')), 10000);
+        const response = await fetch(gammaUrl.toString());
+        if (!response.ok) throw new Error(`Gamma API responded with ${response.status}`);
+        const rawData = await response.json();
+        const mainEvents = Array.isArray(rawData) ? rawData : (rawData.events || []);
+
+        const rawAllMarkets = [...eventsArray, ...mainEvents].map(e => e.isRecurring ? e : transformEvent(e));
+
+        const seenTokens = new Set();
+        const seenKeys = new Set();
+        const finalUnfilteredMarkets = rawAllMarkets.filter(m => {
+            if (!m) return false;
+
+            // 1. Check by Clob Token IDs (The most unique identifier)
+            const tokens = m.clobTokenIds || [];
+            if (tokens.length > 0) {
+                const hasSeenToken = tokens.some((id: string) => seenTokens.has(id));
+                if (hasSeenToken) return false;
+            }
+
+            const isPriceMarket = m.isRecurring || m.title?.toLowerCase().includes('up or down');
+            if (isPriceMarket) {
+                const nowMs = Date.now();
+                // Kill stale slots from previous days (endDate already passed)
+                if (m.endDate && new Date(m.endDate).getTime() < nowMs) return false;
+                // Title time-of-day check keeps only the currently active window
+                if (!isTitleTimeActive(m.title)) return false;
+            }
+            if (category && !matchesCategory(category, m)) return false;
+
+            // 2. Fallback: Check by Title (Normalized) + Date
+            // Strip special chars and extra spaces to avoid "hidden" differences
+            const cleanTitle = (m.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const dateKey = `${m.startDate}-${m.endDate}`;
+            const key = `${cleanTitle}|${dateKey}`;
+
+            if (seenKeys.has(key)) return false;
+
+            // Mark as seen
+            tokens.forEach((id: string) => seenTokens.add(id));
+            seenKeys.add(key);
+            return true;
+        });
+        const timeFiltersMap: Record<string, any> = {};
+
+        finalUnfilteredMarkets.forEach(m => {
+            if (m.timeframeSlug) {
+                const info = Object.values(TIMEFRAME_MAP).find(v => v.slug === m.timeframeSlug);
+                if (info) {
+                    if (!timeFiltersMap[info.slug]) timeFiltersMap[info.slug] = { label: info.label, slug: info.slug, count: 0 };
+                    timeFiltersMap[info.slug].count++;
+                }
+            }
         });
 
-        const response = await Promise.race([
-            fetch(gammaUrl!.toString(), {
-                headers: {
-                    'Accept': 'application/json',
-                    'User-Agent': 'PolymarketWeb/1.0'
-                }
+        const assetFilterParam = url.searchParams.get('assetFilter');
+        
+        // Dynamic logic: Determine if the assetFilter parameter is a timeframe slug or an actual asset/tag
+        const matchedTimeframe = assetFilterParam ? (Object.values(TIMEFRAME_MAP).find(v => v.slug === assetFilterParam.toLowerCase())?.slug) : null;
+        const normalizedTimeFilter = matchedTimeframe || (timeFilter ? (TIMEFRAME_MAP[timeFilter.toLowerCase()]?.slug || TIMEFRAME_MAP[timeFilter.toLowerCase().replace(/ /g, '-')]?.slug || timeFilter.toLowerCase()) : null);
+        
+        // If it wasn't a timeframe, treat it as an asset filter
+        const activeAssetFilter = matchedTimeframe ? null : assetFilterParam;
+
+        const topFilterFn = (m: any) => {
+            if (!topFilter || topFilter === 'all') return true;
+            const title = (m.title || '').toLowerCase();
+            if (topFilter === 'up-down') return /up or down/i.test(title);
+            if (topFilter === 'above-below') return /\babove\b|\bbelow\b/i.test(title);
+            if (topFilter === 'price-range') return /[\d,.]+[kK]?\s*[-–]\s*[\d,.]+[kK]?|\bbetween\b.*and|\brange\b/i.test(title);
+            if (topFilter === 'hit-price') return /\bhit\b|\breach\b|\btouch\b/i.test(title);
+            return true;
+        };
+
+        let filteredMarkets = finalUnfilteredMarkets.filter(m => {
+            if (!topFilterFn(m)) return false;
+            
+            if (normalizedTimeFilter && normalizedTimeFilter !== 'all') {
+                if (m.timeframeSlug !== normalizedTimeFilter) return false;
+            }
+            
+            if (activeAssetFilter) {
+                const lowerAsset = activeAssetFilter.toLowerCase();
+                const titleMatch = m.title?.toLowerCase().includes(lowerAsset);
+                const normalizedAsset = lowerAsset.replace(/ /g, '-');
+                const tagMatch = m.tags?.some((t: any) => {
+                    const s = typeof t === 'string' ? t : (t?.slug ?? t?.label ?? '');
+                    const sl = s.toLowerCase();
+                    return sl === lowerAsset || sl === normalizedAsset || sl.replace(/-/g, ' ') === lowerAsset;
+                });
+                const subLower = m.subCategory?.toLowerCase() ?? '';
+                const subCategoryMatch = subLower === lowerAsset || subLower === normalizedAsset || subLower.replace(/-/g, ' ') === lowerAsset;
+                if (!titleMatch && !tagMatch && !subCategoryMatch) return false;
+            }
+            return true;
+        });
+
+        filteredMarkets.sort((a, b) => (Number(b.volume) || 0) - (Number(a.volume) || 0));
+
+        const sidebar = {
+            timeFilters: Object.values(timeFiltersMap).sort((a, b) => {
+                const order = ['5m', '15m', '1h', '4h', '1d', '1w', '1mo', '1y'];
+                return order.indexOf(a.slug) - order.indexOf(b.slug);
             }),
-            timeout
-        ]) as Response;
-
-        if (!response.ok) {
-            throw new Error(`Gamma API responded with ${response.status}`);
-        }
-
-        const rawData = await response.json();
-        let eventsArray = Array.isArray(rawData) ? rawData : (rawData.events || []);
-
-        // Handle /events transformation
-        let markets: any[] = [];
-
-        {
-            // Transform from Events endpoint (or Search API results which are events)
-            markets = eventsArray.map((event: any) => {
-                const isMultiMarket = event.markets && event.markets.length > 1;
-                let transformedOutcomes: any[] = [];
-                let totalVolume = Number(event.volume) || 0;
-
-                if (isMultiMarket) {
-                    const validMarkets = event.markets.filter((m: any) => m.active && !m.closed);
-
-                    transformedOutcomes = validMarkets.map((market: any, index: number) => {
-                        const mapOutcomes = market.outcomes ? (typeof market.outcomes === 'string' ? JSON.parse(market.outcomes) : market.outcomes) : [];
-                        const mapPrices = market.outcomePrices ? (typeof market.outcomePrices === 'string' ? JSON.parse(market.outcomePrices) : market.outcomePrices) : [];
-                        const clobTokenIds = market.clobTokenIds ? (typeof market.clobTokenIds === 'string' ? JSON.parse(market.clobTokenIds) : market.clobTokenIds) : [];
-
-                        const yesIndex = mapOutcomes.findIndex((o: string) => o.toLowerCase() === 'yes');
-                        const targetIndex = yesIndex >= 0 ? yesIndex : 0;
-
-                        return {
-                            id: market.id || `${event.id}-${index}`,
-                            name: (market.groupItemTitle || market.title || mapOutcomes[targetIndex] || '').trim() || `Outcome ${index + 1}`,
-                            price: Number(mapPrices[targetIndex] || 0),
-                            volume: Number(market.volume) || 0,
-                            clobTokenId: clobTokenIds[targetIndex] || null,
-                            percentChange: getPriceChange(market)
-                        };
-                    });
-                    const calcVol = validMarkets.reduce((acc: number, m: any) => acc + (Number(m.volume) || 0), 0);
-                    if (calcVol > totalVolume) totalVolume = calcVol;
-                } else {
-                    const mainMarket = event.markets?.[0];
-                    const outcomes = mainMarket?.outcomes ? (typeof mainMarket.outcomes === 'string' ? JSON.parse(mainMarket.outcomes) : mainMarket.outcomes) : [];
-                    const outcomePrices = mainMarket?.outcomePrices ? (typeof mainMarket.outcomePrices === 'string' ? JSON.parse(mainMarket.outcomePrices) : mainMarket.outcomePrices) : [];
-                    const clobTokenIds = mainMarket?.clobTokenIds ? (typeof mainMarket.clobTokenIds === 'string' ? JSON.parse(mainMarket.clobTokenIds) : mainMarket.clobTokenIds) : [];
-
-                    transformedOutcomes = outcomes.map((outcome: string, index: number) => ({
-                        id: `${mainMarket?.id}-${index}`,
-                        name: (outcome || '').trim() || `Outcome ${index + 1}`,
-                        price: Number(outcomePrices[index] || 0),
-                        volume: 0,
-                        clobTokenId: clobTokenIds[index] || null,
-                        percentChange: getPriceChange(mainMarket || { oneDayPriceChange: 0 })
-                    }));
-                    totalVolume = totalVolume || Number(mainMarket?.volume) || 0;
-                }
-
-                const allClobTokenIds = transformedOutcomes
-                    .map(o => o.clobTokenId)
-                    .filter(id => !!id);
-
-                return {
-                    id: event.id,
-                    slug: event.slug,
-                    title: event.title,
-                    description: event.description || event.markets?.[0]?.description || '',
-                    category: event.tags?.[0]?.label || 'General',
-                    volume: totalVolume,
-                    startDate: event.startDate || event.markets?.[0]?.startDate,
-                    endDate: event.endDate || event.markets?.[0]?.endDate,
-                    active: event.active,
-                    image: event.image,
-                    outcomes: transformedOutcomes,
-                    clobTokenIds: allClobTokenIds,
-                    resolutionSource: event.resolutionSource,
-                    rules: event.rules,
-                    percentChange: getPriceChange(event.markets?.[0] || event),
-                    tags: (event.tags || []).map((tag: any) => String(tag.slug || '').toLowerCase()).filter(Boolean),
-                    updatedAt: event.updatedAt,
-                };
-            });
-        }
-
-        // Apply strict Category filtering only if not searching (Search API already filters)
-        if (category && !search) {
-            markets = markets.filter((market: any) => matchesCategory(category, market));
-        }
+            topicFilters: buildTopicFilters(finalUnfilteredMarkets.filter(topFilterFn), category),
+            totalCount: finalUnfilteredMarkets.filter(topFilterFn).length
+        };
 
         return Response.json({
-            data: markets,
+            data: filteredMarkets.slice(offset, offset + limit),
             meta: {
-                total: isRecurringLiveFeed ? markets.length : (rawData.pagination?.totalResults || markets.length),
-                hasMore: isRecurringLiveFeed ? false : (rawData.pagination?.hasMore || (markets.length === limit)),
+                total: filteredMarkets.length,
+                hasMore: (offset + limit) < filteredMarkets.length,
                 page: Math.floor(offset / limit) + 1,
-                limit: limit
-            }
+                limit
+            },
+            sidebar: !!category ? sidebar : { timeFilters: [], topicFilters: [], totalCount: 0 }
         });
-
     } catch (error) {
-        console.error('Error fetching from Gamma API:', error);
-
-        return new Response(JSON.stringify({
-            error: "Failed to fetch market data from Gamma API",
-            details: error instanceof Error ? error.message : "Unknown error"
-        }), {
-            status: 500,
-            headers: {
-                "Content-Type": "application/json"
-            }
-        });
+        return Response.json({ error: "Failed to fetch", data: [], sidebar: { timeFilters: [], topicFilters: [] } }, { status: 500 });
     }
 }

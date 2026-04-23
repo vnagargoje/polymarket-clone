@@ -24,7 +24,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         }
 
         const events = await res.json();
-        const tagStats: Record<string, { label: string; slug: string; volume: number }> = {};
+        const tagStats: Record<string, { label: string; slug: string; volume: number; image?: string }> = {};
 
         for (const event of events) {
             if (event.tags && Array.isArray(event.tags)) {
@@ -35,42 +35,36 @@ export async function loader({ request }: LoaderFunctionArgs) {
                         tagStats[labelLower] = {
                             label: tag.label,
                             slug: tag.slug,
-                            volume: 0
+                            volume: 0,
+                            image: tag.image || tag.icon
                         };
                     }
                     tagStats[labelLower].volume += eventVol;
+                    // Keep the best image if multiple exist for the same tag label
+                    if (!tagStats[labelLower].image && (tag.image || tag.icon)) {
+                        tagStats[labelLower].image = tag.image || tag.icon;
+                    }
                 }
             }
         }
 
-        // Exclude completely generic tags that don't make good navbar categories
-        delete tagStats['all'];
-        delete tagStats['trending'];
-        delete tagStats['breaking'];
-        delete tagStats['new'];
+        // Exclude generic tags
+        const EXCLUDED_TAGS = ['all', 'trending', 'breaking', 'new', 'active', 'closed'];
+        EXCLUDED_TAGS.forEach(tag => delete tagStats[tag]);
 
-        // Sort dynamic tags by their total liquidity/volume across the 500 most active markets
-        const dynamicTags = Object.values(tagStats)
-            .sort((a, b) => b.volume - a.volume)
-            .slice(0, 100); // Grab top 30 to give plenty of dynamic overflow
+        // Prioritize these slugs in the final list if they exist in the data
+        const PRIORITY_SLUGS = ['politics', 'sports', 'crypto', 'finance', 'tech', 'pop-culture', 'business', 'science', 'gaming'];
 
-        // De-duplicate any tags that might collide with our exact forced top ones
-        const forcedSlugs = ['politics', 'sports', 'crypto', 'iran', 'finance', 'geopolitics', 'tech', 'culture', 'economy', 'climate-science', 'mentions', 'elections'];
+        const allTags = Object.values(tagStats).sort((a, b) => b.volume - a.volume);
 
-        const filteredDynamic = dynamicTags.filter(t => !forcedSlugs.includes(t.slug.toLowerCase()));
+        const prioritized = allTags.filter((t: any) => PRIORITY_SLUGS.includes(t.slug.toLowerCase()));
+        const others = allTags.filter((t: any) => !PRIORITY_SLUGS.includes(t.slug.toLowerCase()));
 
-        // Our list consists of the core special items, followed by the most common polymarket tags (dynamically checked), and then the rest of the overflowing dynamic tags
         const categories = [
             { label: 'Trending', slug: '' },
-            // Add top 12 known categories if they were found in dynamic aggregation (almost certainly they were, but this guarantees consistent top-level ordering like PM website)
-            ...forcedSlugs.map(slug => {
-                const found = dynamicTags.find(t => t.slug.toLowerCase() === slug);
-                if (found) return found;
-                // fallback label capitalization
-                return { label: slug.charAt(0).toUpperCase() + slug.slice(1).replace('-', ' '), slug };
-            }),
-            ...filteredDynamic
-        ];
+            ...prioritized,
+            ...others
+        ].slice(0, 100); // Keep top 50
 
         cachedCategories = categories;
         lastCacheTime = Date.now();

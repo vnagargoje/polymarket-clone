@@ -1,6 +1,5 @@
 'use client';
 
-import { useStore } from '~/stores/useStore';
 import { cn } from '~/utils/utils';
 import {
     LayoutGrid,
@@ -20,28 +19,11 @@ import { useRef, useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router';
 import { getCategories } from '~/services/api/markets';
 
-// Icons mapping based on slug
-const ICON_MAP: Record<string, any> = {
-    'all': LayoutGrid,
-    'politics': Zap,
-    'crypto': Coins,
-    'sports': Trophy,
-    'pop-culture': Music,
-    'business': Briefcase,
-    'science': Microscope,
-    'gaming': Zap,
-    'mentions': TrendingUp,
-    'elections': Zap,
-    'finance': Briefcase,
-    'tech': Zap,
-};
-
 export function CategoryBar() {
-    const { filter, setFilter } = useStore();
     const navigate = useNavigate();
     const location = useLocation();
     const scrollRef = useRef<HTMLDivElement>(null);
-    const [categories, setCategories] = useState<{ label: string; slug: string }[]>([]);
+    const [categories, setCategories] = useState<{ label: string; slug: string; image?: string }[]>([]);
     const [loading, setLoading] = useState(true);
     const [showLeftShadow, setShowLeftShadow] = useState(false);
     const [showRightShadow, setShowRightShadow] = useState(true);
@@ -119,37 +101,39 @@ export function CategoryBar() {
                         onScroll={handleScroll}
                         className="flex items-center gap-2 py-3.5 overflow-x-auto no-scrollbar scroll-smooth relative"
                     >
-                        {categories.map((cat) => {
-                            const Icon = ICON_MAP[cat.slug] || LayoutGrid;
-                            const isActive = (filter.category === null && cat.slug === '') || (filter.category === cat.slug);
+                        {categories.map((cat, idx) => {
+                            // Derive active state from URL path — URL is source of truth
+                            const urlCategory = location.pathname.split('/').filter(Boolean)[0] || '';
+                            const isActive = urlCategory === cat.slug || (urlCategory === '' && cat.slug === '');
+                            const isTrending = cat.label.toLowerCase() === 'trending' || (idx === 0 && cat.slug === '');
 
                             return (
-                                <button
-                                    key={cat.slug || 'all'}
-                                    onClick={() => {
-                                        setFilter('category', cat.slug || null);
-                                        setFilter('timeFilter', null);
-                                        setFilter('assetFilter', null);
-                                        if (location.pathname !== '/') {
-                                            navigate('/');
-                                        }
-                                    }}
-                                    className={cn(
-                                        "group flex items-center gap-2.5 px-4 py-2 rounded-xl whitespace-nowrap transition-all duration-300 text-[13px] font-bold border",
-                                        isActive
-                                            ? "bg-surge-purple/10 text-surge-purple border-surge-purple/40 shadow-[0_0_12px_rgba(124,58,237,0.1)]"
-                                            : "bg-white/[0.02] text-muted-foreground border-white/[0.05] hover:bg-white/[0.06] hover:text-foreground hover:border-white/[0.1]"
+                                <div key={cat.slug || idx} className="flex items-center">
+                                    <button
+                                        onClick={() => {
+                                            navigate(cat.slug ? `/${cat.slug}` : '/');
+                                        }}
+                                        className={cn(
+                                            "group flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition-all duration-200 text-[14px] font-medium",
+                                            isActive
+                                                ? "text-foreground"
+                                                : "text-muted-foreground hover:text-foreground"
+                                        )}
+                                    >
+                                        {isTrending && (
+                                            <TrendingUp size={14} className={cn(
+                                                "transition-colors",
+                                                isActive ? "text-surge-purple" : "text-muted-foreground/50 group-hover:text-foreground"
+                                            )} />
+                                        )}
+                                        {cat.label}
+                                    </button>
+                                    
+                                    {/* Separator after Trending item like in Polymarket */}
+                                    {idx === 0 && (
+                                        <div className="w-[1px] h-4 bg-white/10 mx-2" />
                                     )}
-                                >
-                                    <Icon className={cn(
-                                        "w-4 h-4 transition-colors",
-                                        isActive ? "text-surge-purple" : "text-muted-foreground/50 group-hover:text-foreground"
-                                    )} />
-                                    {cat.label}
-                                    {isActive && (
-                                        <div className="w-1.5 h-1.5 rounded-full bg-surge-purple shadow-[0_0_8px_rgba(124,58,237,0.8)]" />
-                                    )}
-                                </button>
+                                </div>
                             );
                         })}
                     </div>
