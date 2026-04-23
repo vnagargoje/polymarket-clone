@@ -255,12 +255,15 @@ export function RecurringMarketView({
         }
     }, [market.endDate, windowEndMs, windowMinutes, windowStartMs]);
 
-    // Use API active flag as primary source of truth.
-    // Only fall back to timer-based check when active is explicitly false.
-    const isExpired = market.active === false || (
-        market.active === undefined &&
-        countdown.hours === 0 && countdown.mins === 0 && countdown.secs === 0
-    );
+    // A recurring slot has a hard end time, so the countdown is the
+    // authoritative signal for expiry. The API `active` flag lags behind
+    // (Polymarket only flips it after on-chain resolution), so relying on it
+    // would leave the "LIVE" badge stuck after the window has ended. Fall back
+    // to the API flag only when we have no end time to time against.
+    const countdownZero =
+        countdown.hours === 0 && countdown.mins === 0 && countdown.secs === 0;
+    const hasEndTime = Boolean(windowEndMs) || Boolean(market.endDate);
+    const isExpired = hasEndTime ? countdownZero : market.active === false;
     const canNavigateSlots = Boolean(slotNavItems && slotNavItems.length > 0 && onSelectSlot);
 
     const orderBookRef = useRef<HTMLDivElement>(null);

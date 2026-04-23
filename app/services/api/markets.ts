@@ -11,7 +11,7 @@ export const getMarkets = async (params: {
     assetFilter?: string;
     topFilter?: string;
     liveCrypto?: boolean;
-    marketType?: 'recurring-live';
+    marketType?: 'recurring-live' | 'recurring-pool';
     full24h?: boolean;
 }) => {
     const { data } = await api.get<ApiResponse<Market[]>>('/markets', { params });
