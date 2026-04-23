@@ -203,7 +203,22 @@ function getEventTimeframeSlug(event: any): string {
  */
 function isTitleTimeActive(title: string): boolean {
     const timeMatch = title.match(/(\d{1,2}:\d{2})(AM|PM)-(\d{1,2}:\d{2})(AM|PM)/i);
-    if (!timeMatch) return true; // If no time in title, assume it's a standard event
+
+    // Handle single-time format: "April 23, 1AM ET" or "Hourly\nApril 23, 7AM ET"
+    if (!timeMatch) {
+        const singleMatch = title.match(/(\d{1,2})(AM|PM)\s*ET/i);
+        if (singleMatch) {
+            const now = new Date();
+            const et = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+            const currentHour = et.getHours();
+            let titleHour = parseInt(singleMatch[1], 10);
+            const ampm = singleMatch[2].toUpperCase();
+            if (ampm === 'PM' && titleHour !== 12) titleHour += 12;
+            if (ampm === 'AM' && titleHour === 12) titleHour = 0;
+            return currentHour === titleHour;
+        }
+        return true; // No time pattern at all — standard non-timeframe event
+    }
 
     // Get current time in New York (ET)
     const now = new Date();
@@ -222,21 +237,12 @@ function isTitleTimeActive(title: string): boolean {
     let endMinutes = toMinutes(timeMatch[3], timeMatch[4]);
     if (endMinutes <= startMinutes) endMinutes += 24 * 60;
 
-    const timeframeSlug = minutesToTimeframeSlug(parseTitleDurationMinutes(title));
-    const isShortTimeframe = ['5m', '15m', '1h'].includes(timeframeSlug);
-
     const startSeconds = startMinutes * 60;
     const endSeconds = endMinutes * 60;
 
     const isActiveNow = (currentTotalSeconds >= startSeconds - 5) && (currentTotalSeconds <= endSeconds + 10);
 
-    if (isShortTimeframe) {
-        return isActiveNow;
-    }
-
-    // For longer timeframes, show upcoming in the next 4 hours
-    const isUpcoming = (startSeconds > currentTotalSeconds) && (startSeconds - currentTotalSeconds < 4 * 3600);
-    return isActiveNow || isUpcoming;
+    return isActiveNow;
 }
 
 function transformRecurringEvent(event: any) {
@@ -429,7 +435,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
     if (marketType === 'recurring-live') {
         const rawMarkets = await fetchRecurringLiveMarkets({ limit: 50, offset, full24h });
-        const activeMarkets = rawMarkets.filter(m => isTitleTimeActive(m.title));
+        const nowMs = Date.now();
+        const activeMarkets = rawMarkets.filter(m => {
+            if (m.endDate && new Date(m.endDate).getTime() < nowMs) return false;
+            return isTitleTimeActive(m.title);
+        });
         const markets = activeMarkets.slice(0, limit);
         return Response.json({
             data: markets,
@@ -483,7 +493,13 @@ export async function loader({ request }: LoaderFunctionArgs) {
             }
 
             const isPriceMarket = m.isRecurring || m.title?.toLowerCase().includes('up or down');
-            if (isPriceMarket && !isTitleTimeActive(m.title)) return false;
+            if (isPriceMarket) {
+                const nowMs = Date.now();
+                // Kill stale slots from previous days (endDate already passed)
+                if (m.endDate && new Date(m.endDate).getTime() < nowMs) return false;
+                // Title time-of-day check keeps only the currently active window
+                if (!isTitleTimeActive(m.title)) return false;
+            }
             if (category && !matchesCategory(category, m)) return false;
 
             // 2. Fallback: Check by Title (Normalized) + Date
