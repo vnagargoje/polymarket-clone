@@ -7,6 +7,9 @@ export const getMarkets = async (params: {
     category?: string;
     search?: string;
     sortBy?: string;
+    timeFilter?: string;
+    assetFilter?: string;
+    topFilter?: string;
     liveCrypto?: boolean;
     marketType?: 'recurring-live';
     full24h?: boolean;
@@ -16,7 +19,7 @@ export const getMarkets = async (params: {
 };
 
 export const getCategories = async () => {
-    const { data } = await api.get<{ label: string, slug: string }[]>('/categories');
+    const { data } = await api.get<{ label: string, slug: string, image?: string }[]>('/categories');
     return data;
 };
 
