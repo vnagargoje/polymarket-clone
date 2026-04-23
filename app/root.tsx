@@ -14,8 +14,18 @@ import QueryProvider from "~/providers/query-provider";
 import { ThemeProvider } from "~/components/theme-provider";
 import { Toaster } from "~/components/ui/toaster";
 import { AppWeb3Provider } from "~/providers/web3-provider";
+import { useWalletSync } from "~/hooks/use-wallet-sync";
 
 const isDev = typeof process !== 'undefined' && process.env.NODE_ENV === 'development';
+
+/**
+ * Mounts inside AppWeb3Provider + QueryProvider so wagmi hooks are available.
+ * Syncs wallet address and live USDC balance into the global Zustand store.
+ */
+function WalletSyncGate({ children }: { children: React.ReactNode }) {
+    useWalletSync();
+    return <>{children}</>;
+}
 
 export function links() {
     return [
@@ -48,12 +58,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
                             enableSystem
                             disableTransitionOnChange
                         >
-                            <div className="relative flex min-h-screen flex-col">
-                                <Navbar />
-                                <div className="flex-1">{children}</div>
-                                <Footer />
-                            </div>
-                            <Toaster />
+                            <WalletSyncGate>
+                                <div className="relative flex min-h-screen flex-col">
+                                    <Navbar />
+                                    <div className="flex-1">{children}</div>
+                                    <Footer />
+                                </div>
+                                <Toaster />
+                            </WalletSyncGate>
                         </ThemeProvider>
                     </AppWeb3Provider>
                 </QueryProvider>
