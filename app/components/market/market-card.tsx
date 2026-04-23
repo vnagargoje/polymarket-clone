@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { useRealTimePrices } from '~/hooks/use-real-time-prices';
 import { Market } from '~/types';
@@ -44,7 +45,7 @@ function ProbabilityRing({ probability, isUp }: { probability: number, isUp: boo
                     r={r}
                     cx="32"
                     cy="32"
-                    className="transition-all duration-500 ease-out shadow-lg"
+                    className="shadow-lg"
                 />
             </svg>
             <div className="absolute flex flex-col items-center justify-center">
@@ -141,10 +142,24 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
     const navigate = useNavigate();
     const livePrices = useRealTimePrices(enableLiveUpdates ? market.clobTokenIds || [] : []);
 
-    const outcomesWithPrices = market.outcomes.map(o => {
-        const livePrice = o.clobTokenId ? livePrices[o.clobTokenId] : null;
-        return livePrice ? { ...o, price: livePrice } : o;
-    });
+    // Only re-derive outcomes when a price *actually changes at 1% display
+    // granularity*. Without this, any sub-cent tick from the CLOB feed would
+    // churn the derived arrays and the sorted topOutcome identity, causing
+    // visible flicker across the whole card even when nothing on screen
+    // should change.
+    const outcomesWithPrices = useMemo(() => {
+        return market.outcomes.map((o) => {
+            const livePrice = o.clobTokenId ? livePrices[o.clobTokenId] : null;
+            return livePrice !== null && livePrice !== undefined ? { ...o, price: livePrice } : o;
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        market.outcomes,
+        // quantised to 1% — anything finer doesn't move the UI
+        market.outcomes
+            .map((o) => (o.clobTokenId ? Math.round(((livePrices[o.clobTokenId] ?? o.price) || 0) * 100) : 0))
+            .join('|'),
+    ]);
 
     const isDirectional = market.title.toLowerCase().includes('up or down');
     const isMultiChoice = !isDirectional && market.outcomes.length > 2;
@@ -154,9 +169,40 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
     const isBinary = outcomesWithPrices.length === 2 && outcomesWithPrices.some(o => o.name === 'Yes');
     const upOutcome = isDirectional ? outcomesWithPrices.find(o => o.name.toLowerCase() === 'up') : null;
 
-    const topOutcome = isBinary
-        ? (outcomesWithPrices.find(o => o.name === 'Yes') || outcomesWithPrices[0])
-        : [...outcomesWithPrices].sort((a, b) => (b.price || 0) - (a.price || 0))[0];
+    // Hysteresis for the "top" outcome on near-50/50 markets — stick with the
+    // previous leader until the new leader is at least 2% clear. Prevents
+    // A/B flipping every tick when two outcomes hover around the same price.
+    const stickyTopIdRef = useRef<string | null>(null);
+    const topOutcome = useMemo(() => {
+        if (isBinary) return outcomesWithPrices.find(o => o.name === 'Yes') || outcomesWithPrices[0];
+        const sorted = [...outcomesWithPrices].sort((a, b) => (b.price || 0) - (a.price || 0));
+        const leader = sorted[0];
+        const runnerUp = sorted[1];
+        const previousId = stickyTopIdRef.current;
+        const previous = previousId
+            ? outcomesWithPrices.find((o) => o.id === previousId)
+            : undefined;
+        if (
+            previous &&
+            leader &&
+            previous.id !== leader.id &&
+            Math.abs((leader.price || 0) - (previous.price || 0)) < 0.02
+        ) {
+            return previous;
+        }
+        if (
+            leader &&
+            runnerUp &&
+            Math.abs((leader.price || 0) - (runnerUp.price || 0)) < 0.02 &&
+            previous &&
+            (previous.id === leader.id || previous.id === runnerUp.id)
+        ) {
+            stickyTopIdRef.current = previous.id;
+            return previous;
+        }
+        stickyTopIdRef.current = leader?.id ?? null;
+        return leader;
+    }, [outcomesWithPrices, isBinary]);
 
     const probability = isDirectional ? (upOutcome?.price || 0) : (topOutcome?.price || 0.5);
 

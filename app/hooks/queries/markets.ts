@@ -47,8 +47,9 @@ export const useMarketPositionsQuery = createQuery({
 export const useMarketActivityQuery = createQuery({
   queryKey: ['market-activity'],
   fetcher: (params: { id: string; eventId?: string; conditionId?: string; side?: string; limit?: number; offset?: number }) => getMarketActivity(params),
-  staleTime: 5000,
-  refetchInterval: 10000, // Auto-refresh every 10 seconds
+  staleTime: 15000,
+  refetchInterval: 15000, // Auto-refresh every 15 seconds
+  refetchIntervalInBackground: false,
 });
 
 export const useRelatedMarketsQuery = createQuery({

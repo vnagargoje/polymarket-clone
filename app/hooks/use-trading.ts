@@ -114,7 +114,14 @@ export function useTrading() {
     // ── Place Order ──────────────────────────────────────────────────────
 
     const placeOrder = useCallback(async (params: TradeParams): Promise<TradeResult> => {
-        if (!address || !trading.apiKeys || !trading.proxyAddress) {
+        if (!address || !trading.apiKeys) {
+            throw new Error('Trading not enabled. Please complete setup first.');
+        }
+
+        // Funder address = proxy for GNOSIS_SAFE (sigType 2), else the EOA itself.
+        const sigType = trading.signatureType;
+        const funder = sigType === 2 ? trading.proxyAddress : address;
+        if (!funder) {
             throw new Error('Trading not enabled. Please complete setup first.');
         }
 
@@ -169,7 +176,7 @@ export function useTrading() {
 
             const orderStruct = {
                 salt: generateSalt(),
-                maker: trading.proxyAddress as Address, // Funder (proxy wallet)
+                maker: funder as Address,               // Funder (proxy for sigType 2, EOA for sigType 0)
                 signer: address as Address,             // EOA that signs
                 taker: '0x0000000000000000000000000000000000000000' as Address,
                 tokenId: BigInt(tokenId),
@@ -179,7 +186,7 @@ export function useTrading() {
                 nonce: 0n,
                 feeRateBps: BigInt(feeRateBps),
                 side: sideNum,
-                signatureType: 2, // GNOSIS_SAFE
+                signatureType: sigType,
             };
 
             // Choose domain based on neg risk
@@ -210,7 +217,7 @@ export function useTrading() {
                     tokenId: tokenId, // CLOB expects string tokenId
                 },
                 signature,
-                owner: trading.proxyAddress,
+                owner: funder,
                 orderType: clobOrderType,
             };
 

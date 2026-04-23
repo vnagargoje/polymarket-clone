@@ -24,8 +24,9 @@ export default function Home() {
                 marketType: 'recurring-live',
             }),
         enabled: shouldLoadRecurringMarkets,
-        staleTime: 10000,
-        refetchInterval: 15000,
+        staleTime: 30000,
+        refetchInterval: 30000,
+        refetchIntervalInBackground: false,
     });
 
     const {
@@ -53,8 +54,9 @@ export default function Home() {
             if (lastPage.meta && lastPage.meta.hasMore === false) return undefined;
             return allPages.length * 36; // Next offset
         },
-        staleTime: 2000,
-        refetchInterval: 5000,
+        staleTime: 15000,
+        refetchInterval: 30000,
+        refetchIntervalInBackground: false,
     });
 
     const recurringMarkets = recurringMarketsQuery.data?.data ?? [];

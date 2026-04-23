@@ -48,22 +48,22 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
     const steps = [
         {
             id: 1,
-            title: 'Deploy Proxy Wallet',
-            description: 'Deploy a smart contract wallet to enable trading.',
+            title: 'Confirm Wallet',
+            description: 'Use your connected EOA as the funder for orders.',
             icon: Wallet,
             isDone: trading.isProxyDeployed,
         },
         {
             id: 2,
             title: 'Enable Trading',
-            description: 'Sign a message to generate your API keys.',
+            description: 'Sign a message to fetch or generate your CLOB API keys.',
             icon: Key,
             isDone: trading.isApiEnabled,
         },
         {
             id: 3,
             title: 'Approve Tokens',
-            description: 'Approve token spending for trading.',
+            description: 'One-time approvals for USDC.e and outcome tokens. Requires a small amount of MATIC for gas.',
             icon: Landmark,
             isDone: trading.isTokensApproved,
         },
@@ -159,9 +159,9 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
                         ) : null}
 
                         <span className="relative top-[-1px]">
-                            {currentStep === 1 && (isLoading ? 'Deploying Proxy...' : 'Deploy Proxy Wallet')}
-                            {currentStep === 2 && (isLoading ? 'Signing...' : 'Sign')}
-                            {currentStep === 3 && (isLoading ? 'Approving USDC...' : 'Approve USDC')}
+                            {currentStep === 1 && (isLoading ? 'Checking…' : 'Continue')}
+                            {currentStep === 2 && (isLoading ? 'Signing…' : 'Sign')}
+                            {currentStep === 3 && (isLoading ? 'Approving…' : 'Approve Tokens')}
                             {currentStep === 4 && 'Start Trading'}
                         </span>
 
