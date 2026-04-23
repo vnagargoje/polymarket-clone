@@ -30,6 +30,14 @@ interface AppState {
         isApiEnabled: boolean;
         isTokensApproved: boolean;
         proxyAddress: string | null;
+        /**
+         * Polymarket signature type for this account.
+         *  0 = EOA (pure browser wallet, funder = EOA itself)
+         *  1 = POLY_PROXY (legacy Polymarket proxy)
+         *  2 = GNOSIS_SAFE (current Polymarket web proxy)
+         * Derived from GET /data/proxy: if a proxy is returned, we use 2; otherwise 0.
+         */
+        signatureType: 0 | 1 | 2;
         apiKeys: {
             apiKey: string;
             secret: string;
@@ -72,6 +80,7 @@ export const useStore = create<AppState>()(
                 isApiEnabled: false,
                 isTokensApproved: false,
                 proxyAddress: null,
+                signatureType: 0,
                 apiKeys: null,
                 isTermsAccepted: false,
                 balance: 0,
@@ -158,6 +167,7 @@ export const useStore = create<AppState>()(
                         isApiEnabled: false,
                         isTokensApproved: false,
                         proxyAddress: null,
+                        signatureType: 0,
                         apiKeys: null,
                         isTermsAccepted: false,
                         balance: 0,

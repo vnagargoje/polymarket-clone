@@ -1,15 +1,53 @@
 import type { ActionFunctionArgs } from "react-router";
 
-// Server-side RPC proxy — avoids CORS issues with upstream providers
-// Maps chainId → RPC URL (all calls go through this server, never the browser)
-const RPC_URLS: Record<number, string> = {
-    137: 'https://rpc.ankr.com/polygon',       // Polygon mainnet
-    1: 'https://rpc.ankr.com/eth',           // Ethereum mainnet
-    8453: 'https://mainnet.base.org',          // Base
-    42161: 'https://rpc.ankr.com/arbitrum',    // Arbitrum
+// Server-side RPC proxy — avoids CORS issues with upstream providers.
+// Maps chainId → ordered list of RPC URLs. First successful response wins.
+// Ankr's public endpoints now require an API key, so we use other public RPCs
+// and fail over on HTTP errors or JSON-RPC error responses.
+const RPC_URLS: Record<number, string[]> = {
+    137: [
+        process.env.POLYGON_RPC_URL,
+        'https://polygon-bor-rpc.publicnode.com',
+        'https://polygon.drpc.org',
+        'https://polygon-rpc.com',
+        'https://polygon.llamarpc.com',
+    ].filter(Boolean) as string[],
+    1: [
+        process.env.ETHEREUM_RPC_URL,
+        'https://ethereum-rpc.publicnode.com',
+        'https://eth.llamarpc.com',
+        'https://eth.drpc.org',
+    ].filter(Boolean) as string[],
+    8453: [
+        process.env.BASE_RPC_URL,
+        'https://mainnet.base.org',
+        'https://base-rpc.publicnode.com',
+        'https://base.llamarpc.com',
+    ].filter(Boolean) as string[],
+    42161: [
+        process.env.ARBITRUM_RPC_URL,
+        'https://arbitrum-one-rpc.publicnode.com',
+        'https://arbitrum.llamarpc.com',
+        'https://arbitrum.drpc.org',
+    ].filter(Boolean) as string[],
 };
 
-const DEFAULT_RPC = 'https://rpc.ankr.com/polygon';
+const DEFAULT_CHAIN_ID = 137;
+
+function isJsonRpcError(data: unknown): boolean {
+    if (!data || typeof data !== 'object') return true;
+    if (Array.isArray(data)) {
+        return data.some((item) => isJsonRpcError(item));
+    }
+    const obj = data as Record<string, unknown>;
+    if ('error' in obj && obj.error) {
+        const err = obj.error as { code?: number; message?: string };
+        // -32601 = method not found (provider-specific quirk, not a transport failure)
+        if (err.code === -32601) return false;
+        return true;
+    }
+    return false;
+}
 
 export async function action({ request }: ActionFunctionArgs) {
     if (request.method === 'OPTIONS') {
@@ -34,31 +72,60 @@ export async function action({ request }: ActionFunctionArgs) {
         return new Response('Invalid JSON', { status: 400 });
     }
 
-    // Support chainId as a query param: /api/rpc?chainId=137
     const url = new URL(request.url);
-    const chainId = parseInt(url.searchParams.get('chainId') ?? '137', 10);
-    const rpcUrl = RPC_URLS[chainId] ?? DEFAULT_RPC;
+    const chainId = parseInt(url.searchParams.get('chainId') ?? String(DEFAULT_CHAIN_ID), 10);
+    const urls = RPC_URLS[chainId] ?? RPC_URLS[DEFAULT_CHAIN_ID];
 
-    try {
-        const upstream = await fetch(rpcUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-        });
+    const payload = JSON.stringify(body);
+    let lastError: unknown = null;
 
-        const data = await upstream.json();
+    for (const rpcUrl of urls) {
+        try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
 
-        return new Response(JSON.stringify(data), {
-            status: upstream.status,
-            headers: {
-                'Content-Type': 'application/json',
-                'Access-Control-Allow-Origin': '*',
-            },
-        });
-    } catch (err) {
-        return new Response(JSON.stringify({ error: 'RPC proxy error' }), {
-            status: 502,
-            headers: { 'Content-Type': 'application/json' },
-        });
+            const upstream = await fetch(rpcUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: payload,
+                signal: controller.signal,
+            });
+            clearTimeout(timer);
+
+            if (!upstream.ok) {
+                lastError = `HTTP ${upstream.status} from ${rpcUrl}`;
+                continue;
+            }
+
+            const data = await upstream.json();
+
+            if (isJsonRpcError(data)) {
+                lastError = data;
+                continue;
+            }
+
+            return new Response(JSON.stringify(data), {
+                status: 200,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Access-Control-Allow-Origin': '*',
+                },
+            });
+        } catch (err) {
+            lastError = err;
+            continue;
+        }
     }
+
+    const errBody = typeof lastError === 'object' && lastError !== null
+        ? lastError
+        : { error: { code: -32603, message: `RPC proxy: all upstreams failed (${String(lastError)})` } };
+
+    return new Response(JSON.stringify(errBody), {
+        status: 502,
+        headers: {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': '*',
+        },
+    });
 }

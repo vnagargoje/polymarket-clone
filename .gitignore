@@ -38,3 +38,6 @@ next-env.d.ts
 
 # react-router generated types
 .react-router/
+
+_docs/
+.docs/
