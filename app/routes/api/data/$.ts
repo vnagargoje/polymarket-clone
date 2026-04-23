@@ -48,7 +48,9 @@ async function proxy(request: Request, splat: string) {
     try {
         const res = await polymarketFetch(upstreamUrl, init);
         const body = await res.text();
-        if (process.env.NODE_ENV !== "production" && !res.ok) {
+        // 404 on /public-profile is normal for wallets without a profile; don't spam logs.
+        const isExpected404 = res.status === 404 && /public-profile/.test(splat);
+        if (process.env.NODE_ENV !== "production" && !res.ok && !isExpected404) {
             console.warn(`[api/data] ${res.status} ${upstreamUrl}`);
         }
         return new Response(body, {

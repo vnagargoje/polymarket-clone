@@ -49,9 +49,6 @@ export async function loader({ request }: LoaderFunctionArgs) {
         }
         const data = await res.json();
         const arr = Array.isArray(data) ? data : [];
-        if (process.env.NODE_ENV !== 'production') {
-            console.log(`[api/trades] ${arr.length} trades for ${user} (${upstream.toString()})`);
-        }
         return Response.json(arr, {
             headers: { 'Cache-Control': 'private, max-age=5' },
         });
