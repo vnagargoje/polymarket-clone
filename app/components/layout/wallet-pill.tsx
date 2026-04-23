@@ -8,17 +8,23 @@ import { useState, useEffect } from 'react';
 import { polygon } from 'wagmi/chains';
 import { DepositModal } from '~/components/Modals/DepositModal';
 
-// USDC on Polygon
-const POLYGON_USDC = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
+// USDC on Polygon — we read both native + bridged to mirror what the user sees in MetaMask
+const POLYGON_USDC_E = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
+const POLYGON_USDC_NATIVE = '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359' as const;
 
 export function WalletPill() {
     const [mounted, setMounted] = useState(false);
     const [isDepositOpen, setIsDepositOpen] = useState(false);
     const { address } = useAccount();
 
-    const { data: usdcBalance } = useBalance({
+    const { data: usdcE } = useBalance({
         address,
-        token: POLYGON_USDC,
+        token: POLYGON_USDC_E,
+        chainId: polygon.id,
+    });
+    const { data: usdcNative } = useBalance({
+        address,
+        token: POLYGON_USDC_NATIVE,
         chainId: polygon.id,
     });
 
@@ -28,9 +34,8 @@ export function WalletPill() {
 
     if (!mounted) return <div className="h-10 w-48 bg-muted/20 animate-pulse rounded-full" />;
 
-    const formattedBalance = usdcBalance
-        ? parseFloat(usdcBalance.formatted).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-        : '0.00';
+    const totalUsdc = (parseFloat(usdcE?.formatted || '0') + parseFloat(usdcNative?.formatted || '0'));
+    const formattedBalance = totalUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     return (
         <>

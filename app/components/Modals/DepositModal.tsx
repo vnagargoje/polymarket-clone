@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAccount, useBalance } from 'wagmi';
 import { polygon } from 'wagmi/chains';
-import { Copy, Check, AlertTriangle, ExternalLink } from 'lucide-react';
+import { Copy, Check, AlertTriangle, ExternalLink, ArrowLeftRight } from 'lucide-react';
 import {
     Dialog,
     DialogContent,
@@ -10,8 +10,10 @@ import {
     DialogDescription,
 } from '../ui/dialog';
 
-// USDC.e on Polygon — must match useEnableTrading + signing.ts
-const POLYGON_USDC = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
+// USDC.e (bridged) on Polygon — what the CLOB actually uses
+const POLYGON_USDC_E = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
+// Native USDC on Polygon (Circle) — NOT accepted by the CLOB, must be swapped first
+const POLYGON_USDC_NATIVE = '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359' as const;
 
 interface DepositModalProps {
     isOpen: boolean;
@@ -24,7 +26,14 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
     const { data: usdcBalance } = useBalance({
         address,
-        token: POLYGON_USDC,
+        token: POLYGON_USDC_E,
+        chainId: polygon.id,
+        query: { enabled: isOpen && !!address, refetchInterval: isOpen ? 6000 : false },
+    });
+
+    const { data: usdcNativeBalance } = useBalance({
+        address,
+        token: POLYGON_USDC_NATIVE,
         chainId: polygon.id,
         query: { enabled: isOpen && !!address, refetchInterval: isOpen ? 6000 : false },
     });
@@ -38,9 +47,15 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const formattedUsdc = usdcBalance
         ? parseFloat(usdcBalance.formatted).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         : '0.00';
+    const formattedUsdcNative = usdcNativeBalance
+        ? parseFloat(usdcNativeBalance.formatted).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : '0.00';
     const formattedMatic = maticBalance
         ? parseFloat(maticBalance.formatted).toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })
         : '0.0000';
+
+    const nativeUsdcValue = parseFloat(usdcNativeBalance?.formatted || '0');
+    const hasNativeUsdcToSwap = nativeUsdcValue > 0.01;
 
     const handleCopy = async () => {
         if (!address) return;
@@ -94,33 +109,66 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                         </div>
                     </div>
 
-                    {/* Balances */}
-                    <div className="grid grid-cols-2 gap-3">
-                        <div className="bg-[#0d0e12] border border-white/5 rounded-2xl p-4">
-                            <div className="text-[11px] font-black tracking-[0.15em] uppercase text-[#424b5a] mb-2">
-                                USDC.e Balance
+                    {/* Balances — three cards: tradeable (USDC.e), swappable (native USDC), gas (MATIC) */}
+                    <div className="grid grid-cols-3 gap-3">
+                        <div className="bg-[#0d0e12] border border-[#22C55E]/30 rounded-2xl p-4">
+                            <div className="text-[10px] font-black tracking-[0.12em] uppercase text-[#22C55E] mb-2">
+                                USDC.e · Tradeable
                             </div>
-                            <div className="text-[20px] font-bold text-white leading-none">
+                            <div className="text-[18px] font-bold text-white leading-none">
                                 ${formattedUsdc}
                             </div>
                         </div>
                         <div className="bg-[#0d0e12] border border-white/5 rounded-2xl p-4">
-                            <div className="text-[11px] font-black tracking-[0.15em] uppercase text-[#424b5a] mb-2">
-                                MATIC (gas)
+                            <div className="text-[10px] font-black tracking-[0.12em] uppercase text-[#424b5a] mb-2">
+                                Native USDC
                             </div>
-                            <div className="text-[20px] font-bold text-white leading-none">
+                            <div className="text-[18px] font-bold text-white leading-none">
+                                ${formattedUsdcNative}
+                            </div>
+                        </div>
+                        <div className="bg-[#0d0e12] border border-white/5 rounded-2xl p-4">
+                            <div className="text-[10px] font-black tracking-[0.12em] uppercase text-[#424b5a] mb-2">
+                                MATIC · Gas
+                            </div>
+                            <div className="text-[18px] font-bold text-white leading-none">
                                 {formattedMatic}
                             </div>
                         </div>
                     </div>
 
+                    {/* Native-USDC-present CTA: prompt user to swap to USDC.e */}
+                    {hasNativeUsdcToSwap && (
+                        <a
+                            href={`https://quickswap.exchange/#/swap?inputCurrency=${POLYGON_USDC_NATIVE}&outputCurrency=${POLYGON_USDC_E}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0094FF]/10 hover:bg-[#0094FF]/15 border border-[#0094FF]/30 transition-colors"
+                        >
+                            <div className="flex items-center gap-3">
+                                <div className="w-9 h-9 rounded-full bg-[#0094FF]/20 flex items-center justify-center shrink-0">
+                                    <ArrowLeftRight className="w-4 h-4 text-[#0094FF]" />
+                                </div>
+                                <div>
+                                    <div className="text-[13px] font-bold text-white leading-tight">
+                                        Swap USDC → USDC.e on QuickSwap
+                                    </div>
+                                    <div className="text-[11px] text-gray-400 mt-0.5 leading-tight">
+                                        You have ${formattedUsdcNative} native USDC. Swap to USDC.e to trade.
+                                    </div>
+                                </div>
+                            </div>
+                            <ExternalLink className="w-4 h-4 text-[#0094FF] shrink-0" />
+                        </a>
+                    )}
+
                     {/* Warning */}
                     <div className="flex items-start gap-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
                         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                         <div className="text-[12px] text-amber-200/90 leading-relaxed">
-                            Only send <span className="font-bold">USDC.e on Polygon</span> to this
-                            address. Sending any other token or using a different network will
-                            result in loss of funds.
+                            Polymarket trades settle in <span className="font-bold">USDC.e</span> (bridged)
+                            on Polygon — not native USDC. Only send USDC.e on Polygon to this address,
+                            or deposit native USDC and swap using the button above.
                         </div>
                     </div>
 
@@ -136,7 +184,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                             <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                         <a
-                            href={`https://polygonscan.com/token/${POLYGON_USDC}?a=${address}`}
+                            href={`https://polygonscan.com/token/${POLYGON_USDC_E}?a=${address}`}
                             target="_blank"
                             rel="noreferrer"
                             className="flex items-center justify-between text-[13px] text-gray-400 hover:text-white transition-colors"
