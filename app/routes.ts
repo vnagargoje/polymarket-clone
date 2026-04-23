@@ -29,4 +29,7 @@ export default [
     route("api/data/*", "routes/api/data/$.ts"),
     route("api/trade", "routes/api/trade/route.ts"),
     route("api/trades", "routes/api/trades.ts"),
+    route(":category", "routes/$category.tsx"),
+    route(":category/:sub", "routes/$category.$sub.tsx"),
+    route(":category/:sub/:leaf", "routes/$category.$sub.$leaf.tsx"),
 ] satisfies RouteConfig;

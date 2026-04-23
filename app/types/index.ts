@@ -23,6 +23,7 @@ export interface Market {
     commentCount?: number;
     traderCount?: number;
     tags?: Array<string | { label?: string; slug?: string } | undefined>;
+    subCategory?: string;
     isRecurring?: boolean;
     acceptingOrders?: boolean;
     seriesSlug?: string;
@@ -80,6 +81,14 @@ export interface Profile {
     profileImage?: string;
 }
 
+export interface SidebarFilter {
+    label: string;
+    slug: string;
+    count: number;
+    image?: string;
+    children?: SidebarFilter[];
+}
+
 export interface ApiResponse<T> {
     data: T;
     meta?: {
@@ -87,6 +96,11 @@ export interface ApiResponse<T> {
         page: number;
         limit: number;
         hasMore?: boolean;
+    };
+    sidebar?: {
+        timeFilters: SidebarFilter[];
+        topicFilters: SidebarFilter[];
+        totalCount: number;
     };
 }
 
