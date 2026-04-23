@@ -1,41 +1,66 @@
 'use client';
 
 import { ConnectButton } from '@rainbow-me/rainbowkit';
-import { useAccount, useBalance } from 'wagmi';
+import { useBalance } from 'wagmi';
 import { Button } from '~/components/ui/button';
 import { Activity } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { polygon } from 'wagmi/chains';
 import { DepositModal } from '~/components/Modals/DepositModal';
+import { useTradingWallet } from '~/hooks/use-trading-wallet';
+import { useStore } from '~/stores/useStore';
 
-// USDC on Polygon — we read both native + bridged to mirror what the user sees in MetaMask
+// USDC.e on Polygon — the tradeable collateral for Polymarket orders
 const POLYGON_USDC_E = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
-const POLYGON_USDC_NATIVE = '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359' as const;
 
 export function WalletPill() {
     const [mounted, setMounted] = useState(false);
     const [isDepositOpen, setIsDepositOpen] = useState(false);
-    const { address } = useAccount();
+    const { walletAddress } = useTradingWallet();
+    const { setTradingState } = useStore();
 
     const { data: usdcE } = useBalance({
-        address,
+        address: walletAddress,
         token: POLYGON_USDC_E,
         chainId: polygon.id,
     });
-    const { data: usdcNative } = useBalance({
-        address,
-        token: POLYGON_USDC_NATIVE,
-        chainId: polygon.id,
-    });
+
+    // Surge Balance = total Polymarket portfolio value (positions at current price)
+    // for the effective funder wallet, via data-api /value.
+    const [surgeBalance, setSurgeBalance] = useState<number | null>(null);
+    useEffect(() => {
+        if (!walletAddress) { setSurgeBalance(null); return; }
+        let cancelled = false;
+        const load = async () => {
+            try {
+                const res = await fetch(`/api/data/value?user=${walletAddress}`);
+                if (!res.ok) return;
+                const data = await res.json();
+                const v = Array.isArray(data) && data[0]?.value != null ? Number(data[0].value) : 0;
+                if (!cancelled) setSurgeBalance(Number.isFinite(v) ? v : 0);
+            } catch {
+                if (!cancelled) setSurgeBalance(null);
+            }
+        };
+        load();
+        const id = setInterval(load, 30_000);
+        return () => { cancelled = true; clearInterval(id); };
+    }, [walletAddress]);
 
     useEffect(() => {
         setMounted(true);
     }, []);
 
+    useEffect(() => {
+        const balance = Number(usdcE?.formatted || '0');
+        setTradingState('balance', Number.isFinite(balance) ? balance : 0);
+    }, [setTradingState, usdcE?.formatted]);
+
     if (!mounted) return <div className="h-10 w-48 bg-muted/20 animate-pulse rounded-full" />;
 
-    const totalUsdc = (parseFloat(usdcE?.formatted || '0') + parseFloat(usdcNative?.formatted || '0'));
-    const formattedBalance = totalUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const tradeableUsdc = parseFloat(usdcE?.formatted || '0');
+    const formattedBalance = tradeableUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const formattedSurge = (surgeBalance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     return (
         <>
@@ -77,11 +102,19 @@ export function WalletPill() {
                             </div>
                         </div>
 
-                        {/* USDC Balance */}
+                        {/* Tradeable USDC.e balance on the effective Polymarket funder wallet */}
                         <div className="flex flex-col justify-center">
-                            <span className="text-[9px] text-[#424b5a] font-black tracking-[0.15em] uppercase leading-none mb-1">Balance</span>
+                            <span className="text-[9px] text-[#424b5a] font-black tracking-[0.15em] uppercase leading-none mb-1">USDC.e</span>
                             <span className="text-[18px] font-bold text-white tracking-tight leading-none">
                                 ${formattedBalance}
+                            </span>
+                        </div>
+
+                        {/* Surge Balance = live Polymarket portfolio value for the proxy wallet */}
+                        <div className="flex flex-col justify-center pl-4 border-l border-white/[0.06]">
+                            <span className="text-[9px] text-surge-purple font-black tracking-[0.15em] uppercase leading-none mb-1">Surge Balance</span>
+                            <span className="text-[18px] font-bold text-white tracking-tight leading-none">
+                                ${formattedSurge}
                             </span>
                         </div>
 

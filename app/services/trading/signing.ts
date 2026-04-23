@@ -49,24 +49,24 @@ export const ORDER_TYPES = {
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export interface OrderPayload {
-    salt: bigint;
+    salt: string;
     maker: Address;
     signer: Address;
     taker: Address;
     tokenId: string;
-    makerAmount: bigint;
-    takerAmount: bigint;
-    expiration: bigint;
-    nonce: bigint;
-    feeRateBps: bigint;
-    side: number; // 0 = BUY, 1 = SELL
+    makerAmount: string;
+    takerAmount: string;
+    expiration: string;
+    nonce: string;
+    feeRateBps: string;
+    side: 'BUY' | 'SELL'; // CLOB REST expects string; EIP-712 uses 0/1 internally
     signatureType: number; // 0 = EOA, 1 = POLY_PROXY, 2 = GNOSIS_SAFE
 }
 
 export interface SignedOrder {
     order: OrderPayload;
     signature: string;
-    owner: string; // funder address
+    owner: string; // API key UUID (NOT funder address)
     orderType: string; // GTC, GTD, FOK, FAK
 }
 
@@ -113,42 +113,129 @@ export async function buildL2Headers(
 
 /**
  * Generate a random salt for order uniqueness.
+ *
+ * IMPORTANT: Polymarket's CLOB serializes the salt as a JSON `number` (not a
+ * string), so it MUST fit inside `Number.MAX_SAFE_INTEGER` or JSON will turn
+ * it into scientific notation and the server-side signature hash will mismatch
+ * (returning "Invalid order payload").
+ *
+ * Matches the official @polymarket/clob-client `generateOrderSalt` behaviour:
+ *   Math.round(Math.random() * Number.MAX_SAFE_INTEGER)
  */
 export function generateSalt(): bigint {
-    const array = new Uint8Array(32);
+    const array = new Uint32Array(2);
     crypto.getRandomValues(array);
-    return BigInt('0x' + Array.from(array).map(b => b.toString(16).padStart(2, '0')).join(''));
+    // Combine two 32-bit ints to a 53-bit safe integer.
+    const high = array[0] & 0x1fffff; // 21 bits
+    const low = array[1]; // 32 bits
+    const safe = high * 0x1_0000_0000 + low; // <= 2^53 - 1
+    return BigInt(safe);
+}
+
+/**
+ * Polymarket CLOB rounding rules (per @polymarket/clob-client ROUNDING_CONFIG).
+ * Indexed by tick size. `size` is decimals for the "size" side (shares for SELL,
+ * USDC amount for market BUY), `amount` is decimals for the USDC/derived side.
+ */
+const ROUNDING_CONFIG: Record<string, { size: number; amount: number }> = {
+    '0.1':    { size: 2, amount: 3 },
+    '0.01':   { size: 2, amount: 4 },
+    '0.001':  { size: 2, amount: 5 },
+    '0.0001': { size: 2, amount: 6 },
+};
+
+const DEFAULT_ROUNDING = ROUNDING_CONFIG['0.01']; // most markets use 0.01 tick
+
+function roundDown(value: number, decimals: number): number {
+    const f = 10 ** decimals;
+    return Math.floor(value * f) / f;
+}
+
+function roundUp(value: number, decimals: number): number {
+    const f = 10 ** decimals;
+    return Math.ceil(value * f) / f;
+}
+
+function toRawUnits(value: number): bigint {
+    // USDC + outcome tokens both have 6 decimals. Round to avoid fp drift.
+    return BigInt(Math.round(value * 1e6));
 }
 
 /**
  * Compute maker/taker amounts for a BUY order.
- * BUY side = 0: makerAmount = total USDC spent (size * price), takerAmount = size (shares)
+ * LIMIT BUY: maker = size*price (USDC, `amount` dp), taker = size (shares, `size` dp)
+ * MARKET BUY: maker = size*price (USDC, `size` dp), taker = size (shares, `amount` dp)
+ * `size` here is the share count (for limit) or derived shares (marketAmount/price) for market.
  */
 export function computeBuyAmounts(
     size: number,
     price: number,
+    opts: { isMarket?: boolean; tickSize?: string } = {},
 ): { makerAmount: bigint; takerAmount: bigint } {
-    // USDC has 6 decimals, outcome tokens have 6 decimals
-    const rawMaker = Math.round(size * price * 1e6);
-    const rawTaker = Math.round(size * 1e6);
+    const cfg = (opts.tickSize && ROUNDING_CONFIG[opts.tickSize]) || DEFAULT_ROUNDING;
+    const usdc = size * price;
+    if (opts.isMarket) {
+        // Market BUY: maker (USDC spent) -> 2 dp, taker (shares received) -> `amount` dp
+        const makerUsdc = roundDown(usdc, cfg.size);
+        const takerShares = roundDown(makerUsdc / price, cfg.amount);
+        return {
+            makerAmount: toRawUnits(makerUsdc),
+            takerAmount: toRawUnits(takerShares),
+        };
+    }
+    // Limit BUY: maker (USDC) -> `amount` dp, taker (shares) -> `size` dp
     return {
-        makerAmount: BigInt(rawMaker),
-        takerAmount: BigInt(rawTaker),
+        makerAmount: toRawUnits(roundDown(usdc, cfg.amount)),
+        takerAmount: toRawUnits(roundDown(size, cfg.size)),
     };
 }
 
 /**
  * Compute maker/taker amounts for a SELL order.
- * SELL side = 1: makerAmount = size (shares), takerAmount = total USDC received (size * price)
+ * LIMIT SELL: maker = size (shares, `size` dp), taker = size*price (USDC, `amount` dp)
+ * MARKET SELL: maker = size (shares, `size` dp), taker = size*price (USDC, `amount` dp)
  */
 export function computeSellAmounts(
     size: number,
     price: number,
+    opts: { isMarket?: boolean; tickSize?: string } = {},
 ): { makerAmount: bigint; takerAmount: bigint } {
-    const rawMaker = Math.round(size * 1e6);
-    const rawTaker = Math.round(size * price * 1e6);
+    const cfg = (opts.tickSize && ROUNDING_CONFIG[opts.tickSize]) || DEFAULT_ROUNDING;
+    const makerShares = roundDown(size, cfg.size);
+    // Round USDC up for SELL so fills at the limit price don't undershoot on the taker side.
+    const takerUsdc = roundUp(makerShares * price, cfg.amount);
     return {
-        makerAmount: BigInt(rawMaker),
-        takerAmount: BigInt(rawTaker),
+        makerAmount: toRawUnits(makerShares),
+        takerAmount: toRawUnits(takerUsdc),
+    };
+}
+
+export function serializeOrderPayload(order: {
+    salt: bigint;
+    maker: Address;
+    signer: Address;
+    taker: Address;
+    tokenId: bigint | string;
+    makerAmount: bigint;
+    takerAmount: bigint;
+    expiration: bigint;
+    nonce: bigint;
+    feeRateBps: bigint;
+    side: number;
+    signatureType: number;
+}): OrderPayload {
+    return {
+        salt: order.salt.toString(),
+        maker: order.maker,
+        signer: order.signer,
+        taker: order.taker,
+        tokenId: order.tokenId.toString(),
+        makerAmount: order.makerAmount.toString(),
+        takerAmount: order.takerAmount.toString(),
+        expiration: order.expiration.toString(),
+        nonce: order.nonce.toString(),
+        feeRateBps: order.feeRateBps.toString(),
+        side: order.side === 0 ? 'BUY' : 'SELL',
+        signatureType: order.signatureType,
     };
 }

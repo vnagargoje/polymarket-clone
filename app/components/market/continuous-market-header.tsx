@@ -52,14 +52,25 @@ export function ContinuousMarketHeader({ market, assetSymbol, currentPrice: prop
         const startTime = market.eventStartTime || market.startDate;
         if (!startTime || !market.endDate) return;
 
+        const getTagSlug = (tag?: string | { slug?: string; label?: string }) => {
+            if (!tag) {
+                return '';
+            }
+            if (typeof tag === 'string') {
+                return tag.toUpperCase();
+            }
+
+            return (tag.slug || tag.label || '').toUpperCase();
+        };
+
         // Calculate duration from tags (e.g., 5M, 15M, 1H)
-        const durationTag = market.tags?.find((t: any) =>
-            ['5M', '15M', '1H', '1D'].includes(t.slug.toUpperCase())
+        const durationTag = market.tags?.find((tag) =>
+            ['5M', '15M', '1H', '1D'].includes(getTagSlug(tag))
         );
 
         let durationMs = 0;
         if (durationTag) {
-            const slug = durationTag.slug.toUpperCase();
+            const slug = getTagSlug(durationTag);
             if (slug === '5M') durationMs = 5 * 60 * 1000;
             else if (slug === '15M') durationMs = 15 * 60 * 1000;
             else if (slug === '1H') durationMs = 60 * 60 * 1000;

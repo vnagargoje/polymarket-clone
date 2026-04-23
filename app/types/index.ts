@@ -13,6 +13,7 @@ export interface Market {
     eventStartTime?: string;
     outcomes: Outcome[];
     active: boolean;
+    closed?: boolean;
     image?: string;
     clobTokenIds?: string[];
     conditionId?: string;

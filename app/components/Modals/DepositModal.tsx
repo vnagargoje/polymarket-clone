@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useAccount, useBalance } from 'wagmi';
+import { useBalance } from 'wagmi';
 import { polygon } from 'wagmi/chains';
 import { Copy, Check, AlertTriangle, ExternalLink, ArrowLeftRight } from 'lucide-react';
 import {
@@ -9,6 +9,7 @@ import {
     DialogTitle,
     DialogDescription,
 } from '../ui/dialog';
+import { useTradingWallet } from '~/hooks/use-trading-wallet';
 
 // USDC.e (bridged) on Polygon — what the CLOB actually uses
 const POLYGON_USDC_E = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
@@ -21,27 +22,27 @@ interface DepositModalProps {
 }
 
 export function DepositModal({ isOpen, onClose }: DepositModalProps) {
-    const { address } = useAccount();
+    const { walletAddress, isProxyWallet } = useTradingWallet();
     const [copied, setCopied] = useState(false);
 
     const { data: usdcBalance } = useBalance({
-        address,
+        address: walletAddress,
         token: POLYGON_USDC_E,
         chainId: polygon.id,
-        query: { enabled: isOpen && !!address, refetchInterval: isOpen ? 6000 : false },
+        query: { enabled: isOpen && !!walletAddress, refetchInterval: isOpen ? 6000 : false },
     });
 
     const { data: usdcNativeBalance } = useBalance({
-        address,
+        address: walletAddress,
         token: POLYGON_USDC_NATIVE,
         chainId: polygon.id,
-        query: { enabled: isOpen && !!address, refetchInterval: isOpen ? 6000 : false },
+        query: { enabled: isOpen && !!walletAddress, refetchInterval: isOpen ? 6000 : false },
     });
 
     const { data: maticBalance } = useBalance({
-        address,
+        address: walletAddress,
         chainId: polygon.id,
-        query: { enabled: isOpen && !!address, refetchInterval: isOpen ? 6000 : false },
+        query: { enabled: isOpen && !!walletAddress, refetchInterval: isOpen ? 6000 : false },
     });
 
     const formattedUsdc = usdcBalance
@@ -58,15 +59,15 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const hasNativeUsdcToSwap = nativeUsdcValue > 0.01;
 
     const handleCopy = async () => {
-        if (!address) return;
+        if (!walletAddress) return;
         try {
-            await navigator.clipboard.writeText(address);
+            await navigator.clipboard.writeText(walletAddress);
             setCopied(true);
             setTimeout(() => setCopied(false), 1800);
         } catch { /* clipboard blocked */ }
     };
 
-    if (!address) return null;
+    if (!walletAddress) return null;
 
     return (
         <Dialog open={isOpen} onOpenChange={onClose}>
@@ -76,7 +77,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                         Deposit
                     </DialogTitle>
                     <DialogDescription className="text-[14px] text-gray-400 mt-2 font-medium leading-relaxed">
-                        Send USDC.e on the Polygon network to your wallet to start trading.
+                        Send USDC.e on Polygon to your active trading wallet to fund orders.
                     </DialogDescription>
                 </DialogHeader>
 
@@ -84,11 +85,11 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                     {/* Address card */}
                     <div className="bg-[#0d0e12] border border-white/5 rounded-2xl p-4">
                         <div className="text-[11px] font-black tracking-[0.15em] uppercase text-[#424b5a] mb-2">
-                            Your wallet address
+                            {isProxyWallet ? 'Proxy trading wallet' : 'Trading wallet'}
                         </div>
                         <div className="flex items-center gap-3">
                             <code className="flex-1 text-[13px] text-white font-mono break-all leading-snug">
-                                {address}
+                                {walletAddress}
                             </code>
                             <button
                                 onClick={handleCopy}
@@ -108,6 +109,12 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                             </button>
                         </div>
                     </div>
+
+                    {isProxyWallet && (
+                        <div className="rounded-xl border border-[#0094FF]/20 bg-[#0094FF]/10 p-3 text-[12px] leading-relaxed text-[#cde9ff]">
+                            This account uses a Polymarket proxy wallet. Orders fund and settle from this address, so its USDC.e balance is the one that will change after fills.
+                        </div>
+                    )}
 
                     {/* Balances — three cards: tradeable (USDC.e), swappable (native USDC), gas (MATIC) */}
                     <div className="grid grid-cols-3 gap-3">
@@ -167,7 +174,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                         <div className="text-[12px] text-amber-200/90 leading-relaxed">
                             Polymarket trades settle in <span className="font-bold">USDC.e</span> (bridged)
-                            on Polygon — not native USDC. Only send USDC.e on Polygon to this address,
+                            on Polygon — not native USDC. Only send USDC.e on Polygon to this trading wallet,
                             or deposit native USDC and swap using the button above.
                         </div>
                     </div>
@@ -175,7 +182,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                     {/* Helpful links */}
                     <div className="space-y-2">
                         <a
-                            href={`https://polygonscan.com/address/${address}`}
+                            href={`https://polygonscan.com/address/${walletAddress}`}
                             target="_blank"
                             rel="noreferrer"
                             className="flex items-center justify-between text-[13px] text-gray-400 hover:text-white transition-colors"
@@ -184,7 +191,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                             <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                         <a
-                            href={`https://polygonscan.com/token/${POLYGON_USDC_E}?a=${address}`}
+                            href={`https://polygonscan.com/token/${POLYGON_USDC_E}?a=${walletAddress}`}
                             target="_blank"
                             rel="noreferrer"
                             className="flex items-center justify-between text-[13px] text-gray-400 hover:text-white transition-colors"

@@ -28,7 +28,11 @@ async function buildL2Headers(
         ['sign'],
     );
     const sig = await crypto.subtle.sign('HMAC', cryptoKey, encoder.encode(message));
-    const signature = btoa(String.fromCharCode(...new Uint8Array(sig)));
+    // Polymarket requires URL-safe base64 (per @polymarket/clob-client hmac.ts):
+    // '+' → '-', '/' → '_', but keep the '=' padding.
+    const signature = btoa(String.fromCharCode(...new Uint8Array(sig)))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_');
 
     return {
         'POLY_SIGNATURE': signature,
@@ -60,7 +64,24 @@ export async function action({ request }: ActionFunctionArgs) {
                     return Response.json({ error: 'Missing signed order' }, { status: 400 });
                 }
 
-                const orderBody = JSON.stringify(signedOrder);
+                // Build the exact payload shape Polymarket CLOB expects.
+                // Ref: @polymarket/clob-client `orderToJson` + `NewOrder<T>`.
+                // Notes:
+                //   - order.salt must be a JSON number (not string)
+                //   - top-level must include deferExec, postOnly, owner (apiKey), orderType
+                const { order, signature, owner, orderType } = signedOrder;
+                const orderPayload = {
+                    order: {
+                        ...order,
+                        salt: Number.parseInt(String(order.salt), 10),
+                        signature,
+                    },
+                    owner,
+                    orderType,
+                    deferExec: false,
+                    postOnly: false,
+                };
+                const orderBody = JSON.stringify(orderPayload);
                 const l2Headers = await buildL2Headers(
                     apiKeys.apiKey, apiKeys.secret, apiKeys.passphrase,
                     timestamp, 'POST', '/order', orderBody,
@@ -76,7 +97,22 @@ export async function action({ request }: ActionFunctionArgs) {
                     body: orderBody,
                 });
 
-                const data = await response.json();
+                const raw = await response.text();
+                let data: any;
+                try {
+                    data = JSON.parse(raw);
+                } catch {
+                    data = { error: raw };
+                }
+
+                if (!response.ok) {
+                    // Surface full upstream detail so the client can show it.
+                    console.error('[trade/post-order] CLOB rejected order', {
+                        status: response.status,
+                        upstreamBody: raw,
+                        sentPayload: orderPayload,
+                    });
+                }
                 return Response.json(data, { status: response.ok ? 200 : response.status });
             }
 

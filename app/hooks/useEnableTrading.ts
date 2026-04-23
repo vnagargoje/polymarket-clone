@@ -88,12 +88,10 @@ export function useEnableTrading() {
     const [isLoading, setIsLoading] = useState(false);
 
     /**
-     * Option A (EOA-only): the user's MetaMask EOA is always the funder.
-     * We still hit `/data/proxy?address=…` purely to log/inform the user if a
-     * polymarket.com proxy exists with funds elsewhere, but we always pin
-     * sigType=0, proxyAddress=EOA. No proxy deployment is attempted from our
-     * app; any pre-existing Safe funds remain on polymarket.com and are not
-     * accessible via this flow.
+     * Resolve the effective Polymarket trading wallet.
+     * - If polymarket.com already provisioned a browser-wallet Safe, use it as
+     *   the funder with signatureType=2.
+     * - Otherwise fall back to direct EOA trading with signatureType=0.
      */
     const checkProxyAddress = useCallback(async () => {
         if (!address) return null;
@@ -101,9 +99,10 @@ export function useEnableTrading() {
             const response = await axios.get(`${CLOB_API_URL}/data/proxy?address=${address}`);
             const proxy: string | undefined = response.data?.proxy;
             if (proxy && /^0x[0-9a-fA-F]{40}$/.test(proxy)) {
-                // User has a polymarket.com Safe — log for visibility, but we
-                // still trade from the EOA under Option A.
-                console.info('[enable-trading] detected polymarket.com proxy (not used in EOA mode):', proxy);
+                setTradingState('proxyAddress', proxy);
+                setTradingState('signatureType', 2);
+                setTradingState('isProxyDeployed', true);
+                return proxy;
             }
         } catch {
             // 404 is expected for fresh wallets.
@@ -121,9 +120,9 @@ export function useEnableTrading() {
     }, [address, checkProxyAddress]);
 
     /**
-     * Kept for modal compat: re-detects wallet type (no on-chain deploy).
+     * Kept for modal compat: re-detect the effective funder wallet.
      * Polymarket Safe proxies are provisioned via polymarket.com onboarding,
-     * so there is nothing to sign or send from here.
+     * so there is nothing to deploy from this app.
      */
     const deployProxy = useCallback(async () => {
         if (!address) return;
@@ -165,6 +164,11 @@ export function useEnableTrading() {
                     };
                 }
             } catch {
+                if (useStore.getState().trading.signatureType === 2) {
+                    setTradingState('isTokensApproved', true);
+                    return;
+                }
+
                 // No existing key — will create below.
             }
 

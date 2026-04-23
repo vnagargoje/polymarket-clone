@@ -181,7 +181,7 @@ export default function MarketPage() {
     const [side, setSide] = useState<'YES' | 'NO'>(urlSide || 'YES');
     const [shares, setShares] = useState<string>('');
     const [limitPrice, setLimitPrice] = useState<string>('');
-    const [orderType, setOrderType] = useState<'Limit' | 'Market'>('Limit');
+    const [orderType, setOrderType] = useState<'Limit' | 'Market'>('Market');
     const [showOrderTypeMenu, setShowOrderTypeMenu] = useState(false);
     const [marketAmount, setMarketAmount] = useState<string>('');
     const [isEnableTradingModalOpen, setIsEnableTradingModalOpen] = useState(false);
@@ -606,8 +606,23 @@ export default function MarketPage() {
         };
     }, [outcomes]);
 
-    // Live WebSocket prices for all outcomes
-    const livePrices = useRealTimePrices(market?.clobTokenIds || []);
+    // Live WebSocket prices for all outcomes.
+    // Once the market has closed / ended, we stop subscribing so the UI
+    // doesn't keep nudging numbers (residual order-book churn) after resolution.
+    const isMarketClosed = useMemo(() => {
+        if (!market) return false;
+        if (market.closed === true) return true;
+        if (market.active === false) return true;
+        if (market.acceptingOrders === false) return true;
+        if (market.endDate) {
+            const endMs = new Date(market.endDate).getTime();
+            if (Number.isFinite(endMs) && endMs < Date.now()) return true;
+        }
+        return false;
+    }, [market]);
+    const livePrices = useRealTimePrices(
+        isMarketClosed ? [] : (market?.clobTokenIds || []),
+    );
 
     const { trading, optimisticPositions, applyOptimisticTrade } = useStore();
     const queryClient = useQueryClient();
