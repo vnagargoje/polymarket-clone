@@ -80,13 +80,13 @@ export function RecurringMarketView({
     }, [market.title]);
 
     // Countdown timer
-    const [countdown, setCountdown] = useState({ mins: 0, secs: 0 });
+    const [countdown, setCountdown] = useState({ hours: 0, mins: 0, secs: 0 });
     useEffect(() => {
         const endTime = windowEndMs ?? new Date(market.endDate).getTime();
         const tick = () => {
             const diff = Math.max(0, endTime - Date.now());
             const totalSecs = Math.floor(diff / 1000);
-            setCountdown({ mins: Math.floor(totalSecs / 60), secs: totalSecs % 60 });
+            setCountdown({ hours: Math.floor(totalSecs / 3600), mins: Math.floor((totalSecs % 3600) / 60), secs: totalSecs % 60 });
         };
         tick();
         const id = setInterval(tick, 1000);
@@ -209,7 +209,12 @@ export function RecurringMarketView({
         }
     }, [market.endDate, windowEndMs, windowMinutes, windowStartMs]);
 
-    const isExpired = countdown.mins === 0 && countdown.secs === 0;
+    // Use API active flag as primary source of truth.
+    // Only fall back to timer-based check when active is explicitly false.
+    const isExpired = market.active === false || (
+        market.active === undefined &&
+        countdown.hours === 0 && countdown.mins === 0 && countdown.secs === 0
+    );
     const canNavigateSlots = Boolean(slotNavItems && slotNavItems.length > 0 && onSelectSlot);
 
     const orderBookRef = useRef<HTMLDivElement>(null);
@@ -346,7 +351,7 @@ export function RecurringMarketView({
                         >
                             {isExpired
                                 ? 'Done'
-                                : `${String(countdown.mins).padStart(2, '0')}:${String(countdown.secs).padStart(2, '0')}`}
+                                : `${String(countdown.hours).padStart(2, '0')} : ${String(countdown.mins).padStart(2, '0')} : ${String(countdown.secs).padStart(2, '0')}`}
                         </div>
                     </div>
                 </div>
