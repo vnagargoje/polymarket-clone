@@ -447,6 +447,27 @@ export async function loader({ request }: LoaderFunctionArgs) {
         });
     }
 
+    // recurring-pool: all upcoming slots for the next 24 h, no isTitleTimeActive filter.
+    // Used by the slot-navigator to show every time window for the current poll.
+    if (marketType === 'recurring-pool') {
+        const rawMarkets = await fetchRecurringLiveMarkets({ limit: 500, offset: 0, full24h: true });
+        const nowMs = Date.now();
+        // Keep future slots only (endDate > now). No title-time filter so all
+        // upcoming windows (e.g. 10:00AM, 10:05AM …) are included.
+        const upcoming = rawMarkets
+            .filter(m => m.endDate && new Date(m.endDate).getTime() > nowMs)
+            .slice(0, limit);
+        // Optionally narrow by keyword search so the caller can filter by asset.
+        const q = (search || '').toLowerCase().trim();
+        const filtered = q
+            ? upcoming.filter(m => (m.title || '').toLowerCase().includes(q))
+            : upcoming;
+        return Response.json({
+            data: filtered,
+            meta: { total: filtered.length, hasMore: false, page: 1, limit },
+        });
+    }
+
     let gammaUrl = new URL(GAMMA_API_URL);
     if (search && search.trim()) {
         gammaUrl = new URL(GAMMA_SEARCH_URL);

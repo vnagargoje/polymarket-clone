@@ -1,5 +1,6 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { POLYMARKET_ENDPOINTS, isNetworkResolutionError } from '../_shared/polymarket-endpoints';
+import { polymarketFetch } from '../_shared/polymarket-fetch';
 
 const GAMMA_EVENTS = `${POLYMARKET_ENDPOINTS.gammaApiBase}/events`;
 const DATA_API = POLYMARKET_ENDPOINTS.dataApiBase;
@@ -10,7 +11,7 @@ async function fetchWithTimeout(input: string, init?: RequestInit, timeoutMs = 8
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
-        return await fetch(input, { ...init, signal: controller.signal });
+        return await polymarketFetch(input, { ...init, signal: controller.signal });
     } finally {
         clearTimeout(timeout);
     }

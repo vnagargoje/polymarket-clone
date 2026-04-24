@@ -96,7 +96,7 @@ export async function fetchOHLCData(
     if (startTimeMs) params.set('startTime', String(startTimeMs));
     if (endTimeMs) params.set('endTime', String(endTimeMs));
 
-    const url = `https://api.binance.com/api/v3/klines?${params}`;
+    const url = `/api/binance/klines?${params}`;
     const response = await fetch(url);
     
     if (!response.ok) {
@@ -126,7 +126,7 @@ export async function fetchOHLCData(
  */
 export async function fetchCurrentPrice(symbol: string): Promise<number | null> {
   try {
-    const url = `https://api.binance.com/api/v3/ticker/price?symbol=${symbol.toUpperCase()}`;
+    const url = `/api/binance/ticker/price?symbol=${symbol.toUpperCase()}`;
     const response = await fetch(url);
     
     if (!response.ok) {

@@ -592,8 +592,8 @@ function TimeSlotNavigator({
                             slot.isActive
                                 ? 'bg-[#f0a500]/10 border-[#f0a500]/30 text-[#f0a500] shadow-[0_0_12px_rgba(240,165,0,0.1)]'
                                 : slot.isPast
-                                  ? 'text-[#616880]/60 border-transparent hover:text-white hover:bg-white/5'
-                                  : 'text-[#616880] border-transparent hover:text-white hover:bg-white/5',
+                                    ? 'text-[#616880]/60 border-transparent hover:text-white hover:bg-white/5'
+                                    : 'text-[#616880] border-transparent hover:text-white hover:bg-white/5',
                         )}
                     >
                         {slot.label}

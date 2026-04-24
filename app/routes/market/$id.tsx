@@ -180,7 +180,7 @@ export default function MarketPage() {
     const [side, setSide] = useState<'YES' | 'NO'>(urlSide || 'YES');
     const [shares, setShares] = useState<string>('');
     const [limitPrice, setLimitPrice] = useState<string>('');
-    const [orderType, setOrderType] = useState<'Limit' | 'Market'>('Limit');
+    const [orderType, setOrderType] = useState<'Limit' | 'Market'>('Market');
     const [showOrderTypeMenu, setShowOrderTypeMenu] = useState(false);
     const [marketAmount, setMarketAmount] = useState<string>('');
     const [isEnableTradingModalOpen, setIsEnableTradingModalOpen] = useState(false);
@@ -274,8 +274,11 @@ export default function MarketPage() {
         queryFn: () => getMarkets({
             limit: 500,
             search: recurringAssetSearch || undefined,
-            marketType: 'recurring-live',
-            full24h: true,
+            // Use 'recurring-pool' which returns ALL upcoming slots for the day
+            // without the isTitleTimeActive filter that 'recurring-live' applies.
+            // That filter restricts results to only the currently-active window,
+            // leaving just 1-2 slots in the navigator instead of the full day.
+            marketType: 'recurring-pool',
         }),
         enabled: isRecurring && !!recurringAssetSearch,
         staleTime: 60000,
@@ -330,6 +333,19 @@ export default function MarketPage() {
         setSelectedRecurringDuration(currentRecurringDuration);
     }, [currentRecurringDuration, isRecurring, marketId]);
 
+    // Derive the "family" base title of the current market so we only include
+    // sibling slots (same poll type) in the duration buckets.
+    // "Ethereum Up or Down - April 23, 5:30AM-5:35AM ET" → "ethereum up or down"
+    // "Bitcoin Up or Down - 5 Minutes" → "bitcoin up or down"
+    const recurringFamilyBase = useMemo(() => {
+        if (!market) return '';
+        return market.title
+            .replace(/\s*-\s*(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?.*$/i, '')
+            .replace(/\s*-\s*\d+\s*min(utes?)?.*$/i, '')
+            .trim()
+            .toLowerCase();
+    }, [market]);
+
     const recurringDurationBuckets = useMemo(() => {
         const bucketMap = new Map<number, any[]>();
         const pool = recurringPoolQuery.data?.data || [];
@@ -353,7 +369,7 @@ export default function MarketPage() {
         }
 
         return bucketMap;
-    }, [recurringPoolQuery.data?.data]);
+    }, [recurringPoolQuery.data?.data, recurringFamilyBase]);
 
     const selectedDurationMarkets = recurringDurationBuckets.get(selectedRecurringDuration) || [];
     const selectedDurationIndex = selectedDurationMarkets.findIndex((entry) => matchesRecurringEntry(entry));
@@ -376,16 +392,25 @@ export default function MarketPage() {
         });
     }, [selectedDurationIndex, selectedDurationMarkets]);
 
+    // Tick every second so the "live market" lookup below re-evaluates once
+    // the current slot's end time passes. Without this, `liveMarket` stays
+    // pointed at the old (now-expired) slot until the markets list refetches.
+    const [nowTick, setNowTick] = useState(() => Date.now());
+    useEffect(() => {
+        const id = setInterval(() => setNowTick(Date.now()), 1000);
+        return () => clearInterval(id);
+    }, []);
+
     // Find the currently live market in this duration bucket (first one whose endDate hasn't passed)
     const liveMarket = useMemo(() => {
-        const now = Date.now();
+        const now = nowTick;
         for (const entry of selectedDurationMarkets) {
             if (new Date(entry.endDate).getTime() > now) {
                 return entry;
             }
         }
         return null;
-    }, [selectedDurationMarkets]);
+    }, [selectedDurationMarkets, nowTick]);
 
     const liveMarketHref = useMemo(() => {
         if (!liveMarket) return null;
@@ -628,8 +653,23 @@ export default function MarketPage() {
         };
     }, [outcomes]);
 
-    // Live WebSocket prices for all outcomes
-    const livePrices = useRealTimePrices(market?.clobTokenIds || []);
+    // Live WebSocket prices for all outcomes.
+    // Once the market has closed / ended, we stop subscribing so the UI
+    // doesn't keep nudging numbers (residual order-book churn) after resolution.
+    const isMarketClosed = useMemo(() => {
+        if (!market) return false;
+        if (market.closed === true) return true;
+        if (market.active === false) return true;
+        if (market.acceptingOrders === false) return true;
+        if (market.endDate) {
+            const endMs = new Date(market.endDate).getTime();
+            if (Number.isFinite(endMs) && endMs < Date.now()) return true;
+        }
+        return false;
+    }, [market]);
+    const livePrices = useRealTimePrices(
+        isMarketClosed ? [] : (market?.clobTokenIds || []),
+    );
 
     const { trading, optimisticPositions, applyOptimisticTrade } = useStore();
     const { placeOrder, isSubmitting } = useTrading();

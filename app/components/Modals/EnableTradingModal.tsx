@@ -49,7 +49,7 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
         {
             id: 1,
             title: 'Confirm Wallet',
-            description: 'Use your connected EOA as the funder for orders.',
+            description: 'Detect the effective Polymarket trading wallet. Browser-wallet accounts use the proxy wallet as the funder.',
             icon: Wallet,
             isDone: trading.isProxyDeployed,
         },
@@ -63,7 +63,9 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
         {
             id: 3,
             title: 'Approve Tokens',
-            description: 'One-time approvals for USDC.e and outcome tokens. Requires a small amount of MATIC for gas.',
+            description: trading.signatureType === 2
+                ? 'Proxy wallet detected. Polymarket manages the required approvals, so this step completes automatically.'
+                : 'One-time approvals for USDC.e and outcome tokens. Requires a small amount of POL for gas.',
             icon: Landmark,
             isDone: trading.isTokensApproved,
         },

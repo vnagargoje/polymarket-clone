@@ -20,6 +20,7 @@ import {
     generateSalt,
     computeBuyAmounts,
     computeSellAmounts,
+    serializeOrderPayload,
     type SignedOrder,
 } from '~/services/trading/signing';
 
@@ -75,6 +76,11 @@ async function callTradeApi(body: Record<string, any>): Promise<any> {
     });
     const data = await res.json();
     if (!res.ok && !data.success) {
+        // Force full object expansion in DevTools and include a text dump.
+        console.error(
+            `[callTradeApi] CLOB error (status ${res.status}) action=${body.action} — ${JSON.stringify(data)}`,
+        );
+        console.error('[callTradeApi] CLOB error response (object)', data);
         throw new Error(data.errorMsg || data.error || `Trade API error: ${res.status}`);
     }
     return data;
@@ -105,9 +111,18 @@ export function useTrading() {
                 address,
                 tokenId,
             });
-            return Number(data.fee_rate_bps || data.feeRateBps || 0);
-        } catch {
-            return 0; // Default to 0 bps if fee check fails
+            // CLOB /fee-rate returns { base_fee: number } in bps (per @polymarket/clob-client).
+            const bps = Number(
+                data.base_fee ?? data.fee_rate_bps ?? data.feeRateBps,
+            );
+            if (!Number.isFinite(bps)) {
+                console.warn('[getFeeRate] unexpected response shape, defaulting to 0:', data);
+                return 0;
+            }
+            return bps;
+        } catch (err) {
+            console.warn('[getFeeRate] error, defaulting to 0:', err);
+            return 0;
         }
     }, [trading.apiKeys, address]);
 
@@ -166,9 +181,10 @@ export function useTrading() {
 
             // Build the order struct
             const sideNum = tradeType === 'BUY' ? 0 : 1;
+            const isMarket = orderType !== 'Limit';
             const { makerAmount, takerAmount } = sideNum === 0
-                ? computeBuyAmounts(effectiveSize, effectivePrice)
-                : computeSellAmounts(effectiveSize, effectivePrice);
+                ? computeBuyAmounts(effectiveSize, effectivePrice, { isMarket })
+                : computeSellAmounts(effectiveSize, effectivePrice, { isMarket });
 
             const expiration = expirationSeconds > 0
                 ? BigInt(Math.floor(Date.now() / 1000) + 60 + expirationSeconds) // +60s security threshold
@@ -192,6 +208,32 @@ export function useTrading() {
             // Choose domain based on neg risk
             const domain = negRisk ? NEG_RISK_ORDER_DOMAIN : ORDER_DOMAIN;
 
+            if (typeof window !== 'undefined') {
+                // Useful during development – drop if too noisy.
+                console.log('[placeOrder] signing order', {
+                    domain,
+                    sigType,
+                    funder,
+                    signer: address,
+                    negRisk,
+                    orderType,
+                    tradeType,
+                    side,
+                    effectivePrice,
+                    effectiveSize,
+                    orderStruct: {
+                        ...orderStruct,
+                        salt: orderStruct.salt.toString(),
+                        tokenId: orderStruct.tokenId.toString(),
+                        makerAmount: orderStruct.makerAmount.toString(),
+                        takerAmount: orderStruct.takerAmount.toString(),
+                        expiration: orderStruct.expiration.toString(),
+                        nonce: orderStruct.nonce.toString(),
+                        feeRateBps: orderStruct.feeRateBps.toString(),
+                    },
+                });
+            }
+
             // Sign the order via wagmi (prompts MetaMask)
             const signature = await signTypedDataAsync({
                 domain: { ...domain },
@@ -212,14 +254,15 @@ export function useTrading() {
 
             // Build the signed order payload to post
             const signedOrder: SignedOrder = {
-                order: {
-                    ...orderStruct,
-                    tokenId: tokenId, // CLOB expects string tokenId
-                },
+                order: serializeOrderPayload(orderStruct),
                 signature,
-                owner: funder,
+                owner: trading.apiKeys.apiKey, // API key UUID, not funder address
                 orderType: clobOrderType,
             };
+
+            if (typeof window !== 'undefined') {
+                console.log('[placeOrder] posting signed order', signedOrder);
+            }
 
             // POST through our server proxy
             const result = await callTradeApi({

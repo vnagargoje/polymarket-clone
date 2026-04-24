@@ -101,11 +101,11 @@ export function truncateMiddle(text: string, startChars: number = 7, endChars: n
     return `${text.slice(0, startChars)}...${text.slice(-endChars)}`;
 }
 
-const CLOB_API_BASE = 'https://clob.polymarket.com';
+const DATA_API_BASE = '/api/data';
 
 export async function getPublicProfile(address: string) {
     try {
-        const response = await fetch(`${CLOB_API_BASE}/public-profile?address=${address}`);
+        const response = await fetch(`${DATA_API_BASE}/public-profile?address=${address}`);
         if (!response.ok) return null;
         return await response.json();
     } catch (e) {
@@ -115,7 +115,7 @@ export async function getPublicProfile(address: string) {
 
 export async function getPositions(address: string) {
     try {
-        const response = await fetch(`${CLOB_API_BASE}/positions?user=${address}`);
+        const response = await fetch(`${DATA_API_BASE}/positions?user=${address}`);
         if (!response.ok) return [];
         return await response.json();
     } catch (e) {
@@ -125,10 +125,73 @@ export async function getPositions(address: string) {
 
 export async function getClosedPositions(address: string) {
     try {
-        const response = await fetch(`${CLOB_API_BASE}/closed-positions?user=${address}`);
+        const response = await fetch(`${DATA_API_BASE}/closed-positions?user=${address}`);
         if (!response.ok) return [];
         return await response.json();
     } catch (e) {
+        return [];
+    }
+}
+
+export interface UserTrade {
+    /** Polymarket internal trade id (if present), else transactionHash. */
+    id: string;
+    transactionHash?: string;
+    /** Unix ms */
+    timestamp: number;
+    side: 'BUY' | 'SELL';
+    size: number;            // shares
+    price: number;           // 0..1
+    usdcSize: number;        // USDC notional
+    outcome: string;         // "Yes" / "No" / candidate
+    conditionId?: string;
+    eventSlug?: string;
+    slug?: string;           // market slug
+    title?: string;          // market question / event title
+    icon?: string;
+    asset?: string;          // CLOB token id (ERC-1155)
+}
+
+/**
+ * Fetch a user's recent trades from Polymarket's data-api (via our proxy).
+ * Returns normalized items; empty array on error.
+ */
+export async function getUserTrades(
+    address: string,
+    opts: { limit?: number; offset?: number; conditionId?: string } = {},
+): Promise<UserTrade[]> {
+    try {
+        const params = new URLSearchParams({ user: address });
+        if (opts.limit) params.set('limit', String(opts.limit));
+        if (opts.offset) params.set('offset', String(opts.offset));
+        if (opts.conditionId) params.set('market', opts.conditionId);
+
+        const res = await fetch(`/api/trades?${params.toString()}`);
+        if (!res.ok) return [];
+        const data = await res.json();
+        if (!Array.isArray(data)) return [];
+
+        return data.map((t: any): UserTrade => {
+            const size = Number(t.size) || 0;
+            const price = Number(t.price) || 0;
+            return {
+                id: t.transactionHash || `${t.conditionId ?? ''}-${t.timestamp ?? ''}-${Math.random().toString(36).slice(2, 8)}`,
+                transactionHash: t.transactionHash,
+                timestamp: (Number(t.timestamp) || 0) * 1000,
+                side: (t.side || '').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
+                size,
+                price,
+                usdcSize: Number(t.usdcSize) || size * price,
+                outcome: t.outcome ?? '',
+                conditionId: t.conditionId,
+                eventSlug: t.eventSlug,
+                slug: t.slug,
+                title: t.title,
+                icon: t.icon,
+                asset: t.asset,
+            };
+        });
+    } catch {
         return [];
     }
 }

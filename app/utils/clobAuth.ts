@@ -26,7 +26,7 @@ export const CLOB_TYPES = {
 export const POLYGON_USDC = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as Address;
 export const GNOSIS_SAFE_PROXY_FACTORY = '0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2' as Address;
 export const SAFE_MASTER_COPY = '0xd9Db270c1B5E3Bd161E8c8503c55ceABeE709552' as Address;
-export const CLOB_API_URL = 'https://clob.polymarket.com';
+export const CLOB_API_URL = '/api/clob';
 
 export const GNOSIS_SAFE_PROXY_FACTORY_ABI = [
     {
