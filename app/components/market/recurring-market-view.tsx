@@ -255,15 +255,9 @@ export function RecurringMarketView({
         }
     }, [market.endDate, windowEndMs, windowMinutes, windowStartMs]);
 
-    // A recurring slot has a hard end time, so the countdown is the
-    // authoritative signal for expiry. The API `active` flag lags behind
-    // (Polymarket only flips it after on-chain resolution), so relying on it
-    // would leave the "LIVE" badge stuck after the window has ended. Fall back
-    // to the API flag only when we have no end time to time against.
-    const countdownZero =
-        countdown.hours === 0 && countdown.mins === 0 && countdown.secs === 0;
-    const hasEndTime = Boolean(windowEndMs) || Boolean(market.endDate);
-    const isExpired = hasEndTime ? countdownZero : market.active === false;
+    // Use current time vs window end as primary truth for expiration in recurring markets.
+    // This ensures the "Go to live market" button appears immediately at 00:00:00.
+    const isExpired = market.active === false || Date.now() >= (windowEndMs ?? new Date(market.endDate).getTime());
     const canNavigateSlots = Boolean(slotNavItems && slotNavItems.length > 0 && onSelectSlot);
 
     const orderBookRef = useRef<HTMLDivElement>(null);
@@ -480,7 +474,7 @@ export function RecurringMarketView({
                 </div>
                 <div className="p-0">
                     {activeOutcome?.clobTokenId ? (
-                        <OrderBook tokenId={activeOutcome.clobTokenId} side={orderBookSide} />
+                        <OrderBook tokenId={activeOutcome.clobTokenId} side={orderBookSide} isRecurring={true} />
                     ) : (
                         <div className="p-8 text-center text-muted-foreground/40 italic text-[13px]">
                             No order book available for this market
@@ -598,8 +592,8 @@ function TimeSlotNavigator({
                             slot.isActive
                                 ? 'bg-[#f0a500]/10 border-[#f0a500]/30 text-[#f0a500] shadow-[0_0_12px_rgba(240,165,0,0.1)]'
                                 : slot.isPast
-                                  ? 'text-[#616880]/60 border-transparent hover:text-white hover:bg-white/5'
-                                  : 'text-[#616880] border-transparent hover:text-white hover:bg-white/5',
+                                    ? 'text-[#616880]/60 border-transparent hover:text-white hover:bg-white/5'
+                                    : 'text-[#616880] border-transparent hover:text-white hover:bg-white/5',
                         )}
                     >
                         {slot.label}
