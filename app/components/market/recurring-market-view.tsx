@@ -255,12 +255,9 @@ export function RecurringMarketView({
         }
     }, [market.endDate, windowEndMs, windowMinutes, windowStartMs]);
 
-    // Use API active flag as primary source of truth.
-    // Only fall back to timer-based check when active is explicitly false.
-    const isExpired = market.active === false || (
-        market.active === undefined &&
-        countdown.hours === 0 && countdown.mins === 0 && countdown.secs === 0
-    );
+    // Use current time vs window end as primary truth for expiration in recurring markets.
+    // This ensures the "Go to live market" button appears immediately at 00:00:00.
+    const isExpired = market.active === false || Date.now() >= (windowEndMs ?? new Date(market.endDate).getTime());
     const canNavigateSlots = Boolean(slotNavItems && slotNavItems.length > 0 && onSelectSlot);
 
     const orderBookRef = useRef<HTMLDivElement>(null);
@@ -477,7 +474,7 @@ export function RecurringMarketView({
                 </div>
                 <div className="p-0">
                     {activeOutcome?.clobTokenId ? (
-                        <OrderBook tokenId={activeOutcome.clobTokenId} side={orderBookSide} />
+                        <OrderBook tokenId={activeOutcome.clobTokenId} side={orderBookSide} isRecurring={true} />
                     ) : (
                         <div className="p-8 text-center text-muted-foreground/40 italic text-[13px]">
                             No order book available for this market

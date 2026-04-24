@@ -9,7 +9,7 @@ import { useSparklineQuery } from '~/hooks/queries/history';
 import { formatNumber, cn, formatDate, truncateMiddle } from '~/utils/utils';
 import { TrendingUp, TrendingDown, Clock, Activity, BarChart3 } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, YAxis } from 'recharts';
-import { getMarketDisplayTitle } from '~/utils/market-utils';
+import { getMarketDisplayTitle, isRecurringMarket } from '~/utils/market-utils';
 
 function formatProbability(p: number) {
     if (p > 0 && p < 0.01) return '<1%';
@@ -161,7 +161,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
             .join('|'),
     ]);
 
-    const isDirectional = market.title.toLowerCase().includes('up or down');
+    const isDirectional = isRecurringMarket(market);
     const isMultiChoice = !isDirectional && market.outcomes.length > 2;
     const isComparison = !isDirectional && !isMultiChoice && market.outcomes.length === 2 && !market.outcomes.some(o => ['yes', 'no'].includes(o.name.toLowerCase()));
     const isProbability = !isDirectional && !isMultiChoice && !isComparison;

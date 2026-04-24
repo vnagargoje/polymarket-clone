@@ -18,11 +18,15 @@ interface OrderBookData {
 interface OrderBookProps {
     tokenId: string;
     side: 'YES' | 'NO';
+    isRecurring?: boolean;
 }
 
 
-function formatPrice(priceStr: string): string {
+function formatPrice(priceStr: string, isRecurring: boolean = false): string {
     const p = parseFloat(priceStr);
+    if (isRecurring) {
+        return `${Math.round(p * 100)}¢`;
+    }
     return `$${p.toFixed(3).replace(/\.?0+$/, '')}`;
 }
 
@@ -35,7 +39,7 @@ function formatTotal(total: number): string {
     return '$' + total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-export function OrderBook({ tokenId, side }: OrderBookProps) {
+export function OrderBook({ tokenId, side, isRecurring = false }: OrderBookProps) {
     const { data, isLoading, refetch } = useOrderBookQuery({
         variables: tokenId,
         enabled: !!tokenId,
@@ -168,7 +172,7 @@ export function OrderBook({ tokenId, side }: OrderBookProps) {
                                             style={{ width: `${depthPct}%` }}
                                         />
                                         <div className="relative z-10 grid grid-cols-3 w-full items-center text-[12.5px] font-medium">
-                                            <span className="text-[#ef4444] font-bold tracking-tight">{formatPrice(ask.price)}</span>
+                                            <span className="text-[#ef4444] font-bold tracking-tight">{formatPrice(ask.price, isRecurring)}</span>
                                             <span className="text-muted-foreground/60 text-center font-bold">{formatShares(ask.size)}</span>
                                             <span className="text-muted-foreground/60 text-right font-bold tabular-nums">{formatTotal(askCumUsd[i])}</span>
                                         </div>
@@ -185,15 +189,15 @@ export function OrderBook({ tokenId, side }: OrderBookProps) {
                     >
                         <div className="flex items-center gap-1.5 justify-start">
                             <span>Spread:</span>
-                            <span>{spread !== null ? `${(spread * 100).toFixed(1)}¢` : '--'}</span>
+                            <span>{spread !== null ? `${(spread * 100).toFixed(isRecurring ? 0 : 1)}¢` : '--'}</span>
                         </div>
                         <div className="text-[15px] text-foreground tracking-[0.5px] flex items-center gap-1.5 justify-center">
-                            {lastPrice !== null ? `${(lastPrice * 100).toFixed(0)}¢` : '--'}
+                            {lastPrice !== null ? `${(lastPrice * 100).toFixed(isRecurring ? 0 : 1)}¢` : '--'}
                             <span className="text-[14px] text-white lowercase tracking-[0.1em]">last</span>
                         </div>
                         <div className="flex items-center gap-1.5 justify-end">
                             <span>Mid:</span>
-                            <span>{midPrice !== null ? `${(midPrice * 100).toFixed(1)}¢` : '--'}</span>
+                            <span>{midPrice !== null ? `${(midPrice * 100).toFixed(isRecurring ? 0 : 1)}¢` : '--'}</span>
                         </div>
                     </div>
 
@@ -212,7 +216,7 @@ export function OrderBook({ tokenId, side }: OrderBookProps) {
                                             style={{ width: `${depthPct}%` }}
                                         />
                                         <div className="relative z-10 grid grid-cols-3 w-full items-center text-[12.5px] font-medium">
-                                            <span className="text-[#22c55e] font-bold tracking-tight">{formatPrice(bid.price)}</span>
+                                            <span className="text-[#22c55e] font-bold tracking-tight">{formatPrice(bid.price, isRecurring)}</span>
                                             <span className="text-muted-foreground/60 text-center font-bold">{formatShares(bid.size)}</span>
                                             <span className="text-muted-foreground/60 text-right font-bold tabular-nums">{formatTotal(bidCumUsd[i])}</span>
                                         </div>

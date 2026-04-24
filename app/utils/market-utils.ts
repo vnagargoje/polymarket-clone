@@ -15,14 +15,37 @@ function getTagSlug(tag: unknown): string {
 }
 
 /**
+ * Detects if a market is recurring (Up/Down, timeframe-based).
+ */
+export function isRecurringMarket(market?: Market): boolean {
+    if (!market) return false;
+    if (market.isRecurring === true) return true;
+    
+    const t = market.title || '';
+    const isUpDown = /up\s+or\s+down/i.test(t);
+    if (!isUpDown) {
+        // Also check tags for recurring indicators
+        const hasRecurringTag = market.tags?.some((tag) => {
+            const slug = getTagSlug(tag).toLowerCase();
+            return slug === 'up-or-down' || slug === 'recurring';
+        });
+        if (!hasRecurringTag) return false;
+    }
+
+    // Match "5 Minutes", "1 Day", "Hourly", "4:05AM-4:10AM", or "7AM ET" style
+    return /(\d+\s*min|1\s*day|hourly|\d+\s*hour)/i.test(t) || 
+           /\d{1,2}:\d{2}(?:AM|PM)-\d{1,2}:\d{2}(?:AM|PM)/i.test(t) || 
+           /\d{1,2}(?:AM|PM)\s*ET/i.test(t);
+}
+
+/**
  * Splits a market title into a main title and a subtitle (e.g. for crypto markets)
  * matching Polymarket production UI.
  */
 export function getMarketDisplayTitle(market?: Market): DisplayTitle {
     if (!market?.title) return { main: '', sub: '' };
 
-    const isDirectional = market.tags?.some((tag) => getTagSlug(tag) === 'up-or-down') ||
-        market.title.toLowerCase().includes('up or down');
+    const isDirectional = isRecurringMarket(market);
 
     if (isDirectional) {
         const parts = market.title.split(' - ');

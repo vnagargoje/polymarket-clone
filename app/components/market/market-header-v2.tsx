@@ -1,4 +1,4 @@
-import { cn, formatNumber } from '~/utils/utils';
+import { cn, formatNumber, formatCent } from '~/utils/utils';
 
 interface MarketHeaderV2Props {
     title: string;
@@ -14,6 +14,7 @@ interface MarketHeaderV2Props {
     yesLabel?: string;
     noLabel?: string;
     isBinary?: boolean;
+    isRecurring?: boolean;
     onVote?: (side: 'yes' | 'no') => void;
 }
 
@@ -31,19 +32,11 @@ export function MarketHeaderV2({
     yesLabel = 'YES',
     noLabel = 'NO',
     isBinary = false,
+    isRecurring = false,
     onVote
 }: MarketHeaderV2Props) {
-    const formatCents = (val: number) => {
-        const cents = val * 100;
-        if (isBinary) {
-            return Math.round(cents).toString();
-        }
-        // For multi-choice, show 1 decimal if it's not a round number or if precision is needed
-        return Number.isInteger(cents) ? cents.toString() : cents.toFixed(1);
-    };
-
-    const yesCents = formatCents(yesPrice);
-    const noCents = formatCents(noPrice);
+    const yesCents = formatCent(yesPrice, isRecurring);
+    const noCents = formatCent(noPrice, isRecurring);
     const isPositive = yesChange >= 0;
 
     return (
