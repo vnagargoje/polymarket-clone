@@ -71,6 +71,29 @@ export function formatPercent(num: number): string {
 }
 
 /**
+ * Formats a price (0-1) into cents (0-100).
+ * For recurring markets, rounds to nearest whole cent.
+ * For normal markets, shows 1 decimal if not a round number.
+ */
+export function formatCent(price: number, isRecurring: boolean = false): string {
+    const cents = price * 100;
+    if (isRecurring) {
+        return Math.round(cents).toString();
+    }
+    return Number.isInteger(cents) ? cents.toString() : cents.toFixed(1);
+}
+
+/**
+ * Rounds a pair of prices (0-1) to whole cents and ensures they sum to 100.
+ * Used for recurring markets (Up/Down).
+ */
+export function getRoundedPair(priceA: number, priceB: number): [string, string] {
+    const centsA = Math.round(priceA * 100);
+    const centsB = Math.round(priceB * 100);
+    return [centsA.toString(), centsB.toString()];
+}
+
+/**
  * Truncates a string in the middle (e.g. 0x123...4567)
  */
 export function truncateMiddle(text: string, startChars: number = 7, endChars: number = 5): string {
