@@ -12,7 +12,7 @@ import { Card } from '~/components/ui/card';
 import { MarketPageSkeleton } from '~/components/skeleton/market-page-skeleton';
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert';
 import { AlertCircle, TrendingUp, ChevronDown, Info, Activity as ActivityIcon, ChevronLeft, Minus, Plus } from 'lucide-react';
-import { cn, formatCurrency, formatPercent, formatET } from '~/utils/utils';
+import { cn, formatCurrency, formatPercent, formatET, formatCent, getRoundedPair } from '~/utils/utils';
 import { AnimatePresence, motion } from 'framer-motion';
 import { MultiOutcomeChart, OUTCOME_COLORS } from '~/components/market/multi-outcome-chart';
 import type { OutcomeSeries, ChartInterval } from '~/components/market/multi-outcome-chart';
@@ -32,6 +32,7 @@ import { getUnderlyingAsset, extractTargetPrice } from '~/utils/asset-utils';
 import { YourPositions } from '~/components/market/your-positions';
 import { RelatedMarkets } from '~/components/market/related-markets';
 import { RecurringMarketView } from '~/components/market/recurring-market-view';
+import { isRecurringMarket } from '~/utils/market-utils';
 import { useBinanceWsPrice } from '~/hooks/use-binance-ws-price';
 import { getMarkets } from '~/services/api/markets';
 
@@ -258,15 +259,7 @@ export default function MarketPage() {
     }, [market]);
 
     // Detect recurring market (isRecurring flag, tags, title patterns)
-    const isRecurring = useMemo(() => {
-        if (!market) return false;
-        if (market.isRecurring === true) return true;
-        const t = market.title || '';
-        const isUpDown = /up\s+or\s+down/i.test(t);
-        if (!isUpDown) return false;
-        // Match "5 Minutes", "1 Day", "Hourly", "4:05AM-4:10AM", or "7AM ET" style
-        return /(\d+\s*min|1\s*day|hourly|\d+\s*hour)/i.test(t) || /\d{1,2}:\d{2}(?:AM|PM)-\d{1,2}:\d{2}(?:AM|PM)/i.test(t) || /\d{1,2}(?:AM|PM)\s*ET/i.test(t);
-    }, [market]);
+    const isRecurring = useMemo(() => isRecurringMarket(market), [market]);
 
     const recurringAssetSearch = useMemo(() => {
         if (!market) return '';
@@ -341,7 +334,12 @@ export default function MarketPage() {
         const bucketMap = new Map<number, any[]>();
         const pool = recurringPoolQuery.data?.data || [];
 
+        const currentAsset = recurringAssetSearch.toLowerCase();
         for (const recurringMarket of pool) {
+            // Only include markets for the same asset to avoid "Go to live market" jumping to BNB/etc.
+            const marketAsset = parseAssetLabel(recurringMarket.title).toLowerCase();
+            if (marketAsset !== currentAsset) continue;
+
             const titleDuration = parseRecurringDurationFromTitle(recurringMarket.title);
             const normalizedDuration = normaliseDurationBucket(titleDuration);
             if (!bucketMap.has(normalizedDuration)) bucketMap.set(normalizedDuration, []);
@@ -881,8 +879,15 @@ export default function MarketPage() {
     const yesPrice = yesOutcome?.price ?? activeOutcome?.price ?? 0.5;
     const noPrice = noOutcome?.price ?? activeOutcome?.noPrice ?? (1 - yesPrice);
 
+    // Rounded pair for recurring markets to ensure they sum to 100
+    const [roundedYes, roundedNo] = useMemo(() => {
+        if (!isRecurring) return [formatCent(yesPrice), formatCent(noPrice)];
+        return getRoundedPair(yesPrice, noPrice);
+    }, [isRecurring, yesPrice, noPrice]);
+
     // Display price should favor the actual side outcome's price
     const displayPrice = side === 'YES' ? (yesPrice || 0) : (noPrice || 0);
+    const displayCent = side === 'YES' ? roundedYes : roundedNo;
 
     const maxShares = useMemo(() => {
         const balance = trading.balance || 0;
@@ -1001,6 +1006,7 @@ export default function MarketPage() {
                                     liquidity={market.liquidity || 0}
                                     traders={market.traderCount || market.commentCount || 0}
                                     closingDate={market.endDate ? formatET(new Date(market.endDate), 'date') : '---'}
+                                    isRecurring={isRecurring}
                                     onVote={(side) => {
                                         setSide(side.toUpperCase() as 'YES' | 'NO');
                                         const sideOutcome = outcomesWithLivePrices?.find(o => o.name === (side === 'yes' ? 'Yes' : 'No'));
@@ -1176,7 +1182,7 @@ export default function MarketPage() {
                                                                                                 : "bg-[#22c55e]/10 border-[#22c55e]/15 text-[#22c55e] hover:bg-[#22c55e]/20 focus:outline-none"
                                                                                         )}
                                                                                     >
-                                                                                        Buy Yes {(currentPrice * 100).toFixed(1)}¢
+                                                                                        Buy Yes {formatCent(currentPrice, isRecurring)}¢
                                                                                     </Button>
                                                                                     <Button
                                                                                         variant="ghost"
@@ -1196,7 +1202,7 @@ export default function MarketPage() {
                                                                                                 : "bg-[#ef4444]/10 border-[#ef4444]/15 text-[#ef4444] hover:bg-[#ef4444]/20 focus:outline-none"
                                                                                         )}
                                                                                     >
-                                                                                        Buy No {((outcome.noPrice !== undefined ? outcome.noPrice : (1 - currentPrice)) * 100).toFixed(1)}¢
+                                                                                        Buy No {formatCent(outcome.noPrice !== undefined ? outcome.noPrice : (1 - currentPrice), isRecurring)}¢
                                                                                     </Button>
                                                                                 </>
                                                                             ) : (
@@ -1218,7 +1224,7 @@ export default function MarketPage() {
                                                                                                 : "bg-[#22c55e]/10 border-[#22c55e]/15 text-[#22c55e] hover:bg-[#22c55e]/20 focus:outline-none"
                                                                                         )}
                                                                                     >
-                                                                                        Sell Yes {(currentPrice * 100).toFixed(1)}¢
+                                                                                        Sell Yes {formatCent(currentPrice, isRecurring)}¢
                                                                                     </Button>
                                                                                     <Button
                                                                                         variant="ghost"
@@ -1237,7 +1243,7 @@ export default function MarketPage() {
                                                                                                 : "bg-[#ef4444]/10 border-[#ef4444]/15 text-[#ef4444] hover:bg-[#ef4444]/20 focus:outline-none"
                                                                                         )}
                                                                                     >
-                                                                                        Sell No {((1 - currentPrice) * 100).toFixed(1)}¢
+                                                                                        Sell No {formatCent(1 - currentPrice, isRecurring)}¢
                                                                                     </Button>
                                                                                 </>
                                                                             );
@@ -1385,7 +1391,7 @@ export default function MarketPage() {
                                     </div>
                                     <div className="p-0">
                                         {activeOutcome?.clobTokenId ? (
-                                            <OrderBook tokenId={activeOutcome.clobTokenId} side={orderBookSide} />
+                                            <OrderBook tokenId={activeOutcome.clobTokenId} side={orderBookSide} isRecurring={isRecurring} />
                                         ) : (
                                             <div className="p-8 text-center text-muted-foreground/40 italic text-[13px]">
                                                 No order book available for this outcome
@@ -1425,10 +1431,10 @@ export default function MarketPage() {
                                 setSellStep('input');
                             }}
                         />
-                    </div>
+                    </div >
 
                     {/* Right Column */}
-                    <div className="w-full lg:w-[340px] xl:w-[350px] shrink-0 space-y-6 sticky top-[100px] h-fit max-h-[calc(100vh-100px)] overflow-y-auto no-scrollbar pb-10 z-30">
+                    < div className="w-full lg:w-[340px] xl:w-[350px] shrink-0 space-y-6 sticky top-[100px] h-fit max-h-[calc(100vh-100px)] overflow-y-auto no-scrollbar pb-10 z-30" >
 
                         <Card className="border-[#2D2D2D]/60 shadow-2xl bg-[#161a24] text-white overflow-hidden rounded-[16px]">
                             {/* Figma Header: Buy/Sell Tabs + Market Dropdown */}
@@ -1551,12 +1557,12 @@ export default function MarketPage() {
                                             </div>
                                             <div className="flex items-center justify-between">
                                                 <span className="text-[14px] text-[#71717A] font-medium">Avg buy price</span>
-                                                <span className="text-[14px] text-white font-bold">{(parseFloat(activePosition?.avgPrice || '0') * 100).toFixed(0)}¢</span>
+                                                <span className="text-[14px] text-white font-bold">{formatCent(parseFloat(activePosition?.avgPrice || '0'), isRecurring)}¢</span>
                                             </div>
                                             {orderType === 'Limit' && (
                                                 <div className="flex items-center justify-between">
                                                     <span className="text-[14px] text-[#71717A] font-medium">Limit sell price</span>
-                                                    <span className="text-[14px] text-white font-bold">{(parseFloat(limitPrice || '0') * 100).toFixed(0)}¢</span>
+                                                    <span className="text-[14px] text-white font-bold">{formatCent(parseFloat(limitPrice || '0'), isRecurring)}¢</span>
                                                 </div>
                                             )}
                                             <div className="flex items-center justify-between">
@@ -1636,7 +1642,7 @@ export default function MarketPage() {
                                             </div>
                                             <div className="flex items-center justify-between">
                                                 <span className="text-[14px] text-[#71717A] font-medium">Avg exit price</span>
-                                                <span className="text-[14px] text-white font-bold">{(orderType === 'Market' ? (displayPrice * 100).toFixed(0) : (parseFloat(limitPrice || '0') * 100).toFixed(0))}¢</span>
+                                                <span className="text-[14px] text-white font-bold">{formatCent(orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0'), isRecurring)}¢</span>
                                             </div>
                                             <div className="flex items-center justify-between">
                                                 <span className="text-[14px] text-[#71717A] font-medium">Proceeds</span>
@@ -1696,7 +1702,7 @@ export default function MarketPage() {
                                             <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#71717A]")}>{isRecurring ? 'TRADE UP' : 'YES'}</span>
                                             <div className="flex flex-col items-start mb-2">
                                                 <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'YES' ? "text-[#22C55E]" : "text-[#F4F4F5]")}>
-                                                    {(yesPrice * 100).toFixed(1)}¢
+                                                    {roundedYes}¢
                                                 </span>
                                                 <span className="text-[11px] font-medium text-[#71717A] mt-1 italic opacity-80">
                                                     {orderType === 'Limit' ? 'limit price' : 'per share'}
@@ -1725,7 +1731,7 @@ export default function MarketPage() {
                                             <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#71717A]")}>{isRecurring ? 'TRADE DOWN' : 'NO'}</span>
                                             <div className="flex flex-col items-start mb-2">
                                                 <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'NO' ? "text-[#EF4444]" : "text-[#F4F4F5]")}>
-                                                    {(noPrice * 100).toFixed(1)}¢
+                                                    {roundedNo}¢
                                                 </span>
                                                 <span className="text-[11px] font-medium text-[#71717A] mt-1 italic opacity-80">
                                                     {orderType === 'Limit' ? 'limit price' : 'per share'}
@@ -1797,14 +1803,14 @@ export default function MarketPage() {
                                                     "text-[10px] font-bold uppercase tracking-widest mb-1.5",
                                                     side === 'YES' ? "text-[#22c55e]/50" : "text-[#ef4444]/50"
                                                 )}>Avg Price</span>
-                                                <span className="text-[15px] font-bold text-[#A1A1AA]">{(parseFloat(activePosition.avgPrice) * 100).toFixed(0)}¢</span>
+                                                <span className="text-[15px] font-bold text-[#A1A1AA]">{formatCent(parseFloat(activePosition.avgPrice), isRecurring)}¢</span>
                                             </div>
                                             <div className="flex flex-col">
                                                 <span className={cn(
                                                     "text-[10px] font-bold uppercase tracking-widest mb-1.5",
                                                     side === 'YES' ? "text-[#22c55e]/50" : "text-[#ef4444]/50"
                                                 )}>Now</span>
-                                                <span className="text-[15px] font-bold text-white">{(displayPrice * 100).toFixed(0)}¢</span>
+                                                <span className="text-[15px] font-bold text-white">{displayCent}¢</span>
                                             </div>
                                             <div className="flex flex-col">
                                                 <span className={cn(
@@ -2214,7 +2220,7 @@ export default function MarketPage() {
                                                 <div className="flex items-center justify-between">
                                                     <span className="text-[13px] font-medium text-[#71717A]">Avg price</span>
                                                     <span className="text-[14px] font-bold text-[#F4F4F5]">
-                                                        {(displayPrice * 100).toFixed(0)}¢
+                                                        {displayCent}¢
                                                     </span>
                                                 </div>
                                                 <div className="flex items-center justify-between">
@@ -2274,7 +2280,7 @@ export default function MarketPage() {
                                                         {orderType === 'Market' ? 'Current price' : 'Limit sell price'}
                                                     </span>
                                                     <span className="text-[14px] font-bold text-[#F4F4F5]">
-                                                        {(orderType === 'Market' ? displayPrice * 100 : parseFloat(limitPrice || '0') * 100).toFixed(0)}¢
+                                                        {formatCent(orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0'), isRecurring)}¢
                                                     </span>
                                                 </div>
                                                 <div className="flex items-center justify-between pt-1">
