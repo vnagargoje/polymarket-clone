@@ -32,7 +32,7 @@ import { getUnderlyingAsset, extractTargetPrice } from '~/utils/asset-utils';
 import { YourPositions } from '~/components/market/your-positions';
 import { RelatedMarkets } from '~/components/market/related-markets';
 import { RecurringMarketView } from '~/components/market/recurring-market-view';
-import { isRecurringMarket } from '~/utils/market-utils';
+import { isRecurringMarket, getMarketOutcomeLabels } from '~/utils/market-utils';
 import { useBinanceWsPrice } from '~/hooks/use-binance-ws-price';
 import { getMarkets } from '~/services/api/markets';
 
@@ -260,6 +260,7 @@ export default function MarketPage() {
 
     // Detect recurring market (isRecurring flag, tags, title patterns)
     const isRecurring = useMemo(() => isRecurringMarket(market), [market]);
+    const outcomeLabels = useMemo(() => getMarketOutcomeLabels(market), [market]);
 
     const recurringAssetSearch = useMemo(() => {
         if (!market) return '';
@@ -1222,7 +1223,7 @@ export default function MarketPage() {
                                                                                                 : "bg-[#22c55e]/10 border-[#22c55e]/15 text-[#22c55e] hover:bg-[#22c55e]/20 focus:outline-none"
                                                                                         )}
                                                                                     >
-                                                                                        Buy Yes {formatCent(currentPrice, isRecurring)}¢
+                                                                                        Buy {outcomeLabels['YES'].charAt(0) + outcomeLabels['YES'].slice(1).toLowerCase()} {formatCent(currentPrice, isRecurring)}¢
                                                                                     </Button>
                                                                                     <Button
                                                                                         variant="ghost"
@@ -1242,7 +1243,7 @@ export default function MarketPage() {
                                                                                                 : "bg-[#ef4444]/10 border-[#ef4444]/15 text-[#ef4444] hover:bg-[#ef4444]/20 focus:outline-none"
                                                                                         )}
                                                                                     >
-                                                                                        Buy No {formatCent(outcome.noPrice !== undefined ? outcome.noPrice : (1 - currentPrice), isRecurring)}¢
+                                                                                        Buy {outcomeLabels['NO'].charAt(0) + outcomeLabels['NO'].slice(1).toLowerCase()} {formatCent(outcome.noPrice !== undefined ? outcome.noPrice : (1 - currentPrice), isRecurring)}¢
                                                                                     </Button>
                                                                                 </>
                                                                             ) : (
@@ -1264,7 +1265,7 @@ export default function MarketPage() {
                                                                                                 : "bg-[#22c55e]/10 border-[#22c55e]/15 text-[#22c55e] hover:bg-[#22c55e]/20 focus:outline-none"
                                                                                         )}
                                                                                     >
-                                                                                        Sell Yes {formatCent(currentPrice, isRecurring)}¢
+                                                                                        Sell {outcomeLabels['YES'].charAt(0) + outcomeLabels['YES'].slice(1).toLowerCase()} {formatCent(currentPrice, isRecurring)}¢
                                                                                     </Button>
                                                                                     <Button
                                                                                         variant="ghost"
@@ -1283,7 +1284,7 @@ export default function MarketPage() {
                                                                                                 : "bg-[#ef4444]/10 border-[#ef4444]/15 text-[#ef4444] hover:bg-[#ef4444]/20 focus:outline-none"
                                                                                         )}
                                                                                     >
-                                                                                        Sell No {formatCent(1 - currentPrice, isRecurring)}¢
+                                                                                        Sell {outcomeLabels['NO'].charAt(0) + outcomeLabels['NO'].slice(1).toLowerCase()} {formatCent(1 - currentPrice, isRecurring)}¢
                                                                                     </Button>
                                                                                 </>
                                                                             );
@@ -1414,7 +1415,7 @@ export default function MarketPage() {
                                                         : "text-muted-foreground/30 hover:text-foreground/60 border-transparent"
                                                 )}
                                             >
-                                                YES
+                                                {outcomeLabels['YES']}
                                             </button>
                                             <button
                                                 onClick={() => setOrderBookSide('NO')}
@@ -1425,7 +1426,7 @@ export default function MarketPage() {
                                                         : "text-muted-foreground/30 hover:text-foreground/60 border-transparent"
                                                 )}
                                             >
-                                                NO
+                                                {outcomeLabels['NO']}
                                             </button>
                                         </div>
                                     </div>
@@ -1455,6 +1456,7 @@ export default function MarketPage() {
                             activeNoTokenId={(activeOutcome as any)?.clobTokenIdNo}
                             activeOutcome={activeOutcome}
                             traderCount={market.traderCount}
+                            outcomeLabels={outcomeLabels}
                         />
 
                         {/* Your Positions */}
@@ -1465,6 +1467,7 @@ export default function MarketPage() {
                             yesPrice={yesPrice}
                             noPrice={noPrice}
                             isConnected={!!address}
+                            outcomeLabels={outcomeLabels}
                             onSell={(s) => {
                                 setSide(s);
                                 setTradeType('SELL');
@@ -1586,14 +1589,14 @@ export default function MarketPage() {
                                                 "px-3 py-1.5 border rounded-full text-[12px] font-bold",
                                                 side === 'YES' ? "bg-[#22C55E]/10 border-[#22C55E]/30 text-[#22C55E]" : "bg-[#EF4444]/10 border-[#EF4444]/30 text-[#EF4444]"
                                             )}>
-                                                {side}
+                                                {outcomeLabels[side]}
                                             </div>
                                         </div>
 
                                         <div className="space-y-4 pt-2">
                                             <div className="flex items-center justify-between">
                                                 <span className="text-[14px] text-[#71717A] font-medium">Sell shares</span>
-                                                <span className="text-[14px] text-white font-bold">{parseFloat(shares || '0').toLocaleString()} {side}</span>
+                                                <span className="text-[14px] text-white font-bold">{parseFloat(shares || '0').toLocaleString()} {outcomeLabels[side]}</span>
                                             </div>
                                             <div className="flex items-center justify-between">
                                                 <span className="text-[14px] text-[#71717A] font-medium">Avg buy price</span>
@@ -1672,13 +1675,13 @@ export default function MarketPage() {
 
                                         <div className="text-center space-y-1">
                                             <h2 className="text-[20px] font-bold text-white tracking-tight">Position Sold!</h2>
-                                            <p className="text-[14px] text-[#71717A]">Sold {shares} {side} shares</p>
+                                            <p className="text-[14px] text-[#71717A]">Sold {shares} {outcomeLabels[side]} shares</p>
                                         </div>
 
                                         <div className="w-full space-y-4 pt-4 border-t border-[#2D2D2D]/30">
                                             <div className="flex items-center justify-between">
                                                 <span className="text-[14px] text-[#71717A] font-medium">Shares sold</span>
-                                                <span className="text-[14px] text-white font-bold">{parseFloat(shares || '0').toLocaleString()} {side}</span>
+                                                <span className="text-[14px] text-white font-bold">{parseFloat(shares || '0').toLocaleString()} {outcomeLabels[side]}</span>
                                             </div>
                                             <div className="flex items-center justify-between">
                                                 <span className="text-[14px] text-[#71717A] font-medium">Avg exit price</span>
@@ -1739,7 +1742,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
                                             )}
                                         >
-                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#71717A]")}>{isRecurring ? 'TRADE UP' : 'YES'}</span>
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'YES' ? "text-[#22C55E]" : "text-[#71717A]")}>{isRecurring ? 'TRADE ' + outcomeLabels['YES'] : outcomeLabels['YES']}</span>
                                             <div className="flex flex-col items-start mb-2">
                                                 <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'YES' ? "text-[#22C55E]" : "text-[#F4F4F5]")}>
                                                     {roundedYes}¢
@@ -1768,7 +1771,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 hover:bg-[#1C1C21]"
                                             )}
                                         >
-                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#71717A]")}>{isRecurring ? 'TRADE DOWN' : 'NO'}</span>
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.08em] mb-1", side === 'NO' ? "text-[#EF4444]" : "text-[#71717A]")}>{isRecurring ? 'TRADE ' + outcomeLabels['NO'] : outcomeLabels['NO']}</span>
                                             <div className="flex flex-col items-start mb-2">
                                                 <span className={cn("text-[26px] font-bold leading-none tracking-tight", side === 'NO' ? "text-[#EF4444]" : "text-[#F4F4F5]")}>
                                                     {roundedNo}¢
@@ -1800,7 +1803,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
                                             )}
                                         >
-                                            {isRecurring ? 'Trade Up' : 'YES'}
+                                            {isRecurring ? 'Trade ' + outcomeLabels['YES'].charAt(0) + outcomeLabels['YES'].slice(1).toLowerCase() : outcomeLabels['YES']}
                                         </button>
 
                                         <button
@@ -1812,7 +1815,7 @@ export default function MarketPage() {
                                                     : "bg-[#161a24] border-[#2D2D2D]/60 text-[#71717A] hover:text-white"
                                             )}
                                         >
-                                            {isRecurring ? 'Trade Down' : 'NO'}
+                                            {isRecurring ? 'Trade ' + outcomeLabels['NO'].charAt(0) + outcomeLabels['NO'].slice(1).toLowerCase() : outcomeLabels['NO']}
                                         </button>
                                     </div>
                                 ) : null}
@@ -1827,7 +1830,7 @@ export default function MarketPage() {
                                             <div className="flex items-center gap-2">
                                                 <div className={cn("w-2 h-2 rounded-full", side === 'YES' ? "bg-[#22c55e] shadow-[0_0_8px_#22c55e]" : "bg-[#ef4444] shadow-[0_0_8px_#ef4444]")} />
                                                 <span className="text-[14px] font-bold text-white tracking-tight">
-                                                    {parseFloat(activePosition.size).toLocaleString()} {side} shares
+                                                    {parseFloat(activePosition.size).toLocaleString()} {outcomeLabels[side]} shares
                                                 </span>
                                             </div>
                                             <span className={cn(
@@ -1870,7 +1873,7 @@ export default function MarketPage() {
 
                                 {tradeType === 'SELL' && sellStep === 'input' && !activePosition && !isPositionsLoading && (
                                     <div className="rounded-xl p-4 bg-[#1A1A1E] border border-[#2D2D2D]/60 text-center">
-                                        <span className="text-[13px] font-medium text-[#71717A]">You don't own any {side} shares</span>
+                                        <span className="text-[13px] font-medium text-[#71717A]">You don't own any {outcomeLabels[side]} shares</span>
                                     </div>
                                 )}
 
@@ -2254,7 +2257,7 @@ export default function MarketPage() {
                                                 <div className="flex items-center justify-between">
                                                     <span className="text-[13px] font-medium text-[#71717A]">Shares est.</span>
                                                     <span className="text-[14px] font-bold text-[#F4F4F5]">
-                                                        ~{displayPrice > 0 ? (parseFloat(marketAmount || '0') / displayPrice).toLocaleString(undefined, { maximumFractionDigits: 1 }) : '0'} {side}
+                                                        ~{displayPrice > 0 ? (parseFloat(marketAmount || '0') / displayPrice).toLocaleString(undefined, { maximumFractionDigits: 1 }) : '0'} {outcomeLabels[side]}
                                                     </span>
                                                 </div>
                                                 <div className="flex items-center justify-between">
@@ -2312,7 +2315,7 @@ export default function MarketPage() {
                                                 <div className="flex items-center justify-between">
                                                     <span className="text-[13px] font-medium text-[#71717A]">Shares to sell</span>
                                                     <span className="text-[14px] font-bold text-[#F4F4F5]">
-                                                        {shares || '0'} {side}
+                                                        {shares || '0'} {outcomeLabels[side]}
                                                     </span>
                                                 </div>
                                                 <div className="flex items-center justify-between">
@@ -2382,12 +2385,12 @@ export default function MarketPage() {
                                             {
                                                 isSubmitting ? 'Signing...' : tradeType === 'BUY' ? (
                                                     orderType === 'Market'
-                                                        ? `Buy ${side} · $${marketAmount || '0'}`
-                                                        : `Place Limit ${side} · $${(parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toFixed(2)}`
+                                                        ? `Buy ${outcomeLabels[side]} · $${marketAmount || '0'}`
+                                                        : `Place Limit ${outcomeLabels[side]} · $${(parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toFixed(2)}`
                                                 ) : (
-                                                    !activePosition ? `No ${side} shares to sell` :
+                                                    !activePosition ? `No ${outcomeLabels[side]} shares to sell` :
                                                         parseFloat(shares || '0') > parseFloat(activePosition.size) ? 'Insufficient shares' :
-                                                            `${orderType === 'Market' ? 'Sell' : 'Limit Sell'} ${parseFloat(shares || '0').toLocaleString()} ${side} · $${(parseFloat(shares || '0') * (orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0'))).toFixed(2)}`
+                                                            `${orderType === 'Market' ? 'Sell' : 'Limit Sell'} ${parseFloat(shares || '0').toLocaleString()} ${outcomeLabels[side]} · $${(parseFloat(shares || '0') * (orderType === 'Market' ? displayPrice : parseFloat(limitPrice || '0'))).toFixed(2)}`
                                                 )
                                             }
                                         </Button >

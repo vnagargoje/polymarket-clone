@@ -9,7 +9,7 @@ import { useSparklineQuery } from '~/hooks/queries/history';
 import { formatNumber, cn, formatDate, truncateMiddle } from '~/utils/utils';
 import { TrendingUp, TrendingDown, Clock, Activity, BarChart3 } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, YAxis } from 'recharts';
-import { getMarketDisplayTitle, isRecurringMarket } from '~/utils/market-utils';
+import { getMarketDisplayTitle, isRecurringMarket, getMarketOutcomeLabels } from '~/utils/market-utils';
 
 function formatProbability(p: number) {
     if (p > 0 && p < 0.01) return '<1%';
@@ -205,6 +205,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
     }, [outcomesWithPrices, isBinary]);
 
     const probability = isDirectional ? (upOutcome?.price || 0) : (topOutcome?.price || 0.5);
+    const outcomeLabels = useMemo(() => getMarketOutcomeLabels(market), [market]);
 
     const { main: displayTitle, sub: displaySub } = getMarketDisplayTitle(market);
 
@@ -257,7 +258,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                     }}
                                     className="flex-1 h-11 rounded-xl bg-surge-green/10 border border-surge-green/20 text-surge-green font-black flex items-center justify-center gap-2 hover:bg-surge-green/20 transition-all uppercase tracking-tighter"
                                 >
-                                    <TrendingUp className="w-4 h-4" /> Up
+                                    <TrendingUp className="w-4 h-4" /> {outcomeLabels['YES']}
                                 </button>
                                 <button
                                     onClick={(e) => {
@@ -267,7 +268,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                     }}
                                     className="flex-1 h-11 rounded-xl bg-surge-red/10 border border-surge-red/20 text-surge-red font-black flex items-center justify-center gap-2 hover:bg-surge-red/20 transition-all uppercase tracking-tighter"
                                 >
-                                    <TrendingDown className="w-4 h-4" /> Down
+                                    <TrendingDown className="w-4 h-4" /> {outcomeLabels['NO']}
                                 </button>
                             </div>
                         </div>
@@ -292,7 +293,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                                     }}
                                                     className="bg-surge-green/10 text-surge-green px-2 py-0.5 rounded text-[10px] font-black border border-surge-green/10 hover:bg-surge-green/20"
                                                 >
-                                                    YES
+                                                    {outcomeLabels['YES']}
                                                 </button>
                                                 <button
                                                     onClick={(e) => {
@@ -301,7 +302,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                                     }}
                                                     className="bg-surge-red/10 text-surge-red px-2 py-0.5 rounded text-[10px] font-black border border-surge-red/10 hover:bg-surge-red/20"
                                                 >
-                                                    NO
+                                                    {outcomeLabels['NO']}
                                                 </button>
                                             </div>
                                         </div>
@@ -338,7 +339,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                     }}
                                     className="flex-1 h-11 rounded-xl bg-surge-green/10 border border-surge-green/20 text-surge-green font-black flex items-center justify-center hover:bg-surge-green/20 transition-all uppercase tracking-widest"
                                 >
-                                    Yes
+                                    {outcomeLabels['YES']}
                                 </button>
                                 <button
                                     onClick={(e) => {
@@ -347,7 +348,7 @@ export function MarketCard({ market, enableLiveUpdates = true }: MarketCardProps
                                     }}
                                     className="flex-1 h-11 rounded-xl bg-surge-red/10 border border-surge-red/20 text-surge-red font-black flex items-center justify-center hover:bg-surge-red/20 transition-all uppercase tracking-widest"
                                 >
-                                    No
+                                    {outcomeLabels['NO']}
                                 </button>
                             </div>
                         </div>

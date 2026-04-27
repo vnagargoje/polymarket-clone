@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { formatCurrency, formatPercent, cn, formatDate, formatET, type UserTrade } from '~/utils/utils';
 import { Button } from '~/components/ui/button';
 import { Link } from 'react-router';
+import { getOutcomeDisplayLabel } from '~/utils/market-utils';
 
 interface Position {
     asset: string;
@@ -185,7 +186,7 @@ export function PortfolioTable({ activePositions, closedPositions, trades = [] }
                                                                     "text-[9px] font-black px-1.5 py-0.5 rounded tracking-tighter uppercase ml-1",
                                                                     pos.outcome.toLowerCase() === 'yes' ? "bg-surge-green/10 text-surge-green" : "bg-surge-red/10 text-surge-red"
                                                                 )}>
-                                                                    {pos.outcome}
+                                                                    {getOutcomeDisplayLabel(pos.title, pos.outcome)}
                                                                 </span>
                                                             </>
                                                         ) : (
@@ -263,7 +264,7 @@ export function PortfolioTable({ activePositions, closedPositions, trades = [] }
                                                             pos.outcome.toLowerCase() === 'no' ? "bg-surge-red/10 text-surge-red border border-surge-red/10" :
                                                                 "bg-surge-blue/10 text-surge-blue border border-surge-blue/10"
                                                     )}>
-                                                        {pos.outcome}
+                                                        {getOutcomeDisplayLabel(pos.title, pos.outcome)}
                                                     </span>
                                                 </td>
                                                 <td className="py-6 px-7">
@@ -484,7 +485,7 @@ function TradeHistorySection({ trades }: { trades: UserTrade[] }) {
                                                 t.outcome?.toLowerCase() === 'no' ? "bg-surge-red/10 text-surge-red border-surge-red/10" :
                                                     "bg-surge-blue/10 text-surge-blue border-surge-blue/10"
                                         )}>
-                                            {t.outcome || '—'}
+                                            {getOutcomeDisplayLabel(t.title || '', t.outcome || '') || '—'}
                                         </span>
                                     </td>
                                     <td className="py-5 px-7 text-sm font-semibold text-[#E1E4E8]">
