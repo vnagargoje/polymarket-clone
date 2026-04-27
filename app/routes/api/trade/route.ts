@@ -19,7 +19,13 @@ async function buildL2Headers(
     const message = timestamp + method.toUpperCase() + path + body;
 
     const encoder = new TextEncoder();
-    const keyData = Uint8Array.from(atob(secret), c => c.charCodeAt(0));
+    // Polymarket's L2 secret is URL-safe base64 (chars '-' and '_'); convert to
+    // standard base64 + pad before atob, which only accepts the standard alphabet.
+    const standardSecret = secret
+        .replace(/-/g, '+')
+        .replace(/_/g, '/');
+    const padded = standardSecret + '='.repeat((4 - (standardSecret.length % 4)) % 4);
+    const keyData = Uint8Array.from(atob(padded), c => c.charCodeAt(0));
     const cryptoKey = await crypto.subtle.importKey(
         'raw',
         keyData,
