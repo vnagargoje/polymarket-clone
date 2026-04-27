@@ -30,10 +30,10 @@ function HolderSkeleton() {
     );
 }
 
-function HoldersList({ holders, side, isLoading }: { holders: HolderRow[]; side: 'yes' | 'no'; isLoading?: boolean }) {
+function HoldersList({ holders, side, isLoading, outcomeLabels = { YES: 'YES', NO: 'NO' } }: { holders: HolderRow[]; side: 'yes' | 'no'; isLoading?: boolean, outcomeLabels?: { YES: string, NO: string } }) {
     const isYes = side === 'yes';
     const accent = isYes ? '#22C55E' : '#EF4444';
-    const label = isYes ? 'YES HOLDERS' : 'NO HOLDERS';
+    const label = isYes ? `${outcomeLabels['YES']} HOLDERS` : `${outcomeLabels['NO']} HOLDERS`;
     const avatarBg = isYes ? 'bg-[#22C55E]/10' : 'bg-[#EF4444]/10';
     const avatarText = isYes ? 'text-[#22C55E]' : 'text-[#EF4444]';
     const avatarBorder = isYes ? 'border-[#22C55E]/20' : 'border-[#EF4444]/20';
@@ -77,9 +77,10 @@ function HoldersList({ holders, side, isLoading }: { holders: HolderRow[]; side:
     );
 }
 
-export function MarketHolders({ holdersData, isLoading }: {
+export function MarketHolders({ holdersData, isLoading, outcomeLabels }: {
     holdersData?: { yes: any[]; no: any[] };
     isLoading?: boolean;
+    outcomeLabels?: { YES: string, NO: string };
 }) {
     const { yes, no } = useMemo(() => ({
         yes: holdersData?.yes ?? [],
@@ -88,8 +89,8 @@ export function MarketHolders({ holdersData, isLoading }: {
 
     return (
         <div className="flex gap-4">
-            <HoldersList holders={yes} side="yes" isLoading={isLoading} />
-            <HoldersList holders={no} side="no" isLoading={isLoading} />
+            <HoldersList holders={yes} side="yes" isLoading={isLoading} outcomeLabels={outcomeLabels} />
+            <HoldersList holders={no} side="no" isLoading={isLoading} outcomeLabels={outcomeLabels} />
         </div>
     );
 }

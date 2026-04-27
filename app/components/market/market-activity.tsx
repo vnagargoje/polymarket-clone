@@ -39,10 +39,12 @@ function ActivitySkeleton() {
 
 export function MarketActivity({
     conditionId,
-    eventId
+    eventId,
+    outcomeLabels
 }: {
     conditionId?: string;
     eventId?: string;
+    outcomeLabels?: { YES: string, NO: string };
 }) {
     const { id: marketId } = useParams();
     const [filter, setFilter] = useState<'all' | 'BUY' | 'SELL'>('all');
@@ -307,7 +309,7 @@ export function MarketActivity({
                                             "font-black mx-1.5",
                                             item.outcome?.toLowerCase() === 'yes' ? "text-[#22C55E]" : "text-[#EF4444]"
                                         )}>
-                                            {item.outcome}
+                                            {outcomeLabels ? (outcomeLabels[item.outcome.toUpperCase() as 'YES' | 'NO'] || item.outcome) : item.outcome}
                                         </span>
                                         {item.candidate && (
                                             <>

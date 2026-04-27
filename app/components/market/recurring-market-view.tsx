@@ -12,6 +12,7 @@ import type { Market } from '~/types';
 import type { MarketAssetInfo } from '~/utils/asset-utils';
 import type { OHLCPoint } from '~/services/api/prices';
 import type { CryptoPriceData, PriceHistoryPoint } from '~/services/api/prices';
+import { getMarketOutcomeLabels } from '~/utils/market-utils';
 
 interface RecurringMarketViewProps {
     market: Market;
@@ -58,6 +59,7 @@ export function RecurringMarketView({
     liveMarketHref,
     showGoToLiveMarket = false,
 }: RecurringMarketViewProps) {
+    const outcomeLabels = useMemo(() => getMarketOutcomeLabels(market), [market]);
 
     // Parse window duration from title time range (e.g. "5:30AM-5:35AM") then fallback to "N Minutes"
     const windowMinutes = useMemo(() => {
@@ -457,7 +459,7 @@ export function RecurringMarketView({
                                     : 'text-muted-foreground/30 hover:text-foreground/60 border-transparent',
                             )}
                         >
-                            Trade Up
+                            Trade {outcomeLabels['YES'].charAt(0) + outcomeLabels['YES'].slice(1).toLowerCase()}
                         </button>
                         <button
                             onClick={() => onOrderBookSideChange('NO')}
@@ -468,7 +470,7 @@ export function RecurringMarketView({
                                     : 'text-muted-foreground/30 hover:text-foreground/60 border-transparent',
                             )}
                         >
-                            Trade Down
+                            Trade {outcomeLabels['NO'].charAt(0) + outcomeLabels['NO'].slice(1).toLowerCase()}
                         </button>
                     </div>
                 </div>
@@ -494,7 +496,7 @@ export function RecurringMarketView({
                         className="flex-1 h-[48px] rounded-xl bg-[#22c55e]/15 border border-[#22c55e]/30 text-[#22c55e] text-[14px] font-black uppercase tracking-wider flex items-center justify-center gap-2 active:scale-[0.97] transition-all"
                     >
                         <TrendingUp size={16} />
-                        Buy Up
+                        Buy {outcomeLabels['YES'].charAt(0) + outcomeLabels['YES'].slice(1).toLowerCase()}
                     </button>
                     <button
                         onClick={() => {
@@ -504,7 +506,7 @@ export function RecurringMarketView({
                         className="flex-1 h-[48px] rounded-xl bg-[#ef4444]/15 border border-[#ef4444]/30 text-[#ef4444] text-[14px] font-black uppercase tracking-wider flex items-center justify-center gap-2 active:scale-[0.97] transition-all"
                     >
                         <TrendingDown size={16} />
-                        Buy Down
+                        Buy {outcomeLabels['NO'].charAt(0) + outcomeLabels['NO'].slice(1).toLowerCase()}
                     </button>
                 </div>
             )}
