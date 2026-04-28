@@ -22,6 +22,7 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
     const { deployProxy, deriveApiKeys, approveTokens, isLoading } = useEnableTrading();
     const [currentStep, setCurrentStep] = useState(1);
     const [error, setError] = useState<string | null>(null);
+    const isMissingProxy = currentStep === 1 && !trading.isProxyDeployed;
 
     useEffect(() => {
         if (trading.isProxyDeployed && currentStep === 1) {
@@ -41,7 +42,7 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
             if (currentStep === 3) await approveTokens();
             if (currentStep === 4) onClose();
         } catch (err: any) {
-            setError("Action failed. Please check your wallet and try again.");
+            setError(err?.message || 'Action failed. Please check your wallet and try again.');
         }
     };
 
@@ -49,7 +50,9 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
         {
             id: 1,
             title: 'Confirm Wallet',
-            description: 'Detect the effective Polymarket trading wallet. Browser-wallet accounts use the proxy wallet as the funder.',
+            description: trading.isProxyDeployed
+                ? 'Polymarket proxy wallet detected. This proxy is the trading funder for your account.'
+                : 'No proxy found yet. Click Check Again to detect one, or we will deploy a Safe via relayer as fallback.',
             icon: Wallet,
             isDone: trading.isProxyDeployed,
         },
@@ -64,7 +67,7 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
             id: 3,
             title: 'Approve Tokens',
             description: trading.signatureType === 2
-                ? 'Proxy wallet detected. Polymarket manages the required approvals, so this step completes automatically.'
+                ? 'Sign 4 Safe approval messages. Our relayer submits these on-chain and pays gas.'
                 : 'One-time approvals for USDC.e and outcome tokens. Requires a small amount of POL for gas.',
             icon: Landmark,
             isDone: trading.isTokensApproved,
@@ -146,6 +149,16 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
                 )}
 
                 <div className="px-8 pb-10 pt-2">
+                    {isMissingProxy && (
+                        <Button
+                            onClick={() => window.open('https://polymarket.com', '_blank', 'noopener,noreferrer')}
+                            variant="outline"
+                            className="w-full h-[48px] mb-3 rounded-[14px] text-[15px] font-bold border-[#2D2D2D] bg-transparent hover:bg-white/5"
+                        >
+                            Open Polymarket Onboarding
+                        </Button>
+                    )}
+
                     <Button
                         onClick={handleStep}
                         disabled={isLoading}
@@ -161,7 +174,7 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
                         ) : null}
 
                         <span className="relative top-[-1px]">
-                            {currentStep === 1 && (isLoading ? 'Checking…' : 'Continue')}
+                            {currentStep === 1 && (isLoading ? 'Checking…' : 'Check Again')}
                             {currentStep === 2 && (isLoading ? 'Signing…' : 'Sign')}
                             {currentStep === 3 && (isLoading ? 'Approving…' : 'Approve Tokens')}
                             {currentStep === 4 && 'Start Trading'}
