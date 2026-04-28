@@ -1,0 +1,12 @@
+export const PORT = Number(process.env.RELAYER_PORT || 8787);
+export const CHAIN_ID = 137;
+
+export const CLOB_HOST = process.env.CLOB_HOST || 'https://clob.polymarket.com';
+
+export const USDC_E = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174';
+export const CTF_EXCHANGE = '0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E';
+export const NEG_RISK_CTF_EXCHANGE = '0xC5d563A36AE78145C45a50134d48A1215220f80a';
+export const CTF = '0x4D97DCd97eC945f40cF65F87097ACe5EA0476045';
+
+export const GNOSIS_SAFE_PROXY_FACTORY = '0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2';
+export const SAFE_MASTER_COPY = '0xd9Db270c1B5E3Bd161E8c8503c55ceABeE709552';

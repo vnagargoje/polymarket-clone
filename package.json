@@ -7,6 +7,9 @@
     "build": "react-router build",
     "dev": "react-router dev",
     "start": "react-router-serve ./build/server/index.js",
+    "backend:dev": "node apps/backend/src/server.js",
+    "backend:start": "node apps/backend/src/server.js",
+    "backend:check": "node --check apps/backend/src/server.js && node --check apps/backend/src/relayer.js && node --check apps/backend/src/safe.js && node --check apps/backend/src/guards.js && node --check apps/backend/src/store.js",
     "typecheck": "react-router typegen && tsc",
     "lint": "eslint app vite.config.ts react-router.config.ts --ext .ts,.tsx"
   },
