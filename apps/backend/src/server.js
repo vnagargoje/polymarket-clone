@@ -5,16 +5,25 @@ import { CLOB_HOST, PORT } from './constants.js';
 import {
   assertAddress,
   assertApprovalKind,
+  assertGasBudget,
+  assertGlobalBurstCap,
   assertIdempotencyKey,
+  assertIpRateLimit,
+  assertKillSwitch,
   assertRateLimit,
   normalizeSignature,
 } from './guards.js';
 import {
   createJob,
+  failJob,
+  getDailyGasSpent,
   getIdempotent,
   getJob,
+  getUserDailyGasSpent,
+  listJobs,
   newJobId,
   putIdempotent,
+  recordGasSpend,
   updateJob,
 } from './store.js';
 import {
@@ -24,6 +33,34 @@ import {
   deploySafeForOwner,
   executeSafeTx,
 } from './safe.js';
+import { getRelayerMaticBalance } from './relayer.js';
+
+// ─── Utilities ────────────────────────────────────────────────────────────────
+
+/**
+ * Structured audit log — emits to stdout as newline-delimited JSON.
+ * Every sponsored transaction must be logged here for operational visibility.
+ */
+function auditLog(event) {
+  const entry = {
+    ts: new Date().toISOString(),
+    ...event,
+  };
+  process.stdout.write(JSON.stringify(entry) + '\n');
+}
+
+/**
+ * Extract the best-effort client IP from the request.
+ * Respects X-Forwarded-For for deployments behind a proxy/load-balancer.
+ */
+function getClientIp(req) {
+  const xff = req.headers['x-forwarded-for'];
+  if (xff) {
+    const first = String(xff).split(',')[0].trim();
+    return first;
+  }
+  return req.socket?.remoteAddress ?? '';
+}
 
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);

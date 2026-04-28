@@ -72,3 +72,54 @@ export function putIdempotent(key, payload) {
     payload,
   });
 }
+
+// ─── Admin job controls ───────────────────────────────────────────────────────
+
+export function failJob(id) {
+  gc();
+  const existing = jobs.get(id);
+  if (!existing) return null;
+  const updated = { ...existing, state: 'failed', updatedAt: now() };
+  jobs.set(id, updated);
+  return updated;
+}
+
+export function listJobs({ state } = {}) {
+  gc();
+  const result = [];
+  for (const job of jobs.values()) {
+    if (!state || job.state === state) result.push(job);
+  }
+  return result;
+}
+
+// ─── Gas spend tracking ───────────────────────────────────────────────────────
+
+function todayKey() {
+  return new Date().toISOString().slice(0, 10); // 'YYYY-MM-DD'
+}
+
+export function recordGasSpend(userAddress, spentWei) {
+  gc();
+  const day = todayKey();
+  const globalKey = `day:${day}`;
+  const userKey = `user:${userAddress.toLowerCase()}:${day}`;
+
+  const existing = gasSpend.get(globalKey) ?? { amount: 0n, recordedAt: now() };
+  gasSpend.set(globalKey, { amount: existing.amount + spentWei, recordedAt: now() });
+
+  const existingUser = gasSpend.get(userKey) ?? { amount: 0n, recordedAt: now() };
+  gasSpend.set(userKey, { amount: existingUser.amount + spentWei, recordedAt: now() });
+}
+
+export function getDailyGasSpent() {
+  gc();
+  const rec = gasSpend.get(`day:${todayKey()}`);
+  return rec ? rec.amount : 0n;
+}
+
+export function getUserDailyGasSpent(userAddress) {
+  gc();
+  const rec = gasSpend.get(`user:${userAddress.toLowerCase()}:${todayKey()}`);
+  return rec ? rec.amount : 0n;
+}

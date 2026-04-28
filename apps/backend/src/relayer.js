@@ -33,3 +33,14 @@ export function getRelayerClients() {
 
   return cached;
 }
+
+export async function getRelayerMaticBalance() {
+  const { publicClient, relayerAddress } = getRelayerClients();
+  const balanceWei = await publicClient.getBalance({ address: relayerAddress });
+  // Return as a plain object with both wei (bigint) and matic (number) for convenience.
+  return {
+    wei: balanceWei,
+    matic: Number(balanceWei) / 1e18,
+    address: relayerAddress,
+  };
+}
