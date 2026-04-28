@@ -66,6 +66,31 @@ interface OpenOrder {
     created_at: string;
 }
 
+// ─── Helper: Map CLOB errors to user-friendly messages ───────────────────────
+
+function mapClobError(raw: string, sigType: 0 | 1 | 2): string {
+    const lower = raw.toLowerCase();
+    if (sigType === 2) {
+        if (lower.includes('invalid funder') || lower.includes('funder')) {
+            return 'Your Safe wallet is not recognised as the funder for this market. Re-run trading setup.';
+        }
+        if (lower.includes('allowance') || lower.includes('not enough') || lower.includes('insufficient')) {
+            return 'Token allowance insufficient on your Safe. Re-run token approvals in trading setup (Step 3).';
+        }
+        if (lower.includes('sig type') || lower.includes('signature type') || lower.includes('sigtype')) {
+            return 'Signature type mismatch — the order was signed with the wrong method. Re-run trading setup.';
+        }
+        if (lower.includes('nonce') || lower.includes('replay')) {
+            return 'Safe nonce conflict. Please try again.';
+        }
+        if (lower.includes('not whitelisted') || lower.includes('not approved')) {
+            return 'Your Safe is not approved for trading. Please contact support.';
+        }
+    }
+    // Generic fallback — return the raw message as-is.
+    return raw;
+}
+
 // ─── Helper: Call our server proxy ───────────────────────────────────────────
 
 async function callTradeApi(body: Record<string, any>): Promise<any> {
@@ -138,6 +163,19 @@ export function useTrading() {
         const funder = sigType === 2 ? trading.proxyAddress : address;
         if (!funder) {
             throw new Error('Trading not enabled. Please complete setup first.');
+        }
+
+        // For Safe (sigType 2): require all three steps completed before allowing orders.
+        if (sigType === 2) {
+            if (!trading.isProxyDeployed) {
+                throw new Error('Safe wallet not deployed. Please complete trading setup (Step 1).');
+            }
+            if (!trading.isTokensApproved) {
+                throw new Error('Token approvals not confirmed. Please complete trading setup (Step 3).');
+            }
+            if (!trading.isApiEnabled) {
+                throw new Error('API keys not derived. Please complete trading setup (Step 2).');
+            }
         }
 
         setIsSubmitting(true);
@@ -299,7 +337,8 @@ export function useTrading() {
 
             return tradeResult;
         } catch (error: any) {
-            const msg = error?.shortMessage || error?.message || 'Order failed';
+            const rawMsg = error?.shortMessage || error?.message || 'Order failed';
+            const msg = mapClobError(rawMsg, trading.signatureType);
             toast({
                 title: "Trade Error",
                 description: msg,

@@ -113,10 +113,19 @@ export async function action({ request }: ActionFunctionArgs) {
 
                 if (!response.ok) {
                     // Surface full upstream detail so the client can show it.
+                    const sigType = signedOrder?.order?.signatureType;
                     console.error('[trade/post-order] CLOB rejected order', {
                         status: response.status,
                         upstreamBody: raw,
                         sentPayload: orderPayload,
+                        ...(sigType === 2 && {
+                            sigType2Diagnostics: {
+                                maker: signedOrder?.order?.maker,
+                                signer: signedOrder?.order?.signer,
+                                funderMatchesMaker: signedOrder?.order?.maker !== signedOrder?.order?.signer,
+                                note: 'For sigType 2: maker=Safe proxy, signer=EOA — check funder registration and USDC allowance on the Safe',
+                            },
+                        }),
                     });
                 }
                 return Response.json(data, { status: response.ok ? 200 : response.status });
