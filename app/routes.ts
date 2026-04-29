@@ -31,6 +31,7 @@ export default [
     route("api/trades", "routes/api/trades.ts"),
     route("api/relayer/deploy-safe", "routes/api/relayer/deploy-safe.ts"),
     route("api/relayer/exec-approval", "routes/api/relayer/exec-approval.ts"),
+    route("api/relayer/exec-withdraw", "routes/api/relayer/exec-withdraw.ts"),
     route("api/relayer/status/:jobId", "routes/api/relayer/status/$jobId.ts"),
     route(":category", "routes/$category.tsx"),
     route(":category/:sub", "routes/$category.$sub.tsx"),

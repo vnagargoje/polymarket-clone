@@ -1,7 +1,6 @@
 import {
   encodeFunctionData,
   getAddress,
-  keccak256,
   maxUint256,
 } from 'viem';
 import { polygon } from 'viem/chains';
@@ -11,22 +10,44 @@ import {
   CTF_EXCHANGE,
   NEG_RISK_CTF_EXCHANGE,
   USDC_E,
-  GNOSIS_SAFE_PROXY_FACTORY,
-  SAFE_MASTER_COPY,
+  COLLATERAL_V2,
+  POLY_PROXY_FACTORY,
   CHAIN_ID,
 } from './constants.js';
 
-export const GNOSIS_SAFE_PROXY_FACTORY_ABI = [
+// ABI for Polymarket's custom Safe Proxy Factory (0xaacFeEa...).
+// The factory deploys a Gnosis Safe v1.3.0 L2 master copy at a deterministic
+// CREATE2 address derived from `keccak256(abi.encode(user))`. Anyone can call
+// `createProxy` provided they pass a valid EIP-712 `CreateProxy` signature
+// from the user, so the relayer can pay the gas while the user remains the
+// sole owner of the resulting Safe.
+export const POLY_PROXY_FACTORY_ABI = [
   {
-    name: 'createProxyWithNonce',
+    name: 'createProxy',
     type: 'function',
     stateMutability: 'nonpayable',
     inputs: [
-      { name: '_singleton', type: 'address' },
-      { name: 'initializer', type: 'bytes' },
-      { name: 'saltNonce', type: 'uint256' },
+      { name: 'paymentToken', type: 'address' },
+      { name: 'payment', type: 'uint256' },
+      { name: 'paymentReceiver', type: 'address' },
+      {
+        name: 'createSig',
+        type: 'tuple',
+        components: [
+          { name: 'v', type: 'uint8' },
+          { name: 'r', type: 'bytes32' },
+          { name: 's', type: 'bytes32' },
+        ],
+      },
     ],
-    outputs: [{ name: 'proxy', type: 'address' }],
+    outputs: [],
+  },
+  {
+    name: 'computeProxyAddress',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [{ name: 'user', type: 'address' }],
+    outputs: [{ name: '', type: 'address' }],
   },
 ];
 
@@ -43,7 +64,7 @@ const SAFE_ABI = [
       { name: 'fallbackHandler', type: 'address' },
       { name: 'paymentToken', type: 'address' },
       { name: 'payment', type: 'uint256' },
-      { name: 'paymentReceiver', type: 'address payable' },
+      { name: 'paymentReceiver', type: 'address' },
     ],
     outputs: [],
   },
@@ -81,7 +102,7 @@ const SAFE_ABI = [
       { name: 'baseGas', type: 'uint256' },
       { name: 'gasPrice', type: 'uint256' },
       { name: 'gasToken', type: 'address' },
-      { name: 'refundReceiver', type: 'address payable' },
+      { name: 'refundReceiver', type: 'address' },
       { name: 'signatures', type: 'bytes' },
     ],
     outputs: [{ name: 'success', type: 'bool' }],
@@ -99,6 +120,23 @@ const ERC20_ABI = [
     ],
     outputs: [{ name: '', type: 'bool' }],
   },
+  {
+    name: 'transfer',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'to', type: 'address' },
+      { name: 'amount', type: 'uint256' },
+    ],
+    outputs: [{ name: '', type: 'bool' }],
+  },
+  {
+    name: 'balanceOf',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [{ name: 'account', type: 'address' }],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
 ];
 
 const ERC1155_ABI = [
@@ -115,44 +153,91 @@ const ERC1155_ABI = [
 ];
 
 function makeSaltNonce(owner) {
-  return BigInt(keccak256(owner));
+  // Kept only for legacy tooling; the Polymarket factory derives its own salt
+  // from `keccak256(abi.encode(user))` internally. New deploys must not use
+  // this.
+  return 0n;
 }
 
 function buildInitializer(owner) {
-  return encodeFunctionData({
-    abi: SAFE_ABI,
-    functionName: 'setup',
-    args: [
-      [owner],
-      1n,
-      '0x0000000000000000000000000000000000000000',
-      '0x',
-      '0x0000000000000000000000000000000000000000',
-      '0x0000000000000000000000000000000000000000',
-      0n,
-      '0x0000000000000000000000000000000000000000',
-    ],
+  // No-op shim: Polymarket's factory builds the Safe initializer internally
+  // (calls setup with single-owner + bundled fallback handler). This helper
+  // is kept only so any stray legacy import doesn't crash; new code paths
+  // should not reference it.
+  return '0x';
+}
+
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+
+function parseCreateSig(sig) {
+  if (!sig || typeof sig !== 'object') {
+    throw new Error('createSig is required to deploy a Polymarket Safe');
+  }
+  const v = Number(sig.v);
+  const r = String(sig.r || '');
+  const s = String(sig.s || '');
+  if (!Number.isInteger(v) || v < 27 || v > 28) {
+    throw new Error('createSig.v must be 27 or 28');
+  }
+  if (!/^0x[0-9a-fA-F]{64}$/.test(r)) throw new Error('createSig.r must be bytes32 hex');
+  if (!/^0x[0-9a-fA-F]{64}$/.test(s)) throw new Error('createSig.s must be bytes32 hex');
+  return { v, r, s };
+}
+
+export async function computeSafeAddressForOwner(owner) {
+  const { publicClient } = getRelayerClients();
+  return publicClient.readContract({
+    address: POLY_PROXY_FACTORY,
+    abi: POLY_PROXY_FACTORY_ABI,
+    functionName: 'computeProxyAddress',
+    args: [getAddress(owner)],
   });
 }
 
-export async function deploySafeForOwner(owner) {
-  const { publicClient, walletClient } = getRelayerClients();
-  const initializer = buildInitializer(owner);
-  const saltNonce = makeSaltNonce(owner);
+export async function isSafeDeployed(safeAddress) {
+  const { publicClient } = getRelayerClients();
+  const code = await publicClient.getCode({ address: getAddress(safeAddress) });
+  return Boolean(code && code !== '0x');
+}
 
+export async function deploySafeForOwner(owner, createSig) {
+  const { publicClient, walletClient } = getRelayerClients();
+  const safeAddress = await computeSafeAddressForOwner(owner);
+
+  // If the Safe is already deployed (e.g. a returning polymarket.com user),
+  // skip the deploy — `createProxy` would revert on the duplicate CREATE2.
+  if (await isSafeDeployed(safeAddress)) {
+    return { safeAddress, txHash: null, alreadyDeployed: true };
+  }
+
+  const sig = parseCreateSig(createSig);
+
+  // Free deployment: paymentToken=0, payment=0, paymentReceiver=0. The
+  // factory recovers the owner from createSig over the CreateProxy typehash
+  // hashed against the factory's pinned domainSeparator (NAME, chainId,
+  // factoryAddress). We never call setup() ourselves — the factory does.
   const simulation = await publicClient.simulateContract({
     account: walletClient.account,
-    address: GNOSIS_SAFE_PROXY_FACTORY,
-    abi: GNOSIS_SAFE_PROXY_FACTORY_ABI,
-    functionName: 'createProxyWithNonce',
-    args: [SAFE_MASTER_COPY, initializer, saltNonce],
+    chain: polygon,
+    address: POLY_PROXY_FACTORY,
+    abi: POLY_PROXY_FACTORY_ABI,
+    functionName: 'createProxy',
+    args: [ZERO_ADDRESS, 0n, ZERO_ADDRESS, sig],
   });
 
-  const safeAddress = simulation.result;
   const txHash = await walletClient.writeContract(simulation.request);
   const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  if (receipt.status !== 'success') {
+    throw new Error(`Safe deployment reverted on-chain (txHash=${txHash})`);
+  }
 
-  return { safeAddress, txHash, receipt };
+  return {
+    safeAddress,
+    txHash,
+    receipt,
+    gasUsed: receipt.gasUsed?.toString?.() ?? undefined,
+    gasPrice: receipt.effectiveGasPrice?.toString?.() ?? undefined,
+  };
 }
 
 export async function getSafeNonce(safeAddress) {
@@ -189,7 +274,7 @@ export function buildApprovalCall(kind) {
   switch (kind) {
     case 'usdc-ctf':
       return {
-        to: USDC_E,
+        to: COLLATERAL_V2,
         data: encodeFunctionData({
           abi: ERC20_ABI,
           functionName: 'approve',
@@ -198,7 +283,7 @@ export function buildApprovalCall(kind) {
       };
     case 'usdc-neg-risk-ctf':
       return {
-        to: USDC_E,
+        to: COLLATERAL_V2,
         data: encodeFunctionData({
           abi: ERC20_ABI,
           functionName: 'approve',
@@ -246,6 +331,61 @@ export async function buildSafeApprovalTx(safeAddress, kind) {
   };
 }
 
+/**
+ * Build a SafeTx that withdraws an ERC-20 token from the Safe to a recipient.
+ * Currently only USDC.e is whitelisted — extend this allow-list explicitly
+ * before adding more tokens to keep the relayer's blast radius small.
+ */
+const WITHDRAW_TOKEN_ALLOWLIST = new Set([USDC_E.toLowerCase()]);
+
+export async function buildSafeWithdrawTx(safeAddress, token, recipient, amount) {
+  const tokenAddr = getAddress(token);
+  if (!WITHDRAW_TOKEN_ALLOWLIST.has(tokenAddr.toLowerCase())) {
+    throw new Error('Token not allowed for relayer-sponsored withdrawals');
+  }
+
+  const recipientAddr = getAddress(recipient);
+  const amt = BigInt(amount);
+  if (amt <= 0n) {
+    throw new Error('Withdrawal amount must be greater than zero');
+  }
+
+  // Fail fast if the Safe doesn't actually hold enough; saves gas + gives a
+  // clean error to the caller instead of a generic Safe revert.
+  const { publicClient } = getRelayerClients();
+  const balance = await publicClient.readContract({
+    address: tokenAddr,
+    abi: ERC20_ABI,
+    functionName: 'balanceOf',
+    args: [getAddress(safeAddress)],
+  });
+  if (balance < amt) {
+    throw new Error(
+      `Safe balance ${balance.toString()} is below requested withdrawal amount ${amt.toString()}`,
+    );
+  }
+
+  const nonce = await getSafeNonce(safeAddress);
+  const data = encodeFunctionData({
+    abi: ERC20_ABI,
+    functionName: 'transfer',
+    args: [recipientAddr, amt],
+  });
+
+  return {
+    to: tokenAddr,
+    value: '0',
+    data,
+    operation: 0,
+    safeTxGas: '0',
+    baseGas: '0',
+    gasPrice: '0',
+    gasToken: '0x0000000000000000000000000000000000000000',
+    refundReceiver: '0x0000000000000000000000000000000000000000',
+    nonce: nonce.toString(),
+  };
+}
+
 export function buildSafeTypedData(safeAddress, safeTx) {
   return {
     domain: {
@@ -276,6 +416,33 @@ export async function executeSafeTx(safeAddress, safeTx, signatures) {
   const relayerAccount = walletClient.account;
   if (!relayerAccount) throw new Error('Relayer account is not configured');
 
+  // Simulate first so signature/GS013-style reverts surface as a clean error
+  // before we burn gas on a guaranteed-to-fail tx.
+  try {
+    await publicClient.simulateContract({
+      account: relayerAccount,
+      chain: polygon,
+      address: safeAddress,
+      abi: SAFE_ABI,
+      functionName: 'execTransaction',
+      args: [
+        safeTx.to,
+        BigInt(safeTx.value),
+        safeTx.data,
+        safeTx.operation,
+        BigInt(safeTx.safeTxGas),
+        BigInt(safeTx.baseGas),
+        BigInt(safeTx.gasPrice),
+        safeTx.gasToken,
+        safeTx.refundReceiver,
+        signatures,
+      ],
+    });
+  } catch (simErr) {
+    const reason = simErr?.shortMessage || simErr?.message || 'unknown';
+    throw new Error(`Safe execTransaction simulation failed: ${reason}`);
+  }
+
   const txHash = await walletClient.writeContract({
     account: relayerAccount,
     chain: polygon,
@@ -296,6 +463,86 @@ export async function executeSafeTx(safeAddress, safeTx, signatures) {
     ],
   });
 
-  await publicClient.waitForTransactionReceipt({ hash: txHash });
-  return { txHash };
+  const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  if (receipt.status !== 'success') {
+    throw new Error(`Safe execTransaction reverted on-chain (txHash=${txHash})`);
+  }
+  return { txHash, receipt };
+}
+
+const ERC20_READ_ABI = [
+  {
+    name: 'allowance',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [
+      { name: 'owner', type: 'address' },
+      { name: 'spender', type: 'address' },
+    ],
+    outputs: [{ name: '', type: 'uint256' }],
+  },
+];
+
+const ERC1155_READ_ABI = [
+  {
+    name: 'isApprovedForAll',
+    type: 'function',
+    stateMutability: 'view',
+    inputs: [
+      { name: 'account', type: 'address' },
+      { name: 'operator', type: 'address' },
+    ],
+    outputs: [{ name: '', type: 'bool' }],
+  },
+];
+
+/**
+ * Read back the approval state straight after execTransaction confirms.
+ * Returns a structured object so the server can log it; mismatches between
+ * what the relayer sees here and what the frontend reads are usually caused
+ * by RPC-endpoint divergence or a wrong constant on the frontend.
+ */
+export async function verifyApproval(safeAddress, kind) {
+  const { publicClient } = getRelayerClients();
+
+  switch (kind) {
+    case 'usdc-ctf': {
+      const allowance = await publicClient.readContract({
+        address: COLLATERAL_V2,
+        abi: ERC20_READ_ABI,
+        functionName: 'allowance',
+        args: [safeAddress, CTF_EXCHANGE],
+      });
+      return { spender: CTF_EXCHANGE, allowance: allowance.toString(), ok: allowance > 0n };
+    }
+    case 'usdc-neg-risk-ctf': {
+      const allowance = await publicClient.readContract({
+        address: COLLATERAL_V2,
+        abi: ERC20_READ_ABI,
+        functionName: 'allowance',
+        args: [safeAddress, NEG_RISK_CTF_EXCHANGE],
+      });
+      return { spender: NEG_RISK_CTF_EXCHANGE, allowance: allowance.toString(), ok: allowance > 0n };
+    }
+    case 'ctf-ctf': {
+      const approved = await publicClient.readContract({
+        address: CTF,
+        abi: ERC1155_READ_ABI,
+        functionName: 'isApprovedForAll',
+        args: [safeAddress, CTF_EXCHANGE],
+      });
+      return { operator: CTF_EXCHANGE, approved, ok: approved === true };
+    }
+    case 'ctf-neg-risk-ctf': {
+      const approved = await publicClient.readContract({
+        address: CTF,
+        abi: ERC1155_READ_ABI,
+        functionName: 'isApprovedForAll',
+        args: [safeAddress, NEG_RISK_CTF_EXCHANGE],
+      });
+      return { operator: NEG_RISK_CTF_EXCHANGE, approved, ok: approved === true };
+    }
+    default:
+      return { ok: false, error: `unknown kind: ${kind}` };
+  }
 }

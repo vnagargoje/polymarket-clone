@@ -2,20 +2,29 @@ import { isAddress } from 'viem';
 
 const WINDOW_MS = 60_000;
 const LIMIT_PER_WINDOW = 20;
-const buckets = new Map();
 
-// ─── IP rate limiting ─────────────────────────────────────────────────────────
-// Separate buckets for IPs — stricter limit to prevent unauthenticated abuse.
-const ipBuckets = new Map();
+// Tighter limits for IP-based buckets (guards against single-IP spray)
 const IP_LIMIT_PER_WINDOW = 10;
 
-// ─── Global burst cap ─────────────────────────────────────────────────────────
-let globalBucket = { count: 0, resetAt: 0 };
-const GLOBAL_BURST_LIMIT = parseInt(process.env.RELAYER_GLOBAL_BURST || '100', 10);
+// Global burst cap — max requests across all users within each window
+const GLOBAL_LIMIT_PER_WINDOW = 200;
+
+const buckets = new Map();
 
 function now() {
   return Date.now();
 }
+
+// ─── Kill switch ─────────────────────────────────────────────────────────────
+
+export function checkKillSwitch() {
+  const val = (process.env.RELAYER_KILL_SWITCH || '').toLowerCase();
+  if (val === '1' || val === 'true' || val === 'yes') {
+    throw new Error('Relayer is temporarily disabled. Please try again later.');
+  }
+}
+
+// ─── Rate limiting ────────────────────────────────────────────────────────────
 
 export function assertAddress(input, name = 'address') {
   if (!isAddress(input)) throw new Error(`Invalid ${name}`);
@@ -46,59 +55,94 @@ export function assertRateLimit(key, limit = LIMIT_PER_WINDOW) {
   buckets.set(key, bucket);
 }
 
+/** Per-IP rate limit — stricter than per-EOA to catch unauthenticated probing. */
 export function assertIpRateLimit(ip) {
-  if (!ip) return; // If IP cannot be determined, skip rather than block
-  const t = now();
-  const bucket = ipBuckets.get(ip);
-  if (!bucket || t >= bucket.resetAt) {
-    ipBuckets.set(ip, { count: 1, resetAt: t + WINDOW_MS });
-    return;
-  }
-  if (bucket.count >= IP_LIMIT_PER_WINDOW) {
-    throw new Error('IP rate limit exceeded, please retry shortly');
-  }
-  bucket.count += 1;
-  ipBuckets.set(ip, bucket);
+  if (!ip) return; // no IP available (internal call), skip
+  assertRateLimit(`ip:${ip}`, IP_LIMIT_PER_WINDOW);
 }
 
-export function assertGlobalBurstCap() {
-  const t = now();
-  if (t >= globalBucket.resetAt) {
-    globalBucket = { count: 1, resetAt: t + WINDOW_MS };
-    return;
-  }
-  if (globalBucket.count >= GLOBAL_BURST_LIMIT) {
-    throw new Error('Service temporarily at capacity, please retry shortly');
-  }
-  globalBucket.count += 1;
+/** Global burst cap — shared across all users. Prevents sudden avalanches. */
+export function assertGlobalRateLimit() {
+  assertRateLimit('__global__', GLOBAL_LIMIT_PER_WINDOW);
 }
 
-export function assertKillSwitch() {
-  const killed = process.env.RELAYER_KILL_SWITCH;
-  if (killed === 'true' || killed === '1') {
-    throw new Error('Gasless relayer is temporarily disabled');
+// ─── Daily gas budget ────────────────────────────────────────────────────────
+
+const DAILY_BUDGET_KEY = '__daily_budget__';
+const USER_DAILY_BUDGET_PREFIX = 'user_daily_budget:';
+
+/**
+ * Called after a sponsored tx is submitted. Tracks gas spent (in wei as bigint).
+ * Stored in a shared Map keyed by UTC day string to auto-reset daily.
+ */
+const gasBudgets = new Map();
+
+function getTodayKey() {
+  return new Date().toISOString().slice(0, 10); // "2026-04-28"
+}
+
+function getBudget(key) {
+  const today = getTodayKey();
+  const entry = gasBudgets.get(key);
+  if (!entry || entry.day !== today) return { day: today, spent: 0n };
+  return entry;
+}
+
+/**
+ * Assert per-user daily gas budget. `RELAYER_USER_DAILY_GAS_BUDGET_MATIC` controls
+ * the cap (default 0.05 MATIC = 50_000_000_000_000_000 wei).
+ */
+export function assertUserGasBudget(userAddress) {
+  const capMatic = parseFloat(process.env.RELAYER_USER_DAILY_GAS_BUDGET_MATIC || '0.05');
+  const capWei = BigInt(Math.floor(capMatic * 1e18));
+  const key = USER_DAILY_BUDGET_PREFIX + userAddress.toLowerCase();
+  const entry = getBudget(key);
+  if (entry.spent >= capWei) {
+    throw new Error('Daily gas budget for this wallet has been reached. Please try again tomorrow.');
   }
 }
 
 /**
- * Assert the relayer has not exceeded its daily MATIC gas budget.
- * @param {bigint} dailySpentWei - Total wei already spent today across all users.
- * @param {bigint} userSpentWei  - Wei spent today by this specific user EOA.
+ * Assert global daily gas budget. `RELAYER_DAILY_GAS_BUDGET_MATIC` controls the cap
+ * (default 5 MATIC = 5_000_000_000_000_000_000 wei).
  */
-export function assertGasBudget(dailySpentWei, userSpentWei) {
-  const dailyBudgetMatic = parseFloat(process.env.RELAYER_DAILY_GAS_BUDGET_MATIC || '5');
-  const perUserBudgetMatic = parseFloat(process.env.RELAYER_PER_USER_GAS_BUDGET_MATIC || '0.05');
-  const WEI_PER_MATIC = 10n ** 18n;
-
-  const dailyBudgetWei = BigInt(Math.floor(dailyBudgetMatic * 1e18));
-  const perUserBudgetWei = BigInt(Math.floor(perUserBudgetMatic * 1e18));
-
-  if (dailySpentWei >= dailyBudgetWei) {
-    throw new Error('Daily relayer gas budget exhausted, try again tomorrow');
+export function assertGlobalGasBudget() {
+  const capMatic = parseFloat(process.env.RELAYER_DAILY_GAS_BUDGET_MATIC || '5');
+  const capWei = BigInt(Math.floor(capMatic * 1e18));
+  const entry = getBudget(DAILY_BUDGET_KEY);
+  if (entry.spent >= capWei) {
+    throw new Error('Global daily gas budget has been reached. Please try again tomorrow.');
   }
-  if (userSpentWei >= perUserBudgetWei) {
-    throw new Error('Per-user gas budget exceeded for today');
-  }
+}
+
+/**
+ * Record gas used after a successful sponsored tx.
+ * `gasUsedWei` should be a bigint (gasUsed * gasPrice).
+ */
+export function recordGasUsed(userAddress, gasUsedWei) {
+  const today = getTodayKey();
+  const gas = typeof gasUsedWei === 'bigint' ? gasUsedWei : BigInt(gasUsedWei || 0);
+
+  // Global
+  const global = getBudget(DAILY_BUDGET_KEY);
+  gasBudgets.set(DAILY_BUDGET_KEY, { day: today, spent: global.spent + gas });
+
+  // Per-user
+  const userKey = USER_DAILY_BUDGET_PREFIX + userAddress.toLowerCase();
+  const user = getBudget(userKey);
+  gasBudgets.set(userKey, { day: today, spent: user.spent + gas });
+}
+
+/** Returns current day's global and per-user gas spend for monitoring. */
+export function getGasStats(userAddress) {
+  const global = getBudget(DAILY_BUDGET_KEY);
+  const userKey = USER_DAILY_BUDGET_PREFIX + userAddress.toLowerCase();
+  const user = getBudget(userKey);
+  return {
+    globalSpentWei: global.spent.toString(),
+    userSpentWei: user.spent.toString(),
+    day: getTodayKey(),
+  };
 }
 
 export function normalizeSignature(signature) {

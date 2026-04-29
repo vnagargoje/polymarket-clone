@@ -5,7 +5,7 @@ import { polygon } from 'viem/chains';
 let cached = null;
 
 function getRpcUrl() {
-  return process.env.RELAYER_RPC_URL || process.env.RPC_URL || 'https://polygon-rpc.com';
+  return process.env.RELAYER_RPC_URL || process.env.RPC_URL || 'https://rpc.ankr.com/polygon';
 }
 
 function getRelayerPrivateKey() {
@@ -32,15 +32,4 @@ export function getRelayerClients() {
   };
 
   return cached;
-}
-
-export async function getRelayerMaticBalance() {
-  const { publicClient, relayerAddress } = getRelayerClients();
-  const balanceWei = await publicClient.getBalance({ address: relayerAddress });
-  // Return as a plain object with both wei (bigint) and matic (number) for convenience.
-  return {
-    wei: balanceWei,
-    matic: Number(balanceWei) / 1e18,
-    address: relayerAddress,
-  };
 }

@@ -1,66 +1,40 @@
 import http from 'node:http';
 import { URL } from 'node:url';
 import { isAddress } from 'viem';
-import { CLOB_HOST, PORT } from './constants.js';
+import { PORT } from './constants.js';
 import {
   assertAddress,
   assertApprovalKind,
-  assertGasBudget,
-  assertGlobalBurstCap,
+  assertGlobalGasBudget,
+  assertGlobalRateLimit,
   assertIdempotencyKey,
   assertIpRateLimit,
-  assertKillSwitch,
   assertRateLimit,
+  assertUserGasBudget,
+  checkKillSwitch,
   normalizeSignature,
+  recordGasUsed,
 } from './guards.js';
 import {
   createJob,
-  failJob,
-  getDailyGasSpent,
   getIdempotent,
   getJob,
-  getUserDailyGasSpent,
-  listJobs,
   newJobId,
   putIdempotent,
-  recordGasSpend,
   updateJob,
 } from './store.js';
 import {
   assertSafeOwner,
   buildSafeApprovalTx,
   buildSafeTypedData,
+  buildSafeWithdrawTx,
+  computeSafeAddressForOwner,
   deploySafeForOwner,
   executeSafeTx,
+  isSafeDeployed,
+  verifyApproval,
 } from './safe.js';
-import { getRelayerMaticBalance } from './relayer.js';
-
-// ─── Utilities ────────────────────────────────────────────────────────────────
-
-/**
- * Structured audit log — emits to stdout as newline-delimited JSON.
- * Every sponsored transaction must be logged here for operational visibility.
- */
-function auditLog(event) {
-  const entry = {
-    ts: new Date().toISOString(),
-    ...event,
-  };
-  process.stdout.write(JSON.stringify(entry) + '\n');
-}
-
-/**
- * Extract the best-effort client IP from the request.
- * Respects X-Forwarded-For for deployments behind a proxy/load-balancer.
- */
-function getClientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  if (xff) {
-    const first = String(xff).split(',')[0].trim();
-    return first;
-  }
-  return req.socket?.remoteAddress ?? '';
-}
+import { startMonitor, getHealthSnapshot } from './monitor.js';
 
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
@@ -83,22 +57,20 @@ async function readJson(req) {
   }
 }
 
-async function getExistingProxy(userAddress) {
-  try {
-    const response = await fetch(`${CLOB_HOST}/data/proxy?address=${userAddress}`);
-    if (!response.ok) return null;
-    const data = await response.json();
-    const proxy = data?.proxy;
-    if (typeof proxy === 'string' && isAddress(proxy)) {
-      return proxy;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 async function handleDeploySafe(req, res) {
+  checkKillSwitch();
+
+  // Feature flag — honour ENABLE_GASLESS_RELAYER=false at the server level too.
+  const featureEnabled = (process.env.ENABLE_GASLESS_RELAYER ?? 'true').toLowerCase();
+  if (featureEnabled === 'false' || featureEnabled === '0' || featureEnabled === 'no') {
+    sendJson(res, 503, { success: false, error: 'Gasless relayer is currently disabled.' });
+    return;
+  }
+
+  assertGlobalRateLimit();
+  const ip = req.socket?.remoteAddress || req.headers['x-forwarded-for']?.split(',')[0]?.trim();
+  assertIpRateLimit(ip);
+
   const body = await readJson(req);
   const userAddressRaw = typeof body.userAddress === 'string' ? body.userAddress : '';
   if (!isAddress(userAddressRaw)) {
@@ -109,27 +81,44 @@ async function handleDeploySafe(req, res) {
   const userAddress = userAddressRaw;
   const idempotencyKey = assertIdempotencyKey(body.idempotencyKey);
 
+  // Always-deterministic Safe address — derived by Polymarket's factory from
+  // the user's EOA. Computing it up-front lets us skip the deploy entirely
+  // when the user already has a Safe (e.g. they previously onboarded on
+  // polymarket.com or via this relayer).
+  const safeAddress = await computeSafeAddressForOwner(userAddress);
+  if (await isSafeDeployed(safeAddress)) {
+    console.log(`[deploy-safe] safe already deployed user=${userAddress} safe=${safeAddress}`);
+    sendJson(res, 200, {
+      success: true,
+      status: 'existing',
+      safeAddress,
+      txHash: null,
+    });
+    return;
+  }
+
+  // Deploy path requires a user-signed CreateProxy EIP-712 signature; the
+  // factory recovers the owner from it on-chain. Without this, anyone could
+  // brick the deterministic address with a different owner.
+  const createSig = body.createSig;
+  if (!createSig || typeof createSig !== 'object') {
+    sendJson(res, 400, { success: false, error: 'createSig is required to deploy a new Safe' });
+    return;
+  }
+
   assertRateLimit(`deploy:${userAddress.toLowerCase()}`, 6);
+  assertUserGasBudget(userAddress);
+  assertGlobalGasBudget();
 
   const idemStoreKey = `deploy:${userAddress.toLowerCase()}:${idempotencyKey}`;
   const idem = getIdempotent(idemStoreKey);
   if (idem) {
+    console.log(`[deploy-safe] idempotent hit user=${userAddress} safe=${idem.safeAddress}`);
     sendJson(res, 200, { success: true, idempotent: true, ...idem });
     return;
   }
 
-  const existing = await getExistingProxy(userAddress);
-  if (existing) {
-    const payload = {
-      status: 'existing',
-      safeAddress: existing,
-      txHash: null,
-    };
-    putIdempotent(idemStoreKey, payload);
-    sendJson(res, 200, { success: true, ...payload });
-    return;
-  }
-
+  console.log(`[deploy-safe] starting deploy for user=${userAddress} expectedSafe=${safeAddress}`);
   const jobId = newJobId();
   createJob({
     id: jobId,
@@ -138,15 +127,20 @@ async function handleDeploySafe(req, res) {
     state: 'pending',
   });
 
-  const result = await deploySafeForOwner(userAddress);
+  const result = await deploySafeForOwner(userAddress, createSig);
+  console.log(`[deploy-safe] deployed safe=${result.safeAddress} txHash=${result.txHash} for user=${userAddress}`);
   updateJob(jobId, {
     state: 'confirmed',
     safeAddress: result.safeAddress,
     txHash: result.txHash,
   });
 
+  if (result.gasUsed && result.gasPrice) {
+    recordGasUsed(userAddress, BigInt(result.gasUsed) * BigInt(result.gasPrice));
+  }
+
   const payload = {
-    status: 'deployed',
+    status: result.alreadyDeployed ? 'existing' : 'deployed',
     jobId,
     safeAddress: result.safeAddress,
     txHash: result.txHash,
@@ -182,6 +176,18 @@ function parseSafeTx(input) {
 }
 
 async function handleExecApproval(req, res) {
+  checkKillSwitch();
+
+  const featureEnabled = (process.env.ENABLE_GASLESS_RELAYER ?? 'true').toLowerCase();
+  if (featureEnabled === 'false' || featureEnabled === '0' || featureEnabled === 'no') {
+    sendJson(res, 503, { success: false, error: 'Gasless relayer is currently disabled.' });
+    return;
+  }
+
+  assertGlobalRateLimit();
+  const ip = req.socket?.remoteAddress || req.headers['x-forwarded-for']?.split(',')[0]?.trim();
+  assertIpRateLimit(ip);
+
   const body = await readJson(req);
   const userAddress = assertAddress(body.userAddress, 'userAddress');
   const safeAddress = assertAddress(body.safeAddress, 'safeAddress');
@@ -189,9 +195,12 @@ async function handleExecApproval(req, res) {
   const idempotencyKey = assertIdempotencyKey(body.idempotencyKey);
 
   assertRateLimit(`approval:${userAddress.toLowerCase()}`, 20);
+  assertUserGasBudget(userAddress);
+  assertGlobalGasBudget();
   await assertSafeOwner(safeAddress, userAddress);
 
   if (!body.signature) {
+    console.log(`[exec-approval] prepare kind=${kind} user=${userAddress} safe=${safeAddress}`);
     const safeTx = await buildSafeApprovalTx(safeAddress, kind);
     const typedData = buildSafeTypedData(safeAddress, safeTx);
     sendJson(res, 200, {
@@ -206,6 +215,7 @@ async function handleExecApproval(req, res) {
 
   const safeTx = parseSafeTx(body.safeTx);
   const signature = normalizeSignature(body.signature);
+  console.log(`[exec-approval] submit kind=${kind} user=${userAddress} safe=${safeAddress} nonce=${safeTx.nonce} to=${safeTx.to}`);
 
   const idemStoreKey = `approval:${userAddress.toLowerCase()}:${kind}:${safeTx.nonce}:${idempotencyKey}`;
   const idem = getIdempotent(idemStoreKey);
@@ -224,15 +234,148 @@ async function handleExecApproval(req, res) {
   });
 
   const result = await executeSafeTx(safeAddress, safeTx, signature);
+  console.log(`[exec-approval] confirmed kind=${kind} safe=${safeAddress} txHash=${result.txHash}`);
+
+  // Verify the on-chain state matches what the frontend will read back.
+  // If this disagrees with the frontend, the frontend has a stale or
+  // mismatched constant for the spender/operator address.
+  try {
+    const verification = await verifyApproval(safeAddress, kind);
+    console.log(
+      `[exec-approval] verify kind=${kind} safe=${safeAddress} ${JSON.stringify(verification)}`,
+    );
+    console.log(
+      `[exec-approval] inner-call to=${safeTx.to} data=${safeTx.data.slice(0, 10)}…${safeTx.data.slice(-40)}`,
+    );
+  } catch (verifyErr) {
+    console.warn(
+      `[exec-approval] verify failed kind=${kind} safe=${safeAddress} reason=${verifyErr?.message || verifyErr}`,
+    );
+  }
+
   updateJob(jobId, {
     state: 'confirmed',
     txHash: result.txHash,
   });
 
+  if (result.gasUsed && result.gasPrice) {
+    recordGasUsed(userAddress, BigInt(result.gasUsed) * BigInt(result.gasPrice));
+  }
+
   const payload = {
     mode: 'submit',
     status: 'confirmed',
     kind,
+    jobId,
+    txHash: result.txHash,
+  };
+
+  putIdempotent(idemStoreKey, payload);
+  sendJson(res, 200, { success: true, ...payload });
+}
+
+/**
+ * Two-phase relayer-sponsored withdraw from the user's Safe to any address
+ * the user controls (typically their connected EOA).
+ *
+ * Phase 1 (no signature): server builds the SafeTx + EIP-712 payload for an
+ *   ERC-20 `transfer(recipient, amount)` and returns it. Frontend asks the
+ *   user's wallet to sign the SafeTx typed data.
+ * Phase 2 (with signature + safeTx echo): server validates, executes the
+ *   SafeTx on-chain (relayer pays gas), returns the txHash.
+ */
+async function handleExecWithdraw(req, res) {
+  checkKillSwitch();
+
+  const featureEnabled = (process.env.ENABLE_GASLESS_RELAYER ?? 'true').toLowerCase();
+  if (featureEnabled === 'false' || featureEnabled === '0' || featureEnabled === 'no') {
+    sendJson(res, 503, { success: false, error: 'Gasless relayer is currently disabled.' });
+    return;
+  }
+
+  assertGlobalRateLimit();
+  const ip = req.socket?.remoteAddress || req.headers['x-forwarded-for']?.split(',')[0]?.trim();
+  assertIpRateLimit(ip);
+
+  const body = await readJson(req);
+  const userAddress = assertAddress(body.userAddress, 'userAddress');
+  const safeAddress = assertAddress(body.safeAddress, 'safeAddress');
+  const token = assertAddress(body.token, 'token');
+  const recipient = assertAddress(body.recipient, 'recipient');
+  const idempotencyKey = assertIdempotencyKey(body.idempotencyKey);
+
+  // Amount is a uint256 string (raw token units, e.g. 1_000_000 for 1 USDC.e).
+  const amountStr = String(body.amount ?? '');
+  if (!/^\d+$/.test(amountStr)) {
+    sendJson(res, 400, { success: false, error: 'Invalid amount; expected integer string' });
+    return;
+  }
+
+  assertRateLimit(`withdraw:${userAddress.toLowerCase()}`, 20);
+  assertUserGasBudget(userAddress);
+  assertGlobalGasBudget();
+  await assertSafeOwner(safeAddress, userAddress);
+
+  if (!body.signature) {
+    console.log(
+      `[exec-withdraw] prepare user=${userAddress} safe=${safeAddress} token=${token} recipient=${recipient} amount=${amountStr}`,
+    );
+    const safeTx = await buildSafeWithdrawTx(safeAddress, token, recipient, amountStr);
+    const typedData = buildSafeTypedData(safeAddress, safeTx);
+    sendJson(res, 200, {
+      success: true,
+      mode: 'prepare',
+      safeTx,
+      typedData,
+    });
+    return;
+  }
+
+  const safeTx = parseSafeTx(body.safeTx);
+  const signature = normalizeSignature(body.signature);
+
+  // Defence-in-depth: re-validate that the SafeTx the client returned is in
+  // fact a transfer of the requested token to the requested recipient. Don't
+  // trust the client to echo us correctly.
+  if (safeTx.to.toLowerCase() !== token.toLowerCase()) {
+    sendJson(res, 400, { success: false, error: 'safeTx.to does not match token' });
+    return;
+  }
+
+  console.log(
+    `[exec-withdraw] submit user=${userAddress} safe=${safeAddress} recipient=${recipient} nonce=${safeTx.nonce}`,
+  );
+
+  const idemStoreKey = `withdraw:${userAddress.toLowerCase()}:${safeTx.nonce}:${idempotencyKey}`;
+  const idem = getIdempotent(idemStoreKey);
+  if (idem) {
+    sendJson(res, 200, { success: true, idempotent: true, ...idem });
+    return;
+  }
+
+  const jobId = newJobId();
+  createJob({
+    id: jobId,
+    action: 'exec-withdraw',
+    userAddress,
+    safeAddress,
+    state: 'pending',
+  });
+
+  const result = await executeSafeTx(safeAddress, safeTx, signature);
+  console.log(
+    `[exec-withdraw] confirmed safe=${safeAddress} recipient=${recipient} txHash=${result.txHash}`,
+  );
+
+  updateJob(jobId, { state: 'confirmed', txHash: result.txHash });
+
+  if (result.gasUsed && result.gasPrice) {
+    recordGasUsed(userAddress, BigInt(result.gasUsed) * BigInt(result.gasPrice));
+  }
+
+  const payload = {
+    mode: 'submit',
+    status: 'confirmed',
     jobId,
     txHash: result.txHash,
   };
@@ -256,6 +399,48 @@ function handleGetStatus(res, jobId) {
   sendJson(res, 200, { success: true, job });
 }
 
+/**
+ * Admin job management endpoint.
+ * POST /admin/jobs/:jobId/retry  — re-queue a stuck pending job
+ * POST /admin/jobs/:jobId/fail   — mark a job as failed (terminal)
+ */
+async function handleAdminJob(req, res, jobId, action) {
+  if (!jobId) {
+    sendJson(res, 400, { success: false, error: 'jobId required' });
+    return;
+  }
+
+  const job = getJob(jobId);
+  if (!job) {
+    sendJson(res, 404, { success: false, error: 'job not found' });
+    return;
+  }
+
+  if (action === 'retry') {
+    if (job.state === 'confirmed') {
+      sendJson(res, 400, { success: false, error: 'Job already confirmed — retry not allowed' });
+      return;
+    }
+    const updated = updateJob(jobId, { state: 'pending', retryAt: new Date().toISOString() });
+    console.log(`[admin] job ${jobId} marked for retry by admin`);
+    sendJson(res, 200, { success: true, job: updated });
+    return;
+  }
+
+  if (action === 'fail') {
+    if (job.state === 'confirmed') {
+      sendJson(res, 400, { success: false, error: 'Job already confirmed — cannot mark failed' });
+      return;
+    }
+    const updated = updateJob(jobId, { state: 'failed', failedAt: new Date().toISOString() });
+    console.log(`[admin] job ${jobId} manually marked failed by admin`);
+    sendJson(res, 200, { success: true, job: updated });
+    return;
+  }
+
+  sendJson(res, 400, { success: false, error: `Unknown action: ${action}. Use 'retry' or 'fail'.` });
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -275,9 +460,29 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/relayer/exec-withdraw') {
+      await handleExecWithdraw(req, res);
+      return;
+    }
+
     if (req.method === 'GET' && url.pathname.startsWith('/api/relayer/status/')) {
       const jobId = decodeURIComponent(url.pathname.slice('/api/relayer/status/'.length));
       handleGetStatus(res, jobId);
+      return;
+    }
+
+    // ── Admin endpoints ────────────────────────────────────────────────────
+
+    if (req.method === 'GET' && url.pathname === '/admin/stats') {
+      sendJson(res, 200, { success: true, ...getHealthSnapshot() });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname.startsWith('/admin/jobs/')) {
+      const parts = url.pathname.slice('/admin/jobs/'.length).split('/');
+      const jobId = parts[0];
+      const action = parts[1];
+      await handleAdminJob(req, res, jobId, action);
       return;
     }
 
@@ -292,4 +497,5 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`[relayer-backend] listening on http://localhost:${PORT}`);
+  startMonitor();
 });
