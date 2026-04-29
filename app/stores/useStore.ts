@@ -176,6 +176,21 @@ export const useStore = create<AppState>()(
         }),
         {
             name: 'polymarket-trading-storage',
+            // Bump on breaking on-chain changes to force users through re-validation.
+            //   v1 → v2 (2026-04-29): Polymarket cut over to CTF Exchange v2.
+            //   Old `isTokensApproved=true` flags reference v1 contracts which
+            //   are no longer used; clear so the modal re-checks against v2.
+            version: 2,
+            migrate: (persistedState: any, fromVersion) => {
+                if (!persistedState || typeof persistedState !== 'object') return persistedState;
+                if (fromVersion < 2 && persistedState.trading) {
+                    persistedState.trading = {
+                        ...persistedState.trading,
+                        isTokensApproved: false,
+                    };
+                }
+                return persistedState;
+            },
             partialize: (state) => ({
                 trading: state.trading,
                 recentSearches: state.recentSearches

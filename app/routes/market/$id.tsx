@@ -675,6 +675,22 @@ export default function MarketPage() {
     const { placeOrder, isSubmitting } = useTrading();
     const queryClient = useQueryClient();
 
+    const maybeReopenTradingSetup = (err: unknown) => {
+        const raw = err && typeof err === 'object' && 'message' in err
+            ? String((err as any).message || '')
+            : String(err || '');
+        const lower = raw.toLowerCase();
+        if (
+            lower.includes('step 1') ||
+            lower.includes('step 2') ||
+            lower.includes('step 3') ||
+            lower.includes('re-run trading setup') ||
+            lower.includes('complete trading setup')
+        ) {
+            setIsEnableTradingModalOpen(true);
+        }
+    };
+
     const handleTradeClick = async () => {
         // Gate 1: Wallet must be connected
         if (!address) {
@@ -737,8 +753,9 @@ export default function MarketPage() {
                         setSellStep('success');
                         setTimeout(() => queryClient.invalidateQueries({ queryKey: ['positions'] }), 3000);
                     }
-                } catch {
+                } catch (err) {
                     // Error toast is already shown by useTrading
+                    maybeReopenTradingSetup(err);
                 }
                 return;
             }
@@ -792,8 +809,9 @@ export default function MarketPage() {
                 // Refetch positions from API in the background after 3s
                 setTimeout(() => queryClient.invalidateQueries({ queryKey: ['positions'] }), 3000);
             }
-        } catch {
+        } catch (err) {
             // Error toast is already shown by useTrading
+            maybeReopenTradingSetup(err);
         }
     };
 

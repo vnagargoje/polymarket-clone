@@ -10,8 +10,9 @@ import { DepositModal } from '~/components/Modals/DepositModal';
 import { useTradingWallet } from '~/hooks/use-trading-wallet';
 import { useStore } from '~/stores/useStore';
 
-// USDC.e on Polygon — the tradeable collateral for Polymarket orders
-const POLYGON_USDC_E = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
+// pUSD on Polygon — Polymarket V2 collateral. V2 abandoned USDC.e; balance/
+// approval checks on the CLOB now read this token. See repo memory Phase 6.
+const POLYGON_PUSD = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB' as const;
 
 export function WalletPill() {
     const [mounted, setMounted] = useState(false);
@@ -19,9 +20,9 @@ export function WalletPill() {
     const { walletAddress } = useTradingWallet();
     const { setTradingState } = useStore();
 
-    const { data: usdcE } = useBalance({
+    const { data: pusd } = useBalance({
         address: walletAddress,
-        token: POLYGON_USDC_E,
+        token: POLYGON_PUSD,
         chainId: polygon.id,
     });
 
@@ -52,14 +53,14 @@ export function WalletPill() {
     }, []);
 
     useEffect(() => {
-        const balance = Number(usdcE?.formatted || '0');
+        const balance = Number(pusd?.formatted || '0');
         setTradingState('balance', Number.isFinite(balance) ? balance : 0);
-    }, [setTradingState, usdcE?.formatted]);
+    }, [setTradingState, pusd?.formatted]);
 
     if (!mounted) return <div className="h-10 w-48 bg-muted/20 animate-pulse rounded-full" />;
 
-    const tradeableUsdc = parseFloat(usdcE?.formatted || '0');
-    const formattedBalance = tradeableUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const tradeableBalance = parseFloat(pusd?.formatted || '0');
+    const formattedBalance = tradeableBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const formattedSurge = (surgeBalance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     return (
@@ -98,13 +99,13 @@ export function WalletPill() {
                                 )}
                             </div>
                             <div className="w-10 h-7 rounded bg-[#162a2a] border border-[#234444] flex items-center justify-center overflow-hidden shadow-inner">
-                                <img src="/usdt.png" className="w-6 h-6 object-contain brightness-110" alt="USDC" />
+                                <img src="/usdt.png" className="w-6 h-6 object-contain brightness-110" alt="pUSD" />
                             </div>
                         </div>
 
-                        {/* Tradeable USDC.e balance on the effective Polymarket funder wallet */}
+                        {/* Tradeable pUSD balance on the effective Polymarket funder wallet (V2 collateral) */}
                         <div className="flex flex-col justify-center">
-                            <span className="text-[9px] text-[#424b5a] font-black tracking-[0.15em] uppercase leading-none mb-1">USDC.e</span>
+                            <span className="text-[9px] text-[#C084FC] font-black tracking-[0.15em] uppercase leading-none mb-1">pUSD</span>
                             <span className="text-[18px] font-bold text-white tracking-tight leading-none">
                                 ${formattedBalance}
                             </span>

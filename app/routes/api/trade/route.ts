@@ -70,6 +70,65 @@ export async function action({ request }: ActionFunctionArgs) {
                     return Response.json({ error: 'Missing signed order' }, { status: 400 });
                 }
 
+                const sigType = signedOrder?.order?.signatureType;
+
+                // For sigType=2 (Safe funder), force CLOB to refresh its
+                // internal balance cache right before posting the order.
+                if (sigType === 2) {
+                    const refreshPath = '/balance-allowance/update?signature_type=2&asset_type=COLLATERAL';
+                    const refreshHeaders = await buildL2Headers(
+                        apiKeys.apiKey,
+                        apiKeys.secret,
+                        apiKeys.passphrase,
+                        timestamp,
+                        'GET',
+                        '/balance-allowance/update',
+                        '',
+                    );
+
+                    const refreshResp = await fetch(`${CLOB_API_URL}${refreshPath}`, {
+                        method: 'GET',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'POLY_ADDRESS': address,
+                            ...refreshHeaders,
+                        },
+                    });
+
+                    const refreshRaw = await refreshResp.text();
+
+                    const checkPath = '/balance-allowance?signature_type=2&asset_type=COLLATERAL';
+                    const checkHeaders = await buildL2Headers(
+                        apiKeys.apiKey,
+                        apiKeys.secret,
+                        apiKeys.passphrase,
+                        timestamp,
+                        'GET',
+                        '/balance-allowance',
+                        '',
+                    );
+
+                    const checkResp = await fetch(`${CLOB_API_URL}${checkPath}`, {
+                        method: 'GET',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'POLY_ADDRESS': address,
+                            ...checkHeaders,
+                        },
+                    });
+
+                    const checkRaw = await checkResp.text();
+
+                    console.info('[trade/post-order] sigType=2 preflight refresh/check', {
+                        refreshStatus: refreshResp.status,
+                        refreshBody: refreshRaw,
+                        balanceAllowanceStatus: checkResp.status,
+                        balanceAllowanceBody: checkRaw,
+                        maker: signedOrder?.order?.maker,
+                        signer: signedOrder?.order?.signer,
+                    });
+                }
+
                 // Build the exact payload shape Polymarket CLOB expects.
                 // Ref: @polymarket/clob-client `orderToJson` + `NewOrder<T>`.
                 // Notes:
@@ -113,7 +172,6 @@ export async function action({ request }: ActionFunctionArgs) {
 
                 if (!response.ok) {
                     // Surface full upstream detail so the client can show it.
-                    const sigType = signedOrder?.order?.signatureType;
                     console.error('[trade/post-order] CLOB rejected order', {
                         status: response.status,
                         upstreamBody: raw,
@@ -233,6 +291,35 @@ export async function action({ request }: ActionFunctionArgs) {
                 });
 
                 const data = await response.json();
+                return Response.json(data, { status: response.ok ? 200 : response.status });
+            }
+
+            // Instructs the CLOB to re-read the Safe's on-chain USDC.e balance
+            // and allowances and update its internal cache. Must be called:
+            //   • after the trading setup (step 3 approvals) completes, and
+            //   • before each order attempt so the CLOB sees fresh funds.
+            // Without this, the CLOB cache stays at 0 even when the Safe is funded.
+            case 'update-balance-allowance': {
+                const { sigType = 2, assetType = 'COLLATERAL', tokenId } = payload;
+                const qp = new URLSearchParams({
+                    signature_type: String(sigType),
+                    asset_type: assetType,
+                });
+                if (tokenId) qp.set('token_id', tokenId);
+                const baEndpoint = '/balance-allowance/update';
+                const l2Headers = await buildL2Headers(
+                    apiKeys.apiKey, apiKeys.secret, apiKeys.passphrase,
+                    timestamp, 'GET', baEndpoint, '',
+                );
+                const response = await fetch(`${CLOB_API_URL}${baEndpoint}?${qp.toString()}`, {
+                    method: 'GET',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'POLY_ADDRESS': address,
+                        ...l2Headers,
+                    },
+                });
+                const data = await response.json().catch(() => ({}));
                 return Response.json(data, { status: response.ok ? 200 : response.status });
             }
 

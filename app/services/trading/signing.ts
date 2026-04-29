@@ -9,22 +9,38 @@
 import { type Address, encodePacked, keccak256, toHex, pad, parseUnits, encodeAbiParameters, parseAbiParameters } from 'viem';
 
 // ─── Contract Addresses (Polygon Mainnet) ───────────────────────────────────
-export const CTF_EXCHANGE = '0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E' as Address;
-export const NEG_RISK_CTF_EXCHANGE = '0xC5d563A36AE78145C45a50134d48A1215220f80a' as Address;
+// CTF Exchange v2 — Polymarket cut over from v1 around 2026-04-27. v1 orders
+// are now rejected with `order_version_mismatch`. Addresses sourced from
+// `Polymarket/clob-client-v2` `src/config.ts` (MATIC_CONTRACTS).
+export const CTF_EXCHANGE = '0xE111180000d2663C0091e4f400237545B87B996B' as Address;
+export const NEG_RISK_CTF_EXCHANGE = '0xe2222d279d744050d28e00520010520000310F59' as Address;
+// USDC.e (bridged) — legacy collateral used by v1 exchange. Kept for legacy
+// claim/withdraw paths that still reference v1-era positions.
 export const USDC_E = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as Address;
+// pUSD ("Polymarket USD") — V2 collateral token. Verified on-chain via
+// ExchangeV2.getCollateral() and confirmed by symbol=`pUSD`. V2 abandoned
+// USDC.e; orders, balances, and approvals on V2 exchanges all use pUSD.
+export const PUSD = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB' as Address;
+// V2 collateral alias — use this everywhere the order flow needs the active
+// collateral so swapping back/forth in future migrations is one symbol.
+export const COLLATERAL_V2 = PUSD;
 export const CTF = '0x4D97DCd97eC945f40cF65F87097ACe5EA0476045' as Address;
 
-// ─── CLOB Order EIP-712 Types ────────────────────────────────────────────────
+export const BYTES32_ZERO =
+    '0x0000000000000000000000000000000000000000000000000000000000000000' as const;
+
+// ─── CLOB Order EIP-712 Types (v2) ───────────────────────────────────────────
+// Ref: `Polymarket/clob-client-v2` `src/order-utils/model/ctfExchangeV2TypedData.ts`
 export const ORDER_DOMAIN = {
     name: 'Polymarket CTF Exchange',
-    version: '1',
+    version: '2',
     chainId: 137,
     verifyingContract: CTF_EXCHANGE,
 } as const;
 
 export const NEG_RISK_ORDER_DOMAIN = {
     name: 'Polymarket CTF Exchange',
-    version: '1',
+    version: '2',
     chainId: 137,
     verifyingContract: NEG_RISK_CTF_EXCHANGE,
 } as const;
@@ -34,20 +50,24 @@ export const ORDER_TYPES = {
         { name: 'salt', type: 'uint256' },
         { name: 'maker', type: 'address' },
         { name: 'signer', type: 'address' },
-        { name: 'taker', type: 'address' },
         { name: 'tokenId', type: 'uint256' },
         { name: 'makerAmount', type: 'uint256' },
         { name: 'takerAmount', type: 'uint256' },
-        { name: 'expiration', type: 'uint256' },
-        { name: 'nonce', type: 'uint256' },
-        { name: 'feeRateBps', type: 'uint256' },
         { name: 'side', type: 'uint8' },
         { name: 'signatureType', type: 'uint8' },
+        { name: 'timestamp', type: 'uint256' },
+        { name: 'metadata', type: 'bytes32' },
+        { name: 'builder', type: 'bytes32' },
     ],
 } as const;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/**
+ * v2 wire payload sent to POST /order. Note that taker + expiration are
+ * carried over from v1 for compat (per `orderToJsonV2` in clob-client-v2)
+ * but they are NOT part of the EIP-712 signed message.
+ */
 export interface OrderPayload {
     salt: string;
     maker: Address;
@@ -56,11 +76,12 @@ export interface OrderPayload {
     tokenId: string;
     makerAmount: string;
     takerAmount: string;
-    expiration: string;
-    nonce: string;
-    feeRateBps: string;
     side: 'BUY' | 'SELL'; // CLOB REST expects string; EIP-712 uses 0/1 internally
-    signatureType: number; // 0 = EOA, 1 = POLY_PROXY, 2 = GNOSIS_SAFE
+    signatureType: number; // 0 = EOA, 1 = POLY_PROXY, 2 = GNOSIS_SAFE, 3 = POLY_1271
+    timestamp: string; // ms epoch — v2 only
+    expiration: string; // unix seconds, "0" = no expiration
+    metadata: string; // bytes32 hex, default zero
+    builder: string; // bytes32 hex (builder code), default zero
 }
 
 export interface SignedOrder {
@@ -218,11 +239,12 @@ export function serializeOrderPayload(order: {
     tokenId: bigint | string;
     makerAmount: bigint;
     takerAmount: bigint;
-    expiration: bigint;
-    nonce: bigint;
-    feeRateBps: bigint;
     side: number;
     signatureType: number;
+    timestamp: bigint;
+    expiration: bigint;
+    metadata: string;
+    builder: string;
 }): OrderPayload {
     return {
         salt: order.salt.toString(),
@@ -232,10 +254,11 @@ export function serializeOrderPayload(order: {
         tokenId: order.tokenId.toString(),
         makerAmount: order.makerAmount.toString(),
         takerAmount: order.takerAmount.toString(),
-        expiration: order.expiration.toString(),
-        nonce: order.nonce.toString(),
-        feeRateBps: order.feeRateBps.toString(),
         side: order.side === 0 ? 'BUY' : 'SELL',
         signatureType: order.signatureType,
+        timestamp: order.timestamp.toString(),
+        expiration: order.expiration.toString(),
+        metadata: order.metadata,
+        builder: order.builder,
     };
 }

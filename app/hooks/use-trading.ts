@@ -9,7 +9,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { useAccount, useSignTypedData } from 'wagmi';
+import { useAccount, useSignTypedData, usePublicClient } from 'wagmi';
 import { type Address } from 'viem';
 import { useStore } from '~/stores/useStore';
 import { toast } from '~/hooks/use-toast';
@@ -17,10 +17,15 @@ import {
     ORDER_DOMAIN,
     NEG_RISK_ORDER_DOMAIN,
     ORDER_TYPES,
+    BYTES32_ZERO,
     generateSalt,
     computeBuyAmounts,
     computeSellAmounts,
     serializeOrderPayload,
+    COLLATERAL_V2,
+    CTF,
+    CTF_EXCHANGE,
+    NEG_RISK_CTF_EXCHANGE,
     type SignedOrder,
 } from '~/services/trading/signing';
 
@@ -66,24 +71,46 @@ interface OpenOrder {
     created_at: string;
 }
 
+// CLOB V2 taker fees are charged at match time. For BUY orders, the fee is
+// taken in quote collateral, so required collateral is makerAmount + fee.
+// From Polymarket docs: fee = C * r * p * (1-p), where C is base size,
+// r=feeRate, p=price. Since makerAmount = C*p, this simplifies to:
+// fee = makerAmount * r * (1-p).
+function estimateBuyFeeRaw(makerAmount: bigint, price: number, feeRateBps: number): bigint {
+    if (!Number.isFinite(price) || price <= 0 || price >= 1) return 0n;
+    const r = feeRateBps > 0 ? feeRateBps / 10_000 : 0;
+    if (r <= 0) return 0n;
+    const fee = Math.ceil(Number(makerAmount) * r * (1 - price));
+    return fee > 0 ? BigInt(fee) : 0n;
+}
+
 // ─── Helper: Map CLOB errors to user-friendly messages ───────────────────────
 
 function mapClobError(raw: string, sigType: 0 | 1 | 2): string {
     const lower = raw.toLowerCase();
+    const walletNoun = sigType === 2 ? 'Safe' : 'wallet';
+    if (lower.includes('invalid funder') || lower.includes('not the funder')) {
+        return `Your ${walletNoun} is not recognised as the funder for this market. Re-run trading setup.`;
+    }
+    if (
+        lower.includes('not_enough_balance') ||
+        lower.includes('not enough balance') ||
+        lower.includes('insufficient balance') ||
+        lower.includes('balance or allowance')
+    ) {
+        return `Insufficient USDC.e or token balance in your ${walletNoun}. Click Deposit and send funds to your trading wallet, then try again.`;
+    }
+    if (lower.includes('allowance') || lower.includes('not approved')) {
+        return `Token allowance not set on your ${walletNoun}. Re-run token approvals in trading setup (Step 3).`;
+    }
     if (sigType === 2) {
-        if (lower.includes('invalid funder') || lower.includes('funder')) {
-            return 'Your Safe wallet is not recognised as the funder for this market. Re-run trading setup.';
-        }
-        if (lower.includes('allowance') || lower.includes('not enough') || lower.includes('insufficient')) {
-            return 'Token allowance insufficient on your Safe. Re-run token approvals in trading setup (Step 3).';
-        }
         if (lower.includes('sig type') || lower.includes('signature type') || lower.includes('sigtype')) {
             return 'Signature type mismatch — the order was signed with the wrong method. Re-run trading setup.';
         }
         if (lower.includes('nonce') || lower.includes('replay')) {
             return 'Safe nonce conflict. Please try again.';
         }
-        if (lower.includes('not whitelisted') || lower.includes('not approved')) {
+        if (lower.includes('not whitelisted')) {
             return 'Your Safe is not approved for trading. Please contact support.';
         }
     }
@@ -116,7 +143,8 @@ async function callTradeApi(body: Record<string, any>): Promise<any> {
 export function useTrading() {
     const { address } = useAccount();
     const { signTypedDataAsync } = useSignTypedData();
-    const { trading } = useStore();
+    const publicClient = usePublicClient();
+    const { trading, setTradingState } = useStore();
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
@@ -180,6 +208,21 @@ export function useTrading() {
 
         setIsSubmitting(true);
         try {
+            // For sigType=2, tell the CLOB to refresh its internal balance cache
+            // before every order. CLOB doesn't auto-monitor Safe wallets; without
+            // this call it rejects orders with "balance: 0" even when the Safe is funded.
+            if (sigType === 2 && trading.apiKeys) {
+                await callTradeApi({
+                    action: 'update-balance-allowance',
+                    apiKeys: trading.apiKeys,
+                    address,
+                    sigType: 2,
+                    assetType: 'COLLATERAL',
+                }).catch((err: unknown) => {
+                    console.warn('[placeOrder] CLOB balance refresh failed (non-fatal):', err);
+                });
+            }
+
             const {
                 tokenId,
                 side,
@@ -214,33 +257,154 @@ export function useTrading() {
                 throw new Error('Invalid order parameters');
             }
 
-            // Get fee rate for this token
-            const feeRateBps = await getFeeRate(tokenId);
+            // Get fee rate for this token. v2 removed feeRateBps from the order
+            // struct entirely — fees are applied server-side per market config.
 
             // Build the order struct
             const sideNum = tradeType === 'BUY' ? 0 : 1;
             const isMarket = orderType !== 'Limit';
-            const { makerAmount, takerAmount } = sideNum === 0
+            let { makerAmount, takerAmount } = sideNum === 0
                 ? computeBuyAmounts(effectiveSize, effectivePrice, { isMarket })
                 : computeSellAmounts(effectiveSize, effectivePrice, { isMarket });
+
+            // Market BUY should treat entered dollar amount as all-in spend.
+            // CLOB enforces collateral >= makerAmount + taker fee, so reduce
+            // maker side by fee headroom before signing/posting.
+            let buyFeeRateBps = 0;
+            if (sideNum === 0) {
+                buyFeeRateBps = await getFeeRate(tokenId);
+                if (isMarket) {
+                    const quoteBudget = Number.isFinite(marketAmount) ? marketAmount : 0;
+                    const feeMultiplier = 1 + (buyFeeRateBps / 10_000) * (1 - effectivePrice);
+                    // Extra 0.5% guardrail: CLOB can apply fee rounding and
+                    // rejects when `order amount` exceeds balance by tiny dust.
+                    // This keeps FOK market BUYs safely under budget even if
+                    // fee-rate fetch is stale or momentarily unavailable.
+                    const safetyMultiplier = 0.995;
+                    const makerBudget = Math.floor((quoteBudget / feeMultiplier) * safetyMultiplier * 100) / 100; // 2dp budget for market BUY
+                    if (makerBudget <= 0) {
+                        throw new Error('Order amount is too small after fee reserve. Increase amount and try again.');
+                    }
+
+                    // CLOB market BUY minimum is effectively $1 maker collateral.
+                    // If fee reserve would push maker below $1, block with a
+                    // clear message instead of silently placing a sub-$1 order.
+                    if (makerBudget < 1) {
+                        const minAllIn = Math.ceil((feeMultiplier / safetyMultiplier) * 100) / 100;
+                        throw new Error(
+                            `Minimum market BUY is $1.00 collateral. Increase amount to at least $${minAllIn.toFixed(2)} to cover fees.`,
+                        );
+                    }
+
+                    const feeAwareSize = makerBudget / effectivePrice;
+                    const recomputed = computeBuyAmounts(feeAwareSize, effectivePrice, { isMarket });
+                    makerAmount = recomputed.makerAmount;
+                    takerAmount = recomputed.takerAmount;
+                }
+            }
+
+            // ── Pre-flight: verify the funder has enough balance + allowance ─
+            // The CLOB returns an opaque "INVALID_ORDER_NOT_ENOUGH_BALANCE" for
+            // both balance and allowance failures. Doing the read locally lets
+            // us tell the user exactly what's wrong before they sign.
+            if (publicClient) {
+                const exchange = negRisk ? NEG_RISK_CTF_EXCHANGE : CTF_EXCHANGE;
+                try {
+                    if (sideNum === 0) {
+                        // BUY: funder pays pUSD (V2 collateral; V2 abandoned USDC.e).
+                        // blockTag:'latest' bypasses any RPC-layer cache so we
+                        // don't silently pass a preflight on a stale balance.
+                        const [balance, allowance] = await Promise.all([
+                            publicClient.readContract({
+                                address: COLLATERAL_V2,
+                                abi: [{ name: 'balanceOf', type: 'function', stateMutability: 'view', inputs: [{ name: 'a', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] }] as const,
+                                functionName: 'balanceOf',
+                                args: [funder as Address],
+                                blockTag: 'latest',
+                            }) as Promise<bigint>,
+                            publicClient.readContract({
+                                address: COLLATERAL_V2,
+                                abi: [{ name: 'allowance', type: 'function', stateMutability: 'view', inputs: [{ name: 'o', type: 'address' }, { name: 's', type: 'address' }], outputs: [{ name: '', type: 'uint256' }] }] as const,
+                                functionName: 'allowance',
+                                args: [funder as Address, exchange],
+                                blockTag: 'latest',
+                            }) as Promise<bigint>,
+                        ]);
+                        const feeRaw = estimateBuyFeeRaw(makerAmount, effectivePrice, buyFeeRateBps);
+                        const totalRequired = makerAmount + feeRaw;
+                        if (balance < totalRequired) {
+                            const need = Number(totalRequired) / 1e6;
+                            const have = Number(balance) / 1e6;
+                            throw new Error(
+                                `Insufficient pUSD in your ${sigType === 2 ? 'Safe' : 'wallet'}: need $${need.toFixed(2)} (includes fees), have $${have.toFixed(2)}. Polymarket V2 uses pUSD (not USDC.e).`,
+                            );
+                        }
+                        if (allowance < totalRequired) {
+                            throw new Error(
+                                `pUSD allowance on your ${sigType === 2 ? 'Safe' : 'wallet'} is below required spend (includes fees). Re-run trading setup (Step 3).`,
+                            );
+                        }
+                    } else {
+                        // SELL: funder needs outcome-token balance + CTF approval to exchange
+                        const [ctfBalance, isApproved] = await Promise.all([
+                            publicClient.readContract({
+                                address: CTF,
+                                abi: [{ name: 'balanceOf', type: 'function', stateMutability: 'view', inputs: [{ name: 'a', type: 'address' }, { name: 'id', type: 'uint256' }], outputs: [{ name: '', type: 'uint256' }] }] as const,
+                                functionName: 'balanceOf',
+                                args: [funder as Address, BigInt(tokenId)],
+                            }) as Promise<bigint>,
+                            publicClient.readContract({
+                                address: CTF,
+                                abi: [{ name: 'isApprovedForAll', type: 'function', stateMutability: 'view', inputs: [{ name: 'a', type: 'address' }, { name: 'o', type: 'address' }], outputs: [{ name: '', type: 'bool' }] }] as const,
+                                functionName: 'isApprovedForAll',
+                                args: [funder as Address, exchange],
+                            }) as Promise<boolean>,
+                        ]);
+                        if (ctfBalance < makerAmount) {
+                            throw new Error(
+                                `You don't hold enough ${side} shares in your ${sigType === 2 ? 'Safe' : 'wallet'} to sell this size.`,
+                            );
+                        }
+                        if (!isApproved) {
+                            throw new Error(
+                                `Outcome-token approval not set on your ${sigType === 2 ? 'Safe' : 'wallet'}. Re-run trading setup (Step 3).`,
+                            );
+                        }
+                    }
+                } catch (preflightErr: any) {
+                    // Re-throw friendly errors as-is; let unrelated read errors fall through.
+                    if (preflightErr?.message && (
+                        preflightErr.message.includes('Insufficient') ||
+                        preflightErr.message.includes('allowance') ||
+                        preflightErr.message.includes('approval') ||
+                        preflightErr.message.includes("don't hold enough")
+                    )) {
+                        throw preflightErr;
+                    }
+                    console.warn('[placeOrder] preflight read failed, continuing:', preflightErr);
+                }
+            }
 
             const expiration = expirationSeconds > 0
                 ? BigInt(Math.floor(Date.now() / 1000) + 60 + expirationSeconds) // +60s security threshold
                 : 0n;
+            const taker = '0x0000000000000000000000000000000000000000' as Address;
 
+            // v2 EIP-712 message — no taker/expiration/nonce/feeRateBps; adds
+            // timestamp (ms epoch), metadata, builder. taker/expiration are
+            // still sent in the JSON payload for backwards compat.
             const orderStruct = {
                 salt: generateSalt(),
                 maker: funder as Address,               // Funder (proxy for sigType 2, EOA for sigType 0)
                 signer: address as Address,             // EOA that signs
-                taker: '0x0000000000000000000000000000000000000000' as Address,
                 tokenId: BigInt(tokenId),
                 makerAmount,
                 takerAmount,
-                expiration,
-                nonce: 0n,
-                feeRateBps: BigInt(feeRateBps),
                 side: sideNum,
                 signatureType: sigType,
+                timestamp: BigInt(Date.now()),
+                metadata: BYTES32_ZERO,
+                builder: BYTES32_ZERO,
             };
 
             // Choose domain based on neg risk
@@ -265,9 +429,7 @@ export function useTrading() {
                         tokenId: orderStruct.tokenId.toString(),
                         makerAmount: orderStruct.makerAmount.toString(),
                         takerAmount: orderStruct.takerAmount.toString(),
-                        expiration: orderStruct.expiration.toString(),
-                        nonce: orderStruct.nonce.toString(),
-                        feeRateBps: orderStruct.feeRateBps.toString(),
+                        timestamp: orderStruct.timestamp.toString(),
                     },
                 });
             }
@@ -290,9 +452,10 @@ export function useTrading() {
                 clobOrderType = 'GTC'; // Good-til-cancelled for limit orders
             }
 
-            // Build the signed order payload to post
+            // Build the signed order payload to post — adds taker + expiration
+            // back in for the JSON wire payload (per `orderToJsonV2`).
             const signedOrder: SignedOrder = {
-                order: serializeOrderPayload(orderStruct),
+                order: serializeOrderPayload({ ...orderStruct, taker, expiration }),
                 signature,
                 owner: trading.apiKeys.apiKey, // API key UUID, not funder address
                 orderType: clobOrderType,
@@ -339,16 +502,48 @@ export function useTrading() {
         } catch (error: any) {
             const rawMsg = error?.shortMessage || error?.message || 'Order failed';
             const msg = mapClobError(rawMsg, trading.signatureType);
+
+            // If CLOB rejects with a balance/allowance error but our local
+            // preflight passed, we surface diagnostics but DO NOT clear the
+            // setup flags. Clearing them here causes a modal-loop where each
+            // retry re-opens Enable Trading and blocks normal order retries.
+            const rawLower = rawMsg.toLowerCase();
+            const isClobBalanceErr =
+                rawLower.includes('not_enough_balance') ||
+                rawLower.includes('not enough balance') ||
+                rawLower.includes('insufficient balance') ||
+                rawLower.includes('balance or allowance');
+            if (isClobBalanceErr && trading.signatureType === 2) {
+                console.warn(
+                    '[placeOrder] CLOB balance/allowance error despite preflight pass — ' +
+                    'possible CLOB-side funder mismatch or stale CLOB wallet context. ' +
+                    'Leaving setup state untouched to avoid modal loop.',
+                    { proxyAddress: trading.proxyAddress },
+                );
+            }
+
+            // If we know approvals are missing, clear the stale local flag so
+            // Gate 3 re-opens Enable Trading on the next trade attempt.
+            const isApprovalErr =
+                rawLower.includes('allowance not set') ||
+                rawLower.includes('not approved') ||
+                rawLower.includes('approval not set') ||
+                rawLower.includes('re-run trading setup (step 3)') ||
+                rawLower.includes('complete trading setup (step 3)');
+            if (isApprovalErr && trading.isTokensApproved) {
+                setTradingState('isTokensApproved', false);
+            }
+
             toast({
                 title: "Trade Error",
                 description: msg,
                 variant: "destructive",
             });
-            throw error;
+            throw new Error(msg);
         } finally {
             setIsSubmitting(false);
         }
-    }, [address, trading, signTypedDataAsync, getFeeRate]);
+    }, [address, trading, signTypedDataAsync, getFeeRate, publicClient, setTradingState]);
 
     // ── Cancel Order ─────────────────────────────────────────────────────
 
