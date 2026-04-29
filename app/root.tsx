@@ -5,6 +5,8 @@ import {
     Scripts,
     ScrollRestoration,
     isRouteErrorResponse,
+    useLoaderData,
+    type LoaderFunctionArgs,
 } from "react-router";
 import "./globals.css";
 import "@rainbow-me/rainbowkit/styles.css";
@@ -17,6 +19,14 @@ import { AppWeb3Provider } from "~/providers/web3-provider";
 import { useWalletSync } from "~/hooks/use-wallet-sync";
 
 const isDev = typeof process !== 'undefined' && process.env.NODE_ENV === 'development';
+
+export async function loader(_: LoaderFunctionArgs) {
+    return {
+        ENV: {
+            ENABLE_GASLESS_RELAYER: process.env.ENABLE_GASLESS_RELAYER ?? 'true',
+        },
+    };
+}
 
 /**
  * Mounts inside AppWeb3Provider + QueryProvider so wagmi hooks are available.
@@ -77,7 +87,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-    return <Outlet />;
+    const { ENV } = useLoaderData<typeof loader>();
+    return (
+        <>
+            <script
+                dangerouslySetInnerHTML={{
+                    __html: `window.ENV = ${JSON.stringify(ENV)}`,
+                }}
+            />
+            <Outlet />
+        </>
+    );
 }
 
 export function ErrorBoundary({ error }: { error: unknown }) {

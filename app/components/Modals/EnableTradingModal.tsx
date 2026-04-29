@@ -17,22 +17,49 @@ interface EnableTradingModalProps {
     onClose: () => void;
 }
 
+function toFriendlyError(input: unknown): string {
+    const msg = input && typeof input === 'object' && 'message' in input
+        ? String((input as any).message || '')
+        : String(input || '');
+
+    if (/^0x[0-9a-fA-F]{8,}$/.test(msg.trim())) {
+        return 'Transaction reverted on-chain. This often means the Safe was already deployed or the request is stale. Click Check Again, then continue.';
+    }
+
+    if (msg.includes('Rate limit exceeded')) {
+        return 'Too many setup attempts in a short time. Please wait a minute and try again.';
+    }
+
+    return msg || 'Action failed. Please check your wallet and try again.';
+}
+
 export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps) {
     const { trading } = useStore();
     const { deployProxy, deriveApiKeys, approveTokens, isLoading } = useEnableTrading();
     const [currentStep, setCurrentStep] = useState(1);
     const [error, setError] = useState<string | null>(null);
-    const isMissingProxy = currentStep === 1 && !trading.isProxyDeployed;
 
     useEffect(() => {
-        if (trading.isProxyDeployed && currentStep === 1) {
-            setCurrentStep(2);
-        } else if (trading.isApiEnabled && currentStep === 2) {
-            setCurrentStep(3);
-        } else if (trading.isTokensApproved && currentStep === 3) {
-            setCurrentStep(4);
-        }
-    }, [trading.isProxyDeployed, trading.isApiEnabled, trading.isTokensApproved, currentStep]);
+        if (!isOpen) return;
+
+        // Always derive the active step from the latest store flags so the
+        // modal can move backwards when a stale approval flag gets cleared.
+        const nextStep = !trading.isProxyDeployed
+            ? 1
+            : !trading.isApiEnabled
+                ? 2
+                : !trading.isTokensApproved
+                    ? 3
+                    : 4;
+
+        setCurrentStep(nextStep);
+        setError(null);
+    }, [
+        isOpen,
+        trading.isProxyDeployed,
+        trading.isApiEnabled,
+        trading.isTokensApproved,
+    ]);
 
     const handleStep = async () => {
         setError(null);
@@ -42,17 +69,17 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
             if (currentStep === 3) await approveTokens();
             if (currentStep === 4) onClose();
         } catch (err: any) {
-            setError(err?.message || 'Action failed. Please check your wallet and try again.');
+            setError(toFriendlyError(err));
         }
     };
 
     const steps = [
         {
             id: 1,
-            title: 'Confirm Wallet',
+            title: 'Set Up Trading Wallet',
             description: trading.isProxyDeployed
-                ? 'Polymarket proxy wallet detected. This proxy is the trading funder for your account.'
-                : 'No proxy found yet. Click Check Again to detect one, or we will deploy a Safe via relayer as fallback.',
+                ? 'Gasless trading wallet ready. This Safe acts as the funder for all your orders.'
+                : 'We deploy a Polymarket-compatible Safe wallet for you and cover the deployment gas.',
             icon: Wallet,
             isDone: trading.isProxyDeployed,
         },
@@ -66,9 +93,7 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
         {
             id: 3,
             title: 'Approve Tokens',
-            description: trading.signatureType === 2
-                ? 'Sign 4 Safe approval messages. Our relayer submits these on-chain and pays gas.'
-                : 'One-time approvals for USDC.e and outcome tokens. Requires a small amount of POL for gas.',
+            description: 'Sign 4 Safe approval messages — we submit them on-chain and pay the gas. No MATIC needed.',
             icon: Landmark,
             isDone: trading.isTokensApproved,
         },
@@ -149,16 +174,6 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
                 )}
 
                 <div className="px-8 pb-10 pt-2">
-                    {isMissingProxy && (
-                        <Button
-                            onClick={() => window.open('https://polymarket.com', '_blank', 'noopener,noreferrer')}
-                            variant="outline"
-                            className="w-full h-[48px] mb-3 rounded-[14px] text-[15px] font-bold border-[#2D2D2D] bg-transparent hover:bg-white/5"
-                        >
-                            Open Polymarket Onboarding
-                        </Button>
-                    )}
-
                     <Button
                         onClick={handleStep}
                         disabled={isLoading}
@@ -174,7 +189,7 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
                         ) : null}
 
                         <span className="relative top-[-1px]">
-                            {currentStep === 1 && (isLoading ? 'Checking…' : 'Check Again')}
+                            {currentStep === 1 && (isLoading ? 'Setting Up…' : trading.isProxyDeployed ? 'Continue' : 'Set Up Wallet')}
                             {currentStep === 2 && (isLoading ? 'Signing…' : 'Sign')}
                             {currentStep === 3 && (isLoading ? 'Approving…' : 'Approve Tokens')}
                             {currentStep === 4 && 'Start Trading'}
