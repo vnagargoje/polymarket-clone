@@ -34,17 +34,37 @@ const RPC_URLS: Record<number, string[]> = {
 
 const DEFAULT_CHAIN_ID = 137;
 
-function isJsonRpcError(data: unknown): boolean {
+/**
+ * Returns true ONLY for transport/provider-internal errors that should trigger
+ * failover to the next upstream RPC. Contract-level errors (reverts, gas
+ * estimation failures, nonce issues, etc.) are legitimate responses that the
+ * client (wagmi/viem) needs to receive verbatim — failing over on them would
+ * (a) hide the real revert reason from the user and (b) eventually surface as
+ * a confusing HTTP 502 once every upstream is exhausted.
+ *
+ * Failover codes (provider-internal):
+ *   -32603 generic internal error
+ *   -32005 rate limit / request limit exceeded
+ *   -32002 resource unavailable (some providers use this for "node syncing")
+ *   -32099 reserved provider-internal
+ *
+ * Pass-through codes (real RPC responses the client must see):
+ *   3       contract revert (with `data` field carrying the revert payload)
+ *   -32000  generic execution error (revert / out of gas / nonce too low)
+ *   -32601  method not supported (provider quirk; client handles)
+ *   -32602  invalid params
+ *   -32700/-32600 JSON / request errors — also client's problem
+ */
+function shouldFailOver(data: unknown): boolean {
     if (!data || typeof data !== 'object') return true;
     if (Array.isArray(data)) {
-        return data.some((item) => isJsonRpcError(item));
+        return data.some((item) => shouldFailOver(item));
     }
     const obj = data as Record<string, unknown>;
     if ('error' in obj && obj.error) {
-        const err = obj.error as { code?: number; message?: string };
-        // -32601 = method not found (provider-specific quirk, not a transport failure)
-        if (err.code === -32601) return false;
-        return true;
+        const err = obj.error as { code?: number };
+        const FAILOVER_CODES = new Set<number>([-32603, -32005, -32002, -32099]);
+        return typeof err.code === 'number' && FAILOVER_CODES.has(err.code);
     }
     return false;
 }
@@ -99,7 +119,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
             const data = await upstream.json();
 
-            if (isJsonRpcError(data)) {
+            if (shouldFailOver(data)) {
                 lastError = data;
                 continue;
             }
