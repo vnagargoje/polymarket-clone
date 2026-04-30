@@ -75,13 +75,9 @@ export async function action({ request }: ActionFunctionArgs) {
                 // Notes:
                 //   - order.salt must be a JSON number (not string)
                 //   - top-level must include deferExec, postOnly, owner (apiKey), orderType
-                const { order, signature, owner, orderType } = signedOrder;
+                const { order, owner, orderType } = signedOrder;
                 const orderPayload = {
-                    order: {
-                        ...order,
-                        salt: Number.parseInt(String(order.salt), 10),
-                        signature,
-                    },
+                    order,
                     owner,
                     orderType,
                     deferExec: false,
