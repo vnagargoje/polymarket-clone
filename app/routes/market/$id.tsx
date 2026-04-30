@@ -719,7 +719,8 @@ export default function MarketPage() {
                         orderType,
                         shares: sellShares,
                         limitPrice: parseFloat(limitPrice || '0') || displayPrice,
-                        negRisk: !isBinaryMain,
+                        negRisk: !!market?.negRisk || (outcomes?.length || 0) > 2,
+                        conditionId: market?.conditionId,
                         expirationSeconds: isExpirationEnabled ? (
                             expirationOption === '5m' ? 300 :
                                 expirationOption === '1h' ? 3600 :
@@ -770,7 +771,8 @@ export default function MarketPage() {
                 shares: orderType === 'Limit' ? buyShares : undefined,
                 limitPrice: orderType === 'Limit' ? (parseFloat(limitPrice || '0') || displayPrice) : undefined,
                 marketAmount: orderType === 'Market' ? parseFloat(marketAmount || '0') : undefined,
-                negRisk: !isBinaryMain,
+                negRisk: !!market?.negRisk || (outcomes?.length || 0) > 2,
+                conditionId: market?.conditionId,
                 expirationSeconds: isExpirationEnabled ? (
                     expirationOption === '5m' ? 300 :
                         expirationOption === '1h' ? 3600 :
