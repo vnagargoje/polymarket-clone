@@ -275,25 +275,13 @@ export function useTrading() {
                 buyFeeRateBps = await getFeeRate(tokenId);
                 if (isMarket) {
                     const quoteBudget = Number.isFinite(marketAmount) ? marketAmount : 0;
-                    const feeMultiplier = 1 + (buyFeeRateBps / 10_000) * (1 - effectivePrice);
-                    // Extra 0.5% guardrail: CLOB can apply fee rounding and
-                    // rejects when `order amount` exceeds balance by tiny dust.
-                    // This keeps FOK market BUYs safely under budget even if
-                    // fee-rate fetch is stale or momentarily unavailable.
-                    const safetyMultiplier = 0.995;
-                    const makerBudget = Math.floor((quoteBudget / feeMultiplier) * safetyMultiplier * 100) / 100; // 2dp budget for market BUY
-                    if (makerBudget <= 0) {
-                        throw new Error('Order amount is too small after fee reserve. Increase amount and try again.');
-                    }
-
-                    // CLOB market BUY minimum is effectively $1 maker collateral.
-                    // If fee reserve would push maker below $1, block with a
-                    // clear message instead of silently placing a sub-$1 order.
+                    // Market BUY input is interpreted as collateral to commit
+                    // (maker side), not all-in total. Fees are charged on top
+                    // from available pUSD balance and are validated in preflight.
+                    // Keep a hard $1 maker minimum for CLOB market orders.
+                    const makerBudget = Math.floor(quoteBudget * 100) / 100;
                     if (makerBudget < 1) {
-                        const minAllIn = Math.ceil((feeMultiplier / safetyMultiplier) * 100) / 100;
-                        throw new Error(
-                            `Minimum market BUY is $1.00 collateral. Increase amount to at least $${minAllIn.toFixed(2)} to cover fees.`,
-                        );
+                        throw new Error('Minimum market BUY is $1.00 collateral.');
                     }
 
                     const feeAwareSize = makerBudget / effectivePrice;
