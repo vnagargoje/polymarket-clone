@@ -12,6 +12,7 @@ import { useStore } from '~/stores/useStore';
 
 // USDC.e on Polygon — the tradeable collateral for Polymarket orders
 const POLYGON_USDC_E = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
+const POLYGON_PUSD = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB' as const;
 
 export function WalletPill() {
     const [mounted, setMounted] = useState(false);
@@ -22,6 +23,12 @@ export function WalletPill() {
     const { data: usdcE } = useBalance({
         address: walletAddress,
         token: POLYGON_USDC_E,
+        chainId: polygon.id,
+    });
+    
+    const { data: pUsd } = useBalance({
+        address: walletAddress,
+        token: POLYGON_PUSD,
         chainId: polygon.id,
     });
 
@@ -59,7 +66,9 @@ export function WalletPill() {
     if (!mounted) return <div className="h-10 w-48 bg-muted/20 animate-pulse rounded-full" />;
 
     const tradeableUsdc = parseFloat(usdcE?.formatted || '0');
+    const tradeablePusd = parseFloat(pUsd?.formatted || '0');
     const formattedBalance = tradeableUsdc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const formattedPusd = tradeablePusd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const formattedSurge = (surgeBalance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     return (
@@ -107,6 +116,14 @@ export function WalletPill() {
                             <span className="text-[9px] text-[#424b5a] font-black tracking-[0.15em] uppercase leading-none mb-1">USDC.e</span>
                             <span className="text-[18px] font-bold text-white tracking-tight leading-none">
                                 ${formattedBalance}
+                            </span>
+                        </div>
+
+                        {/* Tradeable pUSD balance (Actual trading collateral) */}
+                        <div className="flex flex-col justify-center pl-4 border-l border-white/[0.06]">
+                            <span className="text-[9px] text-surge-blue font-black tracking-[0.15em] uppercase leading-none mb-1">pUSD</span>
+                            <span className="text-[18px] font-bold text-white tracking-tight leading-none">
+                                ${formattedPusd}
                             </span>
                         </div>
 
