@@ -9,22 +9,24 @@
 import { type Address, encodePacked, keccak256, toHex, pad, parseUnits, encodeAbiParameters, parseAbiParameters } from 'viem';
 
 // ─── Contract Addresses (Polygon Mainnet) ───────────────────────────────────
-export const CTF_EXCHANGE = '0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E' as Address;
-export const NEG_RISK_CTF_EXCHANGE = '0xC5d563A36AE78145C45a50134d48A1215220f80a' as Address;
+export const CTF_EXCHANGE = '0xE111180000d2663C0091e4f400237545B87B996B' as Address;
+export const NEG_RISK_CTF_EXCHANGE = '0xe2222d279d744050d28e00520010520000310F59' as Address;
 export const USDC_E = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as Address;
+export const PUSD = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB' as Address;
+export const COLLATERAL_ONRAMP = '0x93070a847efEf7F70739046A929D47a521F5B8ee' as Address;
 export const CTF = '0x4D97DCd97eC945f40cF65F87097ACe5EA0476045' as Address;
 
-// ─── CLOB Order EIP-712 Types ────────────────────────────────────────────────
+// ─── CLOB Order EIP-712 Types (V2) ──────────────────────────────────────────
 export const ORDER_DOMAIN = {
     name: 'Polymarket CTF Exchange',
-    version: '1',
+    version: '2',
     chainId: 137,
     verifyingContract: CTF_EXCHANGE,
 } as const;
 
 export const NEG_RISK_ORDER_DOMAIN = {
     name: 'Polymarket CTF Exchange',
-    version: '1',
+    version: '2',
     chainId: 137,
     verifyingContract: NEG_RISK_CTF_EXCHANGE,
 } as const;
@@ -34,33 +36,34 @@ export const ORDER_TYPES = {
         { name: 'salt', type: 'uint256' },
         { name: 'maker', type: 'address' },
         { name: 'signer', type: 'address' },
-        { name: 'taker', type: 'address' },
         { name: 'tokenId', type: 'uint256' },
         { name: 'makerAmount', type: 'uint256' },
         { name: 'takerAmount', type: 'uint256' },
-        { name: 'expiration', type: 'uint256' },
-        { name: 'nonce', type: 'uint256' },
-        { name: 'feeRateBps', type: 'uint256' },
         { name: 'side', type: 'uint8' },
         { name: 'signatureType', type: 'uint8' },
+        { name: 'timestamp', type: 'uint256' },
+        { name: 'metadata', type: 'bytes32' },
+        { name: 'builder', type: 'bytes32' },
     ],
 } as const;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export interface OrderPayload {
-    salt: string;
+    salt: number;
     maker: Address;
     signer: Address;
     taker: Address;
     tokenId: string;
     makerAmount: string;
     takerAmount: string;
+    side: 'BUY' | 'SELL';
+    signatureType: number;
+    timestamp: string;
     expiration: string;
-    nonce: string;
-    feeRateBps: string;
-    side: 'BUY' | 'SELL'; // CLOB REST expects string; EIP-712 uses 0/1 internally
-    signatureType: number; // 0 = EOA, 1 = POLY_PROXY, 2 = GNOSIS_SAFE
+    metadata: string;
+    builder: string;
+    signature: string;
 }
 
 export interface SignedOrder {
@@ -138,9 +141,9 @@ export function generateSalt(): bigint {
  * USDC amount for market BUY), `amount` is decimals for the USDC/derived side.
  */
 const ROUNDING_CONFIG: Record<string, { size: number; amount: number }> = {
-    '0.1':    { size: 2, amount: 3 },
-    '0.01':   { size: 2, amount: 4 },
-    '0.001':  { size: 2, amount: 5 },
+    '0.1': { size: 2, amount: 3 },
+    '0.01': { size: 2, amount: 4 },
+    '0.001': { size: 2, amount: 5 },
     '0.0001': { size: 2, amount: 6 },
 };
 
@@ -214,28 +217,29 @@ export function serializeOrderPayload(order: {
     salt: bigint;
     maker: Address;
     signer: Address;
-    taker: Address;
     tokenId: bigint | string;
     makerAmount: bigint;
     takerAmount: bigint;
-    expiration: bigint;
-    nonce: bigint;
-    feeRateBps: bigint;
     side: number;
     signatureType: number;
-}): OrderPayload {
+    timestamp: bigint;
+    metadata: string;
+    builder: string;
+}, signature: string, expiration: bigint = 0n): OrderPayload {
     return {
-        salt: order.salt.toString(),
+        salt: parseInt(order.salt.toString(), 10),
         maker: order.maker,
         signer: order.signer,
-        taker: order.taker,
+        taker: '0x0000000000000000000000000000000000000000',
         tokenId: order.tokenId.toString(),
         makerAmount: order.makerAmount.toString(),
         takerAmount: order.takerAmount.toString(),
-        expiration: order.expiration.toString(),
-        nonce: order.nonce.toString(),
-        feeRateBps: order.feeRateBps.toString(),
         side: order.side === 0 ? 'BUY' : 'SELL',
         signatureType: order.signatureType,
+        timestamp: order.timestamp.toString(),
+        expiration: expiration.toString(),
+        metadata: order.metadata,
+        builder: order.builder,
+        signature,
     };
 }
