@@ -23,7 +23,6 @@ const RPC_CONFIG = {
         'https://eth.drpc.org',
     ],
     [polygon.id]: [
-        'https://polygon-rpc.com',
         'https://polygon-bor-rpc.publicnode.com',
         'https://polygon.drpc.org',
     ],
