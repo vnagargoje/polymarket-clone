@@ -531,6 +531,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     // Withdraw state (Safe → EOA, gasless via relayer)
     const [withdrawAmount, setWithdrawAmount] = useState<string>('');
     const [isWithdrawing, setIsWithdrawing] = useState(false);
+    const [withdrawToken, setWithdrawToken] = useState<'usdc' | 'pusd'>('pusd');
     const { signTypedDataAsync } = useSignTypedData();
 
     // EOA's USDC.e balance — what's available to transfer into the Safe
@@ -547,6 +548,22 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
         token: POLYGON_USDC_E,
         chainId: polygon.id,
         query: { enabled: isOpen && !!tradingAddress && isProxyWallet, refetchInterval: isOpen ? 6000 : false },
+    });
+
+    // Safe's pUSD balance — common destination for claim payouts in V2.
+    const { data: safePusd, refetch: refetchSafePusd } = useBalance({
+        address: tradingAddress,
+        token: POLYGON_PUSD,
+        chainId: polygon.id,
+        query: { enabled: isOpen && !!tradingAddress && isProxyWallet, refetchInterval: isOpen ? 6000 : false },
+    });
+
+    // EOA pUSD balance for post-withdraw refresh.
+    const { refetch: refetchEoaPusd } = useBalance({
+        address: eoaAddress,
+        token: POLYGON_PUSD,
+        chainId: polygon.id,
+        query: { enabled: isOpen && !!eoaAddress, refetchInterval: isOpen ? 6000 : false },
     });
 
     const eoaUsdcValue = parseFloat(eoaUsdc?.formatted || '0');
@@ -623,11 +640,17 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     // ─── Withdraw (Safe → EOA, relayer pays gas) ─────────────────────────────
 
     const safeUsdcValue = parseFloat(safeUsdc?.formatted || '0');
+    const safePusdValue = parseFloat(safePusd?.formatted || '0');
     const showWithdrawRow = showTransferRow; // same prerequisites as deposit row
 
+    const withdrawTokenAddress = withdrawToken === 'pusd' ? POLYGON_PUSD : POLYGON_USDC_E;
+    const withdrawTokenLabel = withdrawToken === 'pusd' ? 'pUSD' : 'USDC.e';
+    const selectedSafeBalance = withdrawToken === 'pusd' ? safePusdValue : safeUsdcValue;
+    const selectedSafeFormatted = withdrawToken === 'pusd' ? safePusd?.formatted : safeUsdc?.formatted;
+
     const setWithdrawMax = () => {
-        if (safeUsdc?.formatted) {
-            setWithdrawAmount(parseFloat(safeUsdc.formatted).toFixed(2));
+        if (selectedSafeFormatted) {
+            setWithdrawAmount(parseFloat(selectedSafeFormatted).toFixed(2));
         }
     };
 
@@ -639,7 +662,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const canWithdraw =
         showWithdrawRow &&
         parsedWithdrawAmount > 0 &&
-        parsedWithdrawAmount <= safeUsdcValue &&
+        parsedWithdrawAmount <= selectedSafeBalance &&
         !isWithdrawing;
 
     const handleWithdraw = async () => {
@@ -653,7 +676,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
             const prepared = await relayerPrepareWithdraw({
                 userAddress: eoaAddress as Address,
                 safeAddress: tradingAddress,
-                token: POLYGON_USDC_E,
+                token: withdrawTokenAddress,
                 recipient: eoaAddress as Address,
                 amount: amountRaw.toString(),
                 idempotencyKey,
@@ -683,7 +706,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
             const result = await relayerSubmitWithdraw({
                 userAddress: eoaAddress as Address,
                 safeAddress: tradingAddress,
-                token: POLYGON_USDC_E,
+                token: withdrawTokenAddress,
                 recipient: eoaAddress as Address,
                 amount: amountRaw.toString(),
                 safeTx: prepared.safeTx,
@@ -697,10 +720,10 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
             toast({
                 title: 'Withdrawal complete',
-                description: `$${parsedWithdrawAmount.toFixed(2)} USDC.e is now in your connected wallet.`,
+                description: `$${parsedWithdrawAmount.toFixed(2)} ${withdrawTokenLabel} is now in your connected wallet.`,
             });
             setWithdrawAmount('');
-            await Promise.all([refetchSafeUsdc(), refetchEoaUsdc()]);
+            await Promise.all([refetchSafeUsdc(), refetchSafePusd(), refetchEoaUsdc(), refetchEoaPusd()]);
         } catch (err: any) {
             const msg = err?.shortMessage || err?.message || 'Withdrawal failed';
             toast({
@@ -826,8 +849,32 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                 </div>
                             </div>
                             <p className="text-[12px] text-gray-400 leading-relaxed">
-                                Move USDC.e from your trading Safe back to your connected wallet. You sign once — we pay the gas.
+                                Move funds from your trading Safe back to your connected wallet. Claim payouts are often in pUSD.
                             </p>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    onClick={() => setWithdrawToken('pusd')}
+                                    disabled={isWithdrawing}
+                                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${
+                                        withdrawToken === 'pusd'
+                                            ? 'bg-[#9333EA]/20 border-[#9333EA]/40 text-[#D8B4FE]'
+                                            : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+                                    }`}
+                                >
+                                    pUSD
+                                </button>
+                                <button
+                                    onClick={() => setWithdrawToken('usdc')}
+                                    disabled={isWithdrawing}
+                                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${
+                                        withdrawToken === 'usdc'
+                                            ? 'bg-[#16A34A]/20 border-[#16A34A]/40 text-[#86EFAC]'
+                                            : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+                                    }`}
+                                >
+                                    USDC.e
+                                </button>
+                            </div>
                             <div className="flex items-stretch gap-2">
                                 <div className="flex-1 flex items-center gap-2 bg-[#0d0e12] border border-white/5 rounded-xl px-3">
                                     <span className="text-[14px] font-bold text-gray-500">$</span>
@@ -844,7 +891,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                     />
                                     <button
                                         onClick={setWithdrawMax}
-                                        disabled={safeUsdcValue <= 0.01 || isWithdrawing}
+                                        disabled={selectedSafeBalance <= 0.01 || isWithdrawing}
                                         className="text-[11px] font-black uppercase tracking-wider text-gray-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed"
                                     >
                                         Max
@@ -866,7 +913,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                 </button>
                             </div>
                             <div className="text-[11px] text-gray-500">
-                                Available in trading wallet: ${fmtUsd(safeUsdc?.formatted)} USDC.e
+                                Available in trading wallet: ${fmtUsd(selectedSafeFormatted)} {withdrawTokenLabel}
                             </div>
                         </div>
                     )}

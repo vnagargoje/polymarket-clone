@@ -9,6 +9,7 @@ import {
   CTF,
   CTF_EXCHANGE,
   NEG_RISK_CTF_EXCHANGE,
+  NEG_RISK_ADAPTER,
   USDC_E,
   COLLATERAL_V2,
   POLY_PROXY_FACTORY,
@@ -147,6 +148,34 @@ const ERC1155_ABI = [
     inputs: [
       { name: 'operator', type: 'address' },
       { name: 'approved', type: 'bool' },
+    ],
+    outputs: [],
+  },
+];
+
+const CT_ABI = [
+  {
+    name: 'redeemPositions',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'collateralToken', type: 'address' },
+      { name: 'parentCollectionId', type: 'bytes32' },
+      { name: 'conditionId', type: 'bytes32' },
+      { name: 'indexSets', type: 'uint256[]' },
+    ],
+    outputs: [],
+  },
+];
+
+const NEG_RISK_ABI = [
+  {
+    name: 'redeemPositions',
+    type: 'function',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'conditionId', type: 'bytes32' },
+      { name: 'amounts', type: 'uint256[]' },
     ],
     outputs: [],
   },
@@ -333,10 +362,13 @@ export async function buildSafeApprovalTx(safeAddress, kind) {
 
 /**
  * Build a SafeTx that withdraws an ERC-20 token from the Safe to a recipient.
- * Currently only USDC.e is whitelisted — extend this allow-list explicitly
- * before adding more tokens to keep the relayer's blast radius small.
+ * We explicitly allow only Polymarket collateral tokens so the relayer's
+ * blast radius stays tightly scoped.
  */
-const WITHDRAW_TOKEN_ALLOWLIST = new Set([USDC_E.toLowerCase()]);
+const WITHDRAW_TOKEN_ALLOWLIST = new Set([
+  USDC_E.toLowerCase(),
+  COLLATERAL_V2.toLowerCase(),
+]);
 
 export async function buildSafeWithdrawTx(safeAddress, token, recipient, amount) {
   const tokenAddr = getAddress(token);
@@ -384,6 +416,91 @@ export async function buildSafeWithdrawTx(safeAddress, token, recipient, amount)
     refundReceiver: '0x0000000000000000000000000000000000000000',
     nonce: nonce.toString(),
   };
+}
+
+function assertBytes32(value, label) {
+  if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(value)) {
+    throw new Error(`${label} must be bytes32 hex`);
+  }
+  return value;
+}
+
+function assertUintArray(values, label) {
+  if (!Array.isArray(values) || values.length === 0) {
+    throw new Error(`${label} must be a non-empty array`);
+  }
+  return values.map((v, i) => {
+    const s = String(v);
+    if (!/^\d+$/.test(s)) {
+      throw new Error(`${label}[${i}] must be a uint string`);
+    }
+    return BigInt(s);
+  });
+}
+
+/**
+ * Build a SafeTx for redeeming resolved positions.
+ *
+ * Supported payloads:
+ *  - kind='ct': { collateralToken, conditionId }
+ *  - kind='neg-risk': { conditionId, amounts[] }
+ */
+export async function buildSafeClaimTx(safeAddress, payload) {
+  const nonce = await getSafeNonce(safeAddress);
+  const kind = String(payload?.kind || '');
+
+  if (kind === 'ct') {
+    const collateralToken = getAddress(String(payload?.collateralToken || ''));
+    const allowed = new Set([USDC_E.toLowerCase(), COLLATERAL_V2.toLowerCase()]);
+    if (!allowed.has(collateralToken.toLowerCase())) {
+      throw new Error('Unsupported collateralToken for CT redemption');
+    }
+    const conditionId = assertBytes32(payload?.conditionId, 'conditionId');
+    const parentCollectionId = '0x'.padEnd(66, '0');
+    const data = encodeFunctionData({
+      abi: CT_ABI,
+      functionName: 'redeemPositions',
+      args: [collateralToken, parentCollectionId, conditionId, [1n, 2n]],
+    });
+
+    return {
+      to: CTF,
+      value: '0',
+      data,
+      operation: 0,
+      safeTxGas: '0',
+      baseGas: '0',
+      gasPrice: '0',
+      gasToken: '0x0000000000000000000000000000000000000000',
+      refundReceiver: '0x0000000000000000000000000000000000000000',
+      nonce: nonce.toString(),
+    };
+  }
+
+  if (kind === 'neg-risk') {
+    const conditionId = assertBytes32(payload?.conditionId, 'conditionId');
+    const amounts = assertUintArray(payload?.amounts, 'amounts');
+    const data = encodeFunctionData({
+      abi: NEG_RISK_ABI,
+      functionName: 'redeemPositions',
+      args: [conditionId, amounts],
+    });
+
+    return {
+      to: NEG_RISK_ADAPTER,
+      value: '0',
+      data,
+      operation: 0,
+      safeTxGas: '0',
+      baseGas: '0',
+      gasPrice: '0',
+      gasToken: '0x0000000000000000000000000000000000000000',
+      refundReceiver: '0x0000000000000000000000000000000000000000',
+      nonce: nonce.toString(),
+    };
+  }
+
+  throw new Error('Unsupported claim kind');
 }
 
 export function buildSafeTypedData(safeAddress, safeTx) {

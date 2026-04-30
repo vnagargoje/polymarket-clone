@@ -25,6 +25,7 @@ export const COLLATERAL_V2 = PUSD;
 export const CTF_EXCHANGE = asAddress('CTF_EXCHANGE', '0xE111180000d2663C0091e4f400237545B87B996B');
 export const NEG_RISK_CTF_EXCHANGE = asAddress('NEG_RISK_CTF_EXCHANGE', '0xe2222d279d744050d28e00520010520000310F59');
 export const CTF = asAddress('CTF', '0x4D97DCd97eC945f40cF65F87097ACe5EA0476045');
+export const NEG_RISK_ADAPTER = asAddress('NEG_RISK_ADAPTER', '0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296');
 
 // Polymarket's custom Safe Proxy Factory on Polygon.
 // Source verified at https://sourcify.dev/server/files/any/137/0xaacFeEa03eb1561C4e67d661e40682Bd20E3541b

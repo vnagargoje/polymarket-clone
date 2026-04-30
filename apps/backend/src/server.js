@@ -26,6 +26,7 @@ import {
 import {
   assertSafeOwner,
   buildSafeApprovalTx,
+  buildSafeClaimTx,
   buildSafeTypedData,
   buildSafeWithdrawTx,
   computeSafeAddressForOwner,
@@ -384,6 +385,85 @@ async function handleExecWithdraw(req, res) {
   sendJson(res, 200, { success: true, ...payload });
 }
 
+async function handleExecClaim(req, res) {
+  checkKillSwitch();
+
+  const featureEnabled = (process.env.ENABLE_GASLESS_RELAYER ?? 'true').toLowerCase();
+  if (featureEnabled === 'false' || featureEnabled === '0' || featureEnabled === 'no') {
+    sendJson(res, 503, { success: false, error: 'Gasless relayer is currently disabled.' });
+    return;
+  }
+
+  assertGlobalRateLimit();
+  const ip = req.socket?.remoteAddress || req.headers['x-forwarded-for']?.split(',')[0]?.trim();
+  assertIpRateLimit(ip);
+
+  const body = await readJson(req);
+  const userAddress = assertAddress(body.userAddress, 'userAddress');
+  const safeAddress = assertAddress(body.safeAddress, 'safeAddress');
+  const idempotencyKey = assertIdempotencyKey(body.idempotencyKey);
+
+  assertRateLimit(`claim:${userAddress.toLowerCase()}`, 30);
+  assertUserGasBudget(userAddress);
+  assertGlobalGasBudget();
+  await assertSafeOwner(safeAddress, userAddress);
+
+  if (!body.signature) {
+    const claimPayload = body.claimPayload;
+    console.log(
+      `[exec-claim] prepare user=${userAddress} safe=${safeAddress} kind=${String(claimPayload?.kind || 'unknown')}`,
+    );
+    const safeTx = await buildSafeClaimTx(safeAddress, claimPayload);
+    const typedData = buildSafeTypedData(safeAddress, safeTx);
+    sendJson(res, 200, {
+      success: true,
+      mode: 'prepare',
+      safeTx,
+      typedData,
+    });
+    return;
+  }
+
+  const safeTx = parseSafeTx(body.safeTx);
+  const signature = normalizeSignature(body.signature);
+  console.log(
+    `[exec-claim] submit user=${userAddress} safe=${safeAddress} nonce=${safeTx.nonce} to=${safeTx.to}`,
+  );
+
+  const idemStoreKey = `claim:${userAddress.toLowerCase()}:${safeTx.nonce}:${idempotencyKey}`;
+  const idem = getIdempotent(idemStoreKey);
+  if (idem) {
+    sendJson(res, 200, { success: true, idempotent: true, ...idem });
+    return;
+  }
+
+  const jobId = newJobId();
+  createJob({
+    id: jobId,
+    action: 'exec-claim',
+    userAddress,
+    safeAddress,
+    state: 'pending',
+  });
+
+  const result = await executeSafeTx(safeAddress, safeTx, signature);
+  console.log(`[exec-claim] confirmed safe=${safeAddress} txHash=${result.txHash}`);
+  updateJob(jobId, { state: 'confirmed', txHash: result.txHash });
+
+  if (result.gasUsed && result.gasPrice) {
+    recordGasUsed(userAddress, BigInt(result.gasUsed) * BigInt(result.gasPrice));
+  }
+
+  const payload = {
+    mode: 'submit',
+    status: 'confirmed',
+    jobId,
+    txHash: result.txHash,
+  };
+  putIdempotent(idemStoreKey, payload);
+  sendJson(res, 200, { success: true, ...payload });
+}
+
 function handleGetStatus(res, jobId) {
   if (!jobId) {
     sendJson(res, 400, { success: false, error: 'jobId required' });
@@ -462,6 +542,11 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/relayer/exec-withdraw') {
       await handleExecWithdraw(req, res);
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/relayer/exec-claim') {
+      await handleExecClaim(req, res);
       return;
     }
 

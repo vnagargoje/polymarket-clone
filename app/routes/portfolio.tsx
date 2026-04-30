@@ -35,6 +35,8 @@ export default function PortfolioPage() {
     const [closedPositions, setClosedPositions] = useState<any[]>([]);
     const [trades, setTrades] = useState<UserTrade[]>([]);
     const [searchInput, setSearchInput] = useState('');
+    const [isSyncingClaim, setIsSyncingClaim] = useState(false);
+    const [locallyClaimedConditions, setLocallyClaimedConditions] = useState<Set<string>>(new Set());
 
     const { claim, isClaiming } = useClaimRewards();
     const { toast } = useToast();
@@ -148,9 +150,13 @@ export default function PortfolioPage() {
     const percentPnL = totalInvested > 0 ? (unrealizedPnL / totalInvested) * 100 : 0;
     
     // Check for redeemable rewards
-    const redeemableValue = activePositions.filter(p => p.redeemable).reduce((acc, p) => acc + Number(p.size), 0);
+    const redeemableValue = activePositions
+        .filter(p => p.redeemable && !locallyClaimedConditions.has(String(p.conditionId || '').toLowerCase()))
+        .reduce((acc, p) => acc + Number(p.size), 0);
     const hasRewards = redeemableValue > 0;
-    const redeemablePositions = activePositions.filter(p => p.redeemable).map(p => ({
+    const redeemablePositions = activePositions
+        .filter(p => p.redeemable && !locallyClaimedConditions.has(String(p.conditionId || '').toLowerCase()))
+        .map(p => ({
         conditionId: p.conditionId,
         outcomeIndex: Number(p.outcomeIndex) || 0,
         size: Number(p.size) || 0,
@@ -158,23 +164,56 @@ export default function PortfolioPage() {
     }));
 
     const handleClaim = async () => {
-        if (!hasRewards || isClaiming) return;
+        if (!hasRewards || isClaiming || isSyncingClaim) return;
         try {
-            const hash = await claim(redeemablePositions);
+            const result = await claim(redeemablePositions, { autoWithdrawToEoa: true });
+            const payoutDetected = !!result && (
+                BigInt(result.detectedPayout.pusd || '0') > 0n ||
+                BigInt(result.detectedPayout.usdce || '0') > 0n
+            );
+
+            if (result?.txHashes?.length) {
+                setLocallyClaimedConditions((prev) => {
+                    const next = new Set(prev);
+                    for (const p of redeemablePositions) {
+                        next.add(String(p.conditionId || '').toLowerCase());
+                    }
+                    return next;
+                });
+            }
+
             toast({
                 title: 'Rewards claimed',
-                description: hash
-                    ? `Tx submitted: ${hash.slice(0, 10)}…${hash.slice(-6)}`
+                description: result?.withdrawTxHashes?.length
+                    ? `${result.txHashes.length} claim tx + ${result.withdrawTxHashes.length} payout tx submitted to your connected wallet.`
+                    : result?.autoWithdrawError && result?.txHashes?.length
+                    ? `${result.txHashes.length} claim tx confirmed, but auto-transfer failed. Use Withdraw in Deposit dialog.`
+                    : result?.txHashes?.length
+                    ? payoutDetected
+                        ? `${result.txHashes.length} claim tx submitted. Payout detected but transfer not yet submitted; retry Claim once.`
+                        : `${result.txHashes.length} claim tx submitted. No immediate payout delta detected.`
                     : 'Redemption complete',
             });
-            // Reload positions so the Claim button state reflects redemption.
+
+            // Indexers can lag for a few seconds after confirmation. Keep the
+            // button in a syncing state and poll until rewards clear.
+            setIsSyncingClaim(true);
             if (address) {
-                const [active, closed] = await Promise.all([
-                    getPositions(address),
-                    getClosedPositions(address),
-                ]);
-                setActivePositions(active || []);
-                setClosedPositions(closed || []);
+                for (let i = 0; i < 6; i++) {
+                    const [active, closed] = await Promise.all([
+                        getPositions(address),
+                        getClosedPositions(address),
+                    ]);
+                    const nextActive = active || [];
+                    setActivePositions(nextActive);
+                    setClosedPositions(closed || []);
+
+                    const remaining = nextActive
+                        .filter((p: any) => p.redeemable)
+                        .reduce((acc: number, p: any) => acc + Number(p.size), 0);
+                    if (remaining <= 0) break;
+                    await new Promise((resolve) => setTimeout(resolve, 2000));
+                }
             }
         } catch (e: unknown) {
             const msg = e instanceof Error ? e.message : String(e);
@@ -183,6 +222,8 @@ export default function PortfolioPage() {
                 description: msg.length > 140 ? msg.slice(0, 140) + '…' : msg,
                 variant: 'destructive',
             });
+        } finally {
+            setIsSyncingClaim(false);
         }
     };
 
@@ -245,7 +286,7 @@ export default function PortfolioPage() {
                                 Edit Profile
                             </Button>
                             <Button 
-                                disabled={!hasRewards || isClaiming}
+                                disabled={!hasRewards || isClaiming || isSyncingClaim}
                                 onClick={handleClaim}
                                 className={cn(
                                     "flex-1 md:flex-none rounded-xl font-bold h-11 px-8 transition-all active:scale-95",
@@ -254,7 +295,9 @@ export default function PortfolioPage() {
                             >
                                 {isClaiming ? (
                                     <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Claiming…</span>
-                                ) : hasRewards ? `Claim ${formatCurrency(redeemableValue)}` : 'No Rewards'}
+                                ) : isSyncingClaim ? (
+                                    <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Syncing…</span>
+                                ) : hasRewards ? 'Claim Rewards' : 'No Rewards'}
                             </Button>
                         </>
                     ) : (

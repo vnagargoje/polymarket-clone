@@ -111,9 +111,9 @@ export function WalletPill() {
                             </span>
                         </div>
 
-                        {/* Surge Balance = live Polymarket portfolio value for the proxy wallet */}
+                        {/* Live mark-to-market portfolio value for the trading wallet. */}
                         <div className="flex flex-col justify-center pl-4 border-l border-white/[0.06]">
-                            <span className="text-[9px] text-surge-purple font-black tracking-[0.15em] uppercase leading-none mb-1">Surge Balance</span>
+                            <span className="text-[9px] text-surge-purple font-black tracking-[0.15em] uppercase leading-none mb-1">Portfolio Value</span>
                             <span className="text-[18px] font-bold text-white tracking-tight leading-none">
                                 ${formattedSurge}
                             </span>
