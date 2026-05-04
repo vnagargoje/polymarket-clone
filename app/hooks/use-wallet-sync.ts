@@ -9,7 +9,7 @@
  */
 
 import { useEffect } from 'react';
-import { useAccount, useBalance } from 'wagmi';
+import { useAccount, useBalance, useAccountEffect } from 'wagmi';
 import { polygon } from 'wagmi/chains';
 import { useStore } from '~/stores/useStore';
 
@@ -20,23 +20,53 @@ export function useWalletSync() {
     const { address, isConnected } = useAccount();
     const { setWalletAddress, setTradingState } = useStore();
 
+    // Log connection events for debugging and lifecycle management
+    useAccountEffect({
+        onConnect(data) {
+            console.log('[Wallet] Connected successfully:', {
+                address: data.address,
+                chainId: data.chainId,
+                connector: data.connector?.name
+            });
+        },
+        onDisconnect() {
+            console.log('[Wallet] Disconnected');
+            setWalletAddress(null);
+            setTradingState('balance', 0);
+        },
+    });
+
     // Fetch on-chain USDC balance (Polygon mainnet)
-    const { data: usdcBalance } = useBalance({
+    const { data: usdcBalance, error: balanceError } = useBalance({
         address,
         token: POLYGON_USDC,
         chainId: polygon.id,
         // Refetch every 15 seconds so balance stays fresh after trades
-        query: { refetchInterval: 5_000 },
+        query: {
+            refetchInterval: 15_000,
+            enabled: isConnected && !!address
+        },
     });
+
+    if (balanceError) {
+        console.error('[Wallet] Failed to fetch USDC balance:', balanceError);
+    }
 
     // Sync wallet address into store
     useEffect(() => {
-        setWalletAddress(isConnected && address ? address : null);
+        if (isConnected && address) {
+            setWalletAddress(address);
+        } else {
+            setWalletAddress(null);
+        }
     }, [address, isConnected, setWalletAddress]);
 
     // Sync USDC balance (as a plain dollar number) into store
     useEffect(() => {
         const dollars = usdcBalance ? parseFloat(usdcBalance.formatted) : 0;
         setTradingState('balance', dollars);
+        if (usdcBalance) {
+            console.log('[Wallet] Balance synced:', dollars, 'USDC');
+        }
     }, [usdcBalance, setTradingState]);
 }

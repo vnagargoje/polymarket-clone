@@ -12,6 +12,8 @@ import {
     CTF_EXCHANGE,
     NEG_RISK_CTF_EXCHANGE,
     USDC_E,
+    PUSD,
+    COLLATERAL_ONRAMP,
     CTF,
 } from '../services/trading/signing';
 
@@ -39,6 +41,14 @@ const ERC1155_ABI = [
         name: 'isApprovedForAll', type: 'function', stateMutability: 'view',
         inputs: [{ name: 'account', type: 'address' }, { name: 'operator', type: 'address' }],
         outputs: [{ name: '', type: 'bool' }],
+    },
+] as const;
+
+const ONRAMP_ABI = [
+    {
+        name: 'wrap', type: 'function', stateMutability: 'nonpayable',
+        inputs: [{ name: 'amount', type: 'uint256' }],
+        outputs: [],
     },
 ] as const;
 
@@ -216,14 +226,18 @@ export function useEnableTrading() {
             const THRESHOLD = maxUint256 / 2n; // treat any huge existing allowance as "approved"
 
             // Read current state in parallel.
-            const [usdcAllowCtf, usdcAllowNeg, ctfApprCtf, ctfApprNeg] = await Promise.all([
+            const [pusdAllowCtf, pusdAllowNeg, usdcAllowOnramp, ctfApprCtf, ctfApprNeg] = await Promise.all([
                 publicClient.readContract({
-                    address: USDC_E, abi: ERC20_ABI, functionName: 'allowance',
+                    address: PUSD, abi: ERC20_ABI, functionName: 'allowance',
                     args: [owner, CTF_EXCHANGE],
                 }) as Promise<bigint>,
                 publicClient.readContract({
-                    address: USDC_E, abi: ERC20_ABI, functionName: 'allowance',
+                    address: PUSD, abi: ERC20_ABI, functionName: 'allowance',
                     args: [owner, NEG_RISK_CTF_EXCHANGE],
+                }) as Promise<bigint>,
+                publicClient.readContract({
+                    address: USDC_E, abi: ERC20_ABI, functionName: 'allowance',
+                    args: [owner, COLLATERAL_ONRAMP],
                 }) as Promise<bigint>,
                 publicClient.readContract({
                     address: CTF, abi: ERC1155_ABI, functionName: 'isApprovedForAll',
@@ -236,16 +250,22 @@ export function useEnableTrading() {
             ]);
 
             const txs: Array<Promise<`0x${string}`>> = [];
-            if (usdcAllowCtf < THRESHOLD) {
+            if (pusdAllowCtf < THRESHOLD) {
                 txs.push(writeContractAsync({
-                    address: USDC_E, abi: ERC20_ABI, functionName: 'approve',
+                    address: PUSD, abi: ERC20_ABI, functionName: 'approve',
                     args: [CTF_EXCHANGE, maxUint256],
                 }));
             }
-            if (usdcAllowNeg < THRESHOLD) {
+            if (pusdAllowNeg < THRESHOLD) {
+                txs.push(writeContractAsync({
+                    address: PUSD, abi: ERC20_ABI, functionName: 'approve',
+                    args: [NEG_RISK_CTF_EXCHANGE, maxUint256],
+                }));
+            }
+            if (usdcAllowOnramp < THRESHOLD) {
                 txs.push(writeContractAsync({
                     address: USDC_E, abi: ERC20_ABI, functionName: 'approve',
-                    args: [NEG_RISK_CTF_EXCHANGE, maxUint256],
+                    args: [COLLATERAL_ONRAMP, maxUint256],
                 }));
             }
             if (!ctfApprCtf) {
@@ -261,8 +281,7 @@ export function useEnableTrading() {
                 }));
             }
 
-            // Submit sequentially so the wallet prompts one-by-one instead of
-            // batching multiple confirmations (wagmi-level UX).
+            // Submit sequentially
             for (const p of txs) {
                 const hash = await p;
                 await publicClient.waitForTransactionReceipt({ hash });
@@ -277,12 +296,32 @@ export function useEnableTrading() {
         }
     }, [address, publicClient, writeContractAsync, setTradingState]);
 
+    const wrapUSDC = useCallback(async (amount: bigint) => {
+        if (!address || !publicClient) return;
+        setIsLoading(true);
+        try {
+            const hash = await writeContractAsync({
+                address: COLLATERAL_ONRAMP,
+                abi: ONRAMP_ABI,
+                functionName: 'wrap',
+                args: [amount],
+            });
+            await publicClient.waitForTransactionReceipt({ hash });
+        } catch (error) {
+            console.error('[enable-trading] wrapUSDC failed:', error);
+            throw error;
+        } finally {
+            setIsLoading(false);
+        }
+    }, [address, publicClient, writeContractAsync]);
+
     return {
         isLoading,
         deployProxy,
         deriveApiKeys,
         approveTokens,
         checkProxyAddress,
+        wrapUSDC,
     };
 }
 

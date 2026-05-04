@@ -9,20 +9,55 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { useAccount, useSignTypedData } from 'wagmi';
-import { type Address } from 'viem';
+import { useAccount, useSignTypedData, useSwitchChain, usePublicClient, useWriteContract, useBalance } from 'wagmi';
+import { type Address, getAddress, maxUint256 } from 'viem';
+import { polygon } from 'viem/chains';
 import { useStore } from '~/stores/useStore';
 import { toast } from '~/hooks/use-toast';
 import {
     ORDER_DOMAIN,
     NEG_RISK_ORDER_DOMAIN,
     ORDER_TYPES,
+    USDC_E,
+    PUSD,
+    COLLATERAL_ONRAMP,
     generateSalt,
     computeBuyAmounts,
     computeSellAmounts,
     serializeOrderPayload,
     type SignedOrder,
 } from '~/services/trading/signing';
+
+// ─── Minimal ABIs ────────────────────────────────────────────────────────────
+const ERC20_ABI = [
+    {
+        name: 'approve', type: 'function', stateMutability: 'nonpayable',
+        inputs: [{ name: 'spender', type: 'address' }, { name: 'amount', type: 'uint256' }],
+        outputs: [{ name: '', type: 'bool' }],
+    },
+    {
+        name: 'allowance', type: 'function', stateMutability: 'view',
+        inputs: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }],
+        outputs: [{ name: '', type: 'uint256' }],
+    },
+    {
+        name: 'balanceOf', type: 'function', stateMutability: 'view',
+        inputs: [{ name: 'account', type: 'address' }],
+        outputs: [{ name: '', type: 'uint256' }],
+    },
+] as const;
+
+const ONRAMP_ABI = [
+    {
+        name: 'wrap', type: 'function', stateMutability: 'nonpayable',
+        inputs: [
+            { name: '_asset', type: 'address' },
+            { name: '_receiver', type: 'address' },
+            { name: '_amount', type: 'uint256' }
+        ],
+        outputs: [],
+    },
+] as const;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -43,6 +78,10 @@ export interface TradeParams {
     tickSize?: string;
     /** Expiration in seconds from now (0 = no expiration) */
     expirationSeconds?: number;
+    /** Market condition ID for neg-risk metadata */
+    conditionId?: string;
+    /** Optional: specify a custom exchange address (overrides defaults) */
+    exchangeAddress?: Address;
 }
 
 export interface TradeResult {
@@ -89,8 +128,11 @@ async function callTradeApi(body: Record<string, any>): Promise<any> {
 // ─── Hook ────────────────────────────────────────────────────────────────────
 
 export function useTrading() {
-    const { address } = useAccount();
+    const { address, chain } = useAccount();
     const { signTypedDataAsync } = useSignTypedData();
+    const { switchChainAsync } = useSwitchChain();
+    const { writeContractAsync } = useWriteContract();
+    const publicClient = usePublicClient();
     const { trading } = useStore();
 
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -126,6 +168,42 @@ export function useTrading() {
         }
     }, [trading.apiKeys, address]);
 
+    // ── Heartbeat ────────────────────────────────────────────────────────
+
+    const stopHeartbeat = useCallback(() => {
+        if (heartbeatRef.current) {
+            clearInterval(heartbeatRef.current);
+            heartbeatRef.current = null;
+            heartbeatIdRef.current = '';
+        }
+    }, []);
+
+    const startHeartbeat = useCallback(() => {
+        if (heartbeatRef.current) return; // Already running
+        if (!address || !trading.apiKeys) return;
+
+        heartbeatRef.current = setInterval(async () => {
+            try {
+                const data = await callTradeApi({
+                    action: 'heartbeat',
+                    apiKeys: trading.apiKeys,
+                    address,
+                    heartbeatId: heartbeatIdRef.current,
+                });
+                if (data.heartbeat_id) {
+                    heartbeatIdRef.current = data.heartbeat_id;
+                }
+            } catch {
+                // Heartbeat failed — orders may be cancelled by the server
+            }
+        }, 5000);
+    }, [address, trading.apiKeys]);
+
+    // Cleanup heartbeat on unmount
+    useEffect(() => {
+        return () => stopHeartbeat();
+    }, [stopHeartbeat]);
+
     // ── Place Order ──────────────────────────────────────────────────────
 
     const placeOrder = useCallback(async (params: TradeParams): Promise<TradeResult> => {
@@ -133,15 +211,27 @@ export function useTrading() {
             throw new Error('Trading not enabled. Please complete setup first.');
         }
 
-        // Funder address = proxy for GNOSIS_SAFE (sigType 2), else the EOA itself.
         const sigType = trading.signatureType;
-        const funder = sigType === 2 ? trading.proxyAddress : address;
+        // sigType 1 = POLY_PROXY, sigType 2 = POLY_GNOSIS_SAFE — both use a proxy as maker/funder
+        const funder = (sigType === 1 || sigType === 2) ? (trading.proxyAddress ?? address) : address;
+        console.log(`[DIAGNOSTIC] sigType: ${sigType}, funder: ${funder}, address: ${address}`);
         if (!funder) {
             throw new Error('Trading not enabled. Please complete setup first.');
         }
 
         setIsSubmitting(true);
         try {
+            if (chain?.id !== 137) {
+                console.log('[useTrading] Wrong network detected, prompting switch to Polygon...');
+                try {
+                    switchChainAsync({ chainId: 137 });
+                    return { success: false, errorMsg: 'Please switch your wallet to Polygon and try again.' };
+                } catch (err) {
+                    console.error('[useTrading] failed to switch chain:', err);
+                    return { success: false, errorMsg: 'Wrong network. Please switch to Polygon manually.' };
+                }
+            }
+
             const {
                 tokenId,
                 side,
@@ -152,164 +242,187 @@ export function useTrading() {
                 marketAmount = 0,
                 negRisk = false,
                 expirationSeconds = 0,
+                exchangeAddress,
             } = params;
 
-            // Determine effective price and size
-            let effectivePrice: number;
-            let effectiveSize: number;
-
-            if (orderType === 'Limit') {
-                effectivePrice = limitPrice;
-                effectiveSize = shares;
-            } else {
-                // Market order: use aggressive price (0.99 for BUY, 0.01 for SELL) as worst-price limit
-                if (tradeType === 'BUY') {
-                    effectivePrice = 0.99; // Worst-case slippage protection
-                    effectiveSize = marketAmount / effectivePrice; // Approximate shares from dollar amount
-                } else {
-                    effectivePrice = 0.01; // Worst-case slippage protection
-                    effectiveSize = marketAmount; // SELL by share count
-                }
-            }
-
-            if (effectiveSize <= 0 || effectivePrice <= 0 || effectivePrice >= 1) {
-                throw new Error('Invalid order parameters');
-            }
-
-            // Get fee rate for this token
-            const feeRateBps = await getFeeRate(tokenId);
-
-            // Build the order struct
             const sideNum = tradeType === 'BUY' ? 0 : 1;
+
+            // Dynamic Pricing: For market orders, use aggressive price for execution
+            let effectivePrice = limitPrice;
+            if (orderType === 'Market') {
+                effectivePrice = tradeType === 'BUY' ? 0.99 : 0.01;
+            } else if (!effectivePrice) {
+                effectivePrice = 0.5; // Fallback
+            }
+
+            const effectiveSize = orderType === 'Limit' ? shares : (marketAmount / effectivePrice);
+
             const isMarket = orderType !== 'Limit';
             const { makerAmount, takerAmount } = sideNum === 0
                 ? computeBuyAmounts(effectiveSize, effectivePrice, { isMarket })
                 : computeSellAmounts(effectiveSize, effectivePrice, { isMarket });
 
-            const expiration = expirationSeconds > 0
-                ? BigInt(Math.floor(Date.now() / 1000) + 60 + expirationSeconds) // +60s security threshold
-                : 0n;
+
+            const metadataFields = {
+                timestamp: BigInt(Date.now()), // V2 Surrogate usually requires milliseconds
+                metadata: (negRisk && params.conditionId)
+                    ? (params.conditionId.startsWith('0x') ? params.conditionId.padEnd(66, '0') : `0x${params.conditionId}`.padEnd(66, '0')) as `0x${string}`
+                    : '0x0000000000000000000000000000000000000000000000000000000000000000' as `0x${string}`,
+                builder: '0x0000000000000000000000000000000000000000000000000000000000000000' as `0x${string}`,
+            };
+
+            // Dynamic Fee Fetching
+            // const feeRateBps = await getFeeRate(tokenId);
+
+            // Dynamic Domain Selection
+            let domain = negRisk ? NEG_RISK_ORDER_DOMAIN : ORDER_DOMAIN;
+            if (exchangeAddress) {
+                domain = {
+                    ...domain,
+                    verifyingContract: exchangeAddress,
+                };
+            }
+
+            let clobOrderType: string;
+            let expiration: bigint;
+
+            if (orderType === 'Market') {
+                clobOrderType = 'FOK';
+                expiration = 0n;
+            } else if (expirationSeconds > 0) {
+                clobOrderType = 'GTD';
+                expiration = BigInt(Math.floor(Date.now() / 1000) + expirationSeconds);
+            } else {
+                clobOrderType = 'GTC';
+                expiration = 0n;
+            }
+
+
+
+            // ─── Always Wrap pUSD Before Placing Order ────────────────────────────
+            // The Polymarket CLOB uses an off-chain indexed balance. A fresh on-chain
+            // wrap event is required to signal the CLOB indexer that funds are ready.
+            // We ALWAYS wrap exactly makerAmount of USDC.e → pUSD before every BUY.
+            if (tradeType === 'BUY' && publicClient) {
+                const owner = address as Address;
+                const maker = getAddress(funder as string) as Address;
+
+                console.log(`[DIAGNOSTIC] Trading with Maker: ${maker}`);
+                console.log(`[DIAGNOSTIC] Will wrap exactly: ${makerAmount.toString()} (makerAmount)`);
+
+                toast({ title: 'Preparing collateral', description: 'Converting USDC.e to pUSD for your trade...' });
+
+                // 1. Check USDC.e Balance
+                const usdcBalance = await publicClient.readContract({
+                    address: USDC_E, abi: ERC20_ABI, functionName: 'balanceOf',
+                    args: [owner],
+                }) as bigint;
+                console.log(`[DIAGNOSTIC] USDC.e Balance: ${usdcBalance.toString()}`);
+
+                if (usdcBalance < makerAmount) {
+                    throw new Error(`Insufficient USDC.e: Need $${Number(makerAmount) / 1e6}, have $${Number(usdcBalance) / 1e6}`);
+                }
+
+                // 2. Ensure USDC.e Allowance for Onramp
+                const onrampAllowance = await publicClient.readContract({
+                    address: USDC_E, abi: ERC20_ABI, functionName: 'allowance',
+                    args: [owner, COLLATERAL_ONRAMP],
+                }) as bigint;
+
+                if (onrampAllowance < makerAmount) {
+                    console.log('[DIAGNOSTIC] Approving USDC.e for Onramp...');
+                    const approveHash = await writeContractAsync({
+                        address: USDC_E, abi: ERC20_ABI, functionName: 'approve',
+                        args: [COLLATERAL_ONRAMP, maxUint256],
+                    });
+                    await publicClient.waitForTransactionReceipt({ hash: approveHash });
+                    console.log('[DIAGNOSTIC] USDC.e Approval Confirmed');
+                }
+
+                // 3. Wrap USDC.e → pUSD (always, to trigger the CLOB indexer)
+                console.log(`[DIAGNOSTIC] Wrapping ${makerAmount.toString()} USDC.e → pUSD for maker: ${maker}`);
+                const wrapHash = await writeContractAsync({
+                    address: COLLATERAL_ONRAMP, abi: ONRAMP_ABI, functionName: 'wrap',
+                    args: [USDC_E, maker, makerAmount],
+                });
+                await publicClient.waitForTransactionReceipt({ hash: wrapHash });
+                console.log('[DIAGNOSTIC] Wrap confirmed. Waiting for CLOB indexer...');
+
+                // 4. Ensure pUSD Allowance for V2 Exchange
+                const spender = domain.verifyingContract as Address;
+                const pusdAllowance = await publicClient.readContract({
+                    address: PUSD, abi: ERC20_ABI, functionName: 'allowance',
+                    args: [maker, spender],
+                }) as bigint;
+                if (pusdAllowance < makerAmount) {
+                    const allowanceHash = await writeContractAsync({
+                        address: PUSD, abi: ERC20_ABI, functionName: 'approve',
+                        args: [spender, maxUint256],
+                    });
+                    await publicClient.waitForTransactionReceipt({ hash: allowanceHash });
+                    console.log('[DIAGNOSTIC] pUSD Exchange Allowance Set');
+                }
+
+                // 5. Wait for CLOB indexer to pick up the wrap event
+                await new Promise(resolve => setTimeout(resolve, 4000));
+                console.log('[DIAGNOSTIC] CLOB indexer wait complete. Placing order...');
+            }
+
+            let wrapPromise: Promise<any> = Promise.resolve();
 
             const orderStruct = {
                 salt: generateSalt(),
-                maker: funder as Address,               // Funder (proxy for sigType 2, EOA for sigType 0)
-                signer: address as Address,             // EOA that signs
-                taker: '0x0000000000000000000000000000000000000000' as Address,
+                maker: getAddress(funder as string) as Address,
+                signer: getAddress(address as string) as Address,
                 tokenId: BigInt(tokenId),
                 makerAmount,
                 takerAmount,
-                expiration,
-                nonce: 0n,
-                feeRateBps: BigInt(feeRateBps),
                 side: sideNum,
                 signatureType: sigType,
+                ...metadataFields,
             };
 
-            // Choose domain based on neg risk
-            const domain = negRisk ? NEG_RISK_ORDER_DOMAIN : ORDER_DOMAIN;
-
-            if (typeof window !== 'undefined') {
-                // Useful during development – drop if too noisy.
-                console.log('[placeOrder] signing order', {
-                    domain,
-                    sigType,
-                    funder,
-                    signer: address,
-                    negRisk,
-                    orderType,
-                    tradeType,
-                    side,
-                    effectivePrice,
-                    effectiveSize,
-                    orderStruct: {
-                        ...orderStruct,
-                        salt: orderStruct.salt.toString(),
-                        tokenId: orderStruct.tokenId.toString(),
-                        makerAmount: orderStruct.makerAmount.toString(),
-                        takerAmount: orderStruct.takerAmount.toString(),
-                        expiration: orderStruct.expiration.toString(),
-                        nonce: orderStruct.nonce.toString(),
-                        feeRateBps: orderStruct.feeRateBps.toString(),
-                    },
-                });
-            }
-
-            // Sign the order via wagmi (prompts MetaMask)
-            const signature = await signTypedDataAsync({
+            // Start signing prompt immediately
+            const signaturePromise = signTypedDataAsync({
                 domain: { ...domain },
                 types: ORDER_TYPES,
                 primaryType: 'Order',
                 message: orderStruct,
             });
 
-            // Map order type
-            let clobOrderType: string;
-            if (orderType === 'Market') {
-                clobOrderType = 'FOK'; // Fill-or-kill for market orders
-            } else if (expirationSeconds > 0) {
-                clobOrderType = 'GTD'; // Good-til-date if has expiration
-            } else {
-                clobOrderType = 'GTC'; // Good-til-cancelled for limit orders
-            }
+            // Wait for BOTH the signature and the wrap transaction
+            const [signature, _wrapReceipt] = await Promise.all([
+                signaturePromise,
+                wrapPromise,
+            ]);
 
-            // Build the signed order payload to post
             const signedOrder: SignedOrder = {
-                order: serializeOrderPayload(orderStruct),
+                order: serializeOrderPayload(orderStruct, signature, expiration),
                 signature,
-                owner: trading.apiKeys.apiKey, // API key UUID, not funder address
+                owner: trading.apiKeys.apiKey,
                 orderType: clobOrderType,
             };
 
-            if (typeof window !== 'undefined') {
-                console.log('[placeOrder] posting signed order', signedOrder);
-            }
-
-            // POST through our server proxy
             const result = await callTradeApi({
                 action: 'post-order',
                 apiKeys: trading.apiKeys,
                 address,
                 signedOrder,
             });
-
-            const tradeResult: TradeResult = {
-                success: result.success !== false,
-                orderID: result.orderID,
-                status: result.status,
-                errorMsg: result.errorMsg,
-            };
-
-            if (tradeResult.success) {
-                toast({
-                    title: "Order Placed",
-                    description: `${tradeType} ${side} — ${tradeResult.status === 'matched' ? 'Matched!' : tradeResult.status === 'live' ? 'Resting on book' : tradeResult.status || 'Submitted'}`,
-                });
-
-                // Start heartbeat if we have resting orders
-                if (tradeResult.status === 'live') {
-                    startHeartbeat();
-                }
-            } else {
-                toast({
-                    title: "Order Failed",
-                    description: tradeResult.errorMsg || 'Unknown error',
-                    variant: "destructive",
-                });
-            }
-
-            return tradeResult;
+            return { success: true, orderID: result.orderID, status: result.status };
         } catch (error: any) {
             const msg = error?.shortMessage || error?.message || 'Order failed';
+            console.error('[placeOrder] error:', error);
             toast({
                 title: "Trade Error",
                 description: msg,
                 variant: "destructive",
             });
-            throw error;
+            return { success: false, errorMsg: msg };
         } finally {
             setIsSubmitting(false);
         }
-    }, [address, trading, signTypedDataAsync, getFeeRate]);
+    }, [address, chain, signTypedDataAsync, switchChainAsync, trading, startHeartbeat, getFeeRate]);
 
     // ── Cancel Order ─────────────────────────────────────────────────────
 
@@ -385,41 +498,6 @@ export function useTrading() {
     }, [address, trading.apiKeys]);
 
     // ── Heartbeat ────────────────────────────────────────────────────────
-
-    const startHeartbeat = useCallback(() => {
-        if (heartbeatRef.current) return; // Already running
-        if (!address || !trading.apiKeys) return;
-
-        heartbeatRef.current = setInterval(async () => {
-            try {
-                const data = await callTradeApi({
-                    action: 'heartbeat',
-                    apiKeys: trading.apiKeys,
-                    address,
-                    heartbeatId: heartbeatIdRef.current,
-                });
-                if (data.heartbeat_id) {
-                    heartbeatIdRef.current = data.heartbeat_id;
-                }
-            } catch {
-                // Heartbeat failed — orders may be cancelled by the server
-            }
-        }, 5000);
-    }, [address, trading.apiKeys]);
-
-    const stopHeartbeat = useCallback(() => {
-        if (heartbeatRef.current) {
-            clearInterval(heartbeatRef.current);
-            heartbeatRef.current = null;
-            heartbeatIdRef.current = '';
-        }
-    }, []);
-
-    // Cleanup heartbeat on unmount
-    useEffect(() => {
-        return () => stopHeartbeat();
-    }, [stopHeartbeat]);
-
     // ── Trading readiness check ──────────────────────────────────────────
 
     const isTradingReady = !!(

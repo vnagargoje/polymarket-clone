@@ -30,6 +30,7 @@ export interface Market {
     updatedAt?: string;
     eventSlug?: string;
     polymarketSymbol?: string;
+    negRisk?: boolean;
 }
 
 export interface Outcome {

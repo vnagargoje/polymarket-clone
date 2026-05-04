@@ -70,20 +70,18 @@ export async function action({ request }: ActionFunctionArgs) {
                     return Response.json({ error: 'Missing signed order' }, { status: 400 });
                 }
 
-                // Build the exact payload shape Polymarket CLOB expects.
-                // Ref: @polymarket/clob-client `orderToJson` + `NewOrder<T>`.
+                // Build the exact payload shape Polymarket CLOB V2 expects.
+                // Ref: @polymarket/clob-client-v2 `orderToJsonV2` + `isV2Order`.
                 // Notes:
                 //   - order.salt must be a JSON number (not string)
+                //   - top-level must include version:2 so CLOB identifies this as a V2 order
                 //   - top-level must include deferExec, postOnly, owner (apiKey), orderType
-                const { order, signature, owner, orderType } = signedOrder;
+                const { order, owner, orderType } = signedOrder;
                 const orderPayload = {
-                    order: {
-                        ...order,
-                        salt: Number.parseInt(String(order.salt), 10),
-                        signature,
-                    },
+                    order,
                     owner,
                     orderType,
+                    version: 2,
                     deferExec: false,
                     postOnly: false,
                 };
