@@ -72,10 +72,10 @@ export async function action({ request }: ActionFunctionArgs) {
 
                 const sigType = signedOrder?.order?.signatureType;
 
-                // For sigType=2 (Safe funder), force CLOB to refresh its
+                // For sigType=3 (hosted-wallet funder), force CLOB to refresh its
                 // internal balance cache right before posting the order.
                 if (sigType === 2) {
-                    const refreshPath = '/balance-allowance/update?signature_type=2&asset_type=COLLATERAL';
+                    const refreshPath = '/balance-allowance/update?signature_type=3&asset_type=COLLATERAL';
                     const refreshHeaders = await buildL2Headers(
                         apiKeys.apiKey,
                         apiKeys.secret,
@@ -97,7 +97,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
                     const refreshRaw = await refreshResp.text();
 
-                    const checkPath = '/balance-allowance?signature_type=2&asset_type=COLLATERAL';
+                    const checkPath = '/balance-allowance?signature_type=3&asset_type=COLLATERAL';
                     const checkHeaders = await buildL2Headers(
                         apiKeys.apiKey,
                         apiKeys.secret,
@@ -119,7 +119,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
                     const checkRaw = await checkResp.text();
 
-                    console.info('[trade/post-order] sigType=2 preflight refresh/check', {
+                    console.info('[trade/post-order] sigType=3 preflight refresh/check', {
                         refreshStatus: refreshResp.status,
                         refreshBody: refreshRaw,
                         balanceAllowanceStatus: checkResp.status,
@@ -177,11 +177,10 @@ export async function action({ request }: ActionFunctionArgs) {
                         upstreamBody: raw,
                         sentPayload: orderPayload,
                         ...(sigType === 2 && {
-                            sigType2Diagnostics: {
+                            sigType3Diagnostics: {
                                 maker: signedOrder?.order?.maker,
                                 signer: signedOrder?.order?.signer,
-                                funderMatchesMaker: signedOrder?.order?.maker !== signedOrder?.order?.signer,
-                                note: 'For sigType 2: maker=Safe proxy, signer=EOA — check funder registration and USDC allowance on the Safe',
+                                note: 'For sigType 3: maker should be hosted trading wallet and signer should be owner EOA.',
                             },
                         }),
                     });
@@ -277,10 +276,10 @@ export async function action({ request }: ActionFunctionArgs) {
                 const hbBody = JSON.stringify({ heartbeat_id: heartbeatId || '' });
                 const l2Headers = await buildL2Headers(
                     apiKeys.apiKey, apiKeys.secret, apiKeys.passphrase,
-                    timestamp, 'POST', '/heartbeat', hbBody,
+                    timestamp, 'POST', '/v1/heartbeats', hbBody,
                 );
 
-                const response = await fetch(`${CLOB_API_URL}/heartbeat`, {
+                const response = await fetch(`${CLOB_API_URL}/v1/heartbeats`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -294,11 +293,11 @@ export async function action({ request }: ActionFunctionArgs) {
                 return Response.json(data, { status: response.ok ? 200 : response.status });
             }
 
-            // Instructs the CLOB to re-read the Safe's on-chain USDC.e balance
+            // Instructs the CLOB to re-read the hosted wallet on-chain pUSD balance
             // and allowances and update its internal cache. Must be called:
             //   • after the trading setup (step 3 approvals) completes, and
             //   • before each order attempt so the CLOB sees fresh funds.
-            // Without this, the CLOB cache stays at 0 even when the Safe is funded.
+            // Without this, the CLOB cache can stay at 0 even when the wallet is funded.
             case 'update-balance-allowance': {
                 const { sigType = 2, assetType = 'COLLATERAL', tokenId } = payload;
                 const qp = new URLSearchParams({

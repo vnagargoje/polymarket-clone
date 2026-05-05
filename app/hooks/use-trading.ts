@@ -86,9 +86,9 @@ function estimateBuyFeeRaw(makerAmount: bigint, price: number, feeRateBps: numbe
 
 // ─── Helper: Map CLOB errors to user-friendly messages ───────────────────────
 
-function mapClobError(raw: string, sigType: 0 | 1 | 2): string {
+function mapClobError(raw: string, sigType: 0 | 2): string {
     const lower = raw.toLowerCase();
-    const walletNoun = sigType === 2 ? 'Safe' : 'wallet';
+    const walletNoun = sigType === 2 ? 'hosted wallet' : 'wallet';
     if (lower.includes('invalid funder') || lower.includes('not the funder')) {
         return `Your ${walletNoun} is not recognised as the funder for this market. Re-run trading setup.`;
     }
@@ -186,17 +186,28 @@ export function useTrading() {
             throw new Error('Trading not enabled. Please complete setup first.');
         }
 
-        // Funder address = proxy for GNOSIS_SAFE (sigType 2), else the EOA itself.
+        // v2 API keys are bound to the signer EOA. If persisted keys were
+        // created by another wallet, posting will fail with signer/API-key mismatch.
+        if (
+            trading.ownerAddress &&
+            trading.ownerAddress.toLowerCase() !== address.toLowerCase()
+        ) {
+            setTradingState('apiKeys', null);
+            setTradingState('isApiEnabled', false);
+            throw new Error('Connected wallet changed. Re-run trading setup (Step 2) to derive API keys for this address.');
+        }
+
+        // Funder address = hosted deposit wallet (sigType 3), else the EOA itself.
         const sigType = trading.signatureType;
         const funder = sigType === 2 ? trading.proxyAddress : address;
         if (!funder) {
             throw new Error('Trading not enabled. Please complete setup first.');
         }
 
-        // For Safe (sigType 2): require all three steps completed before allowing orders.
+        // For hosted wallet (sigType 3): require all three setup steps before allowing orders.
         if (sigType === 2) {
             if (!trading.isProxyDeployed) {
-                throw new Error('Safe wallet not deployed. Please complete trading setup (Step 1).');
+                throw new Error('Hosted wallet not linked. Please complete trading setup (Step 1).');
             }
             if (!trading.isTokensApproved) {
                 throw new Error('Token approvals not confirmed. Please complete trading setup (Step 3).');
@@ -208,15 +219,15 @@ export function useTrading() {
 
         setIsSubmitting(true);
         try {
-            // For sigType=2, tell the CLOB to refresh its internal balance cache
-            // before every order. CLOB doesn't auto-monitor Safe wallets; without
+            // For sigType=3, tell the CLOB to refresh its internal balance cache
+            // before every order. CLOB doesn't auto-monitor hosted wallets; without
             // this call it rejects orders with "balance: 0" even when the Safe is funded.
             if (sigType === 2 && trading.apiKeys) {
                 await callTradeApi({
                     action: 'update-balance-allowance',
                     apiKeys: trading.apiKeys,
                     address,
-                    sigType: 2,
+                    sigType: 3,
                     assetType: 'COLLATERAL',
                 }).catch((err: unknown) => {
                     console.warn('[placeOrder] CLOB balance refresh failed (non-fatal):', err);
@@ -324,12 +335,12 @@ export function useTrading() {
                             const need = Number(totalRequired) / 1e6;
                             const have = Number(balance) / 1e6;
                             throw new Error(
-                                `Insufficient pUSD in your ${sigType === 2 ? 'Safe' : 'wallet'}: need $${need.toFixed(2)} (includes fees), have $${have.toFixed(2)}. Polymarket V2 uses pUSD (not USDC.e).`,
+                                `Insufficient pUSD in your ${sigType === 2 ? 'hosted wallet' : 'wallet'}: need $${need.toFixed(2)} (includes fees), have $${have.toFixed(2)}. Polymarket V2 uses pUSD (not USDC.e).`,
                             );
                         }
                         if (allowance < totalRequired) {
                             throw new Error(
-                                `pUSD allowance on your ${sigType === 2 ? 'Safe' : 'wallet'} is below required spend (includes fees). Re-run trading setup (Step 3).`,
+                                `pUSD allowance on your ${sigType === 2 ? 'hosted wallet' : 'wallet'} is below required spend (includes fees). Re-run trading setup (Step 3).`,
                             );
                         }
                     } else {
@@ -350,12 +361,12 @@ export function useTrading() {
                         ]);
                         if (ctfBalance < makerAmount) {
                             throw new Error(
-                                `You don't hold enough ${side} shares in your ${sigType === 2 ? 'Safe' : 'wallet'} to sell this size.`,
+                                `You don't hold enough ${side} shares in your ${sigType === 2 ? 'hosted wallet' : 'wallet'} to sell this size.`,
                             );
                         }
                         if (!isApproved) {
                             throw new Error(
-                                `Outcome-token approval not set on your ${sigType === 2 ? 'Safe' : 'wallet'}. Re-run trading setup (Step 3).`,
+                                `Outcome-token approval not set on your ${sigType === 2 ? 'hosted wallet' : 'wallet'}. Re-run trading setup (Step 3).`,
                             );
                         }
                     }
@@ -383,7 +394,7 @@ export function useTrading() {
             // still sent in the JSON payload for backwards compat.
             const orderStruct = {
                 salt: generateSalt(),
-                maker: funder as Address,               // Funder (proxy for sigType 2, EOA for sigType 0)
+                maker: funder as Address,               // Funder (hosted wallet for sigType 3, EOA for sigType 0)
                 signer: address as Address,             // EOA that signs
                 tokenId: BigInt(tokenId),
                 makerAmount,
@@ -504,7 +515,7 @@ export function useTrading() {
             if (isClobBalanceErr && trading.signatureType === 2) {
                 console.warn(
                     '[placeOrder] CLOB balance/allowance error despite preflight pass — ' +
-                    'possible CLOB-side funder mismatch or stale CLOB wallet context. ' +
+                    'possible CLOB-side funder mismatch or stale hosted-wallet context. ' +
                     'Leaving setup state untouched to avoid modal loop.',
                     { proxyAddress: trading.proxyAddress },
                 );
@@ -647,6 +658,7 @@ export function useTrading() {
     const isTradingReady = !!(
         address &&
         trading.isTermsAccepted &&
+        trading.signatureType === 2 &&
         trading.isProxyDeployed &&
         trading.isApiEnabled &&
         trading.isTokensApproved &&

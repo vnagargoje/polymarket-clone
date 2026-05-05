@@ -6,6 +6,6 @@
   "scripts": {
     "dev": "node --env-file=.env src/server.js",
     "start": "node --env-file=.env src/server.js",
-    "check": "node --check src/server.js && node --check src/relayer.js && node --check src/safe.js && node --check src/guards.js && node --check src/store.js"
+    "check": "node --check src/server.js"
   }
 }

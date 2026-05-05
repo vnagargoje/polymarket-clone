@@ -26,6 +26,10 @@ interface AppState {
     walletAddress: string | null;
     setWalletAddress: (address: string | null) => void;
     trading: {
+        ownerAddress: string | null;
+        depositWalletAddress: string | null;
+        isWalletReady: boolean;
+        isApprovalsReady: boolean;
         isProxyDeployed: boolean;
         isApiEnabled: boolean;
         isTokensApproved: boolean;
@@ -33,11 +37,11 @@ interface AppState {
         /**
          * Polymarket signature type for this account.
          *  0 = EOA (pure browser wallet, funder = EOA itself)
-         *  1 = POLY_PROXY (legacy Polymarket proxy)
-         *  2 = GNOSIS_SAFE (current Polymarket web proxy)
-         * Derived from GET /data/proxy: if a proxy is returned, we use 2; otherwise 0.
+         *  2 = POLY_GNOSIS_SAFE (Polymarket-provisioned Gnosis Safe is the
+         *      funder; EOA owner co-signs orders via standard EIP-712).
+         *      Documented as the most-common type for browser/embedded wallets.
          */
-        signatureType: 0 | 1 | 2;
+        signatureType: 0 | 2;
         apiKeys: {
             apiKey: string;
             secret: string;
@@ -76,6 +80,10 @@ export const useStore = create<AppState>()(
             walletAddress: null,
             setWalletAddress: (address) => set({ walletAddress: address }),
             trading: {
+                ownerAddress: null,
+                depositWalletAddress: null,
+                isWalletReady: false,
+                isApprovalsReady: false,
                 isProxyDeployed: false,
                 isApiEnabled: false,
                 isTokensApproved: false,
@@ -163,6 +171,10 @@ export const useStore = create<AppState>()(
             resetTradingState: () =>
                 set({
                     trading: {
+                        ownerAddress: null,
+                        depositWalletAddress: null,
+                        isWalletReady: false,
+                        isApprovalsReady: false,
                         isProxyDeployed: false,
                         isApiEnabled: false,
                         isTokensApproved: false,
@@ -178,15 +190,37 @@ export const useStore = create<AppState>()(
             name: 'polymarket-trading-storage',
             // Bump on breaking on-chain changes to force users through re-validation.
             //   v1 → v2 (2026-04-29): Polymarket cut over to CTF Exchange v2.
-            //   Old `isTokensApproved=true` flags reference v1 contracts which
-            //   are no longer used; clear so the modal re-checks against v2.
-            version: 2,
+            //   v3 → v4 (2026-05-05): Reverted sigType from POLY_1271 (3) back
+            //     to POLY_GNOSIS_SAFE (2). Polymarket-provisioned proxies are
+            //     Gnosis Safes and the official docs only document types 0/1/2.
+            //     sigType=3 caused CLOB to reject orders ("the order signer
+            //     address has to be the address of the API KEY") because that
+            //     path expects an ERC-7739 wrapped sig with signer=wallet
+            //     contract, not the EOA-as-signer flow we actually use.
+            version: 4,
             migrate: (persistedState: any, fromVersion) => {
                 if (!persistedState || typeof persistedState !== 'object') return persistedState;
                 if (fromVersion < 2 && persistedState.trading) {
                     persistedState.trading = {
                         ...persistedState.trading,
                         isTokensApproved: false,
+                    };
+                }
+                if (persistedState.trading) {
+                    const t = persistedState.trading;
+                    persistedState.trading = {
+                        ...t,
+                        ownerAddress: t.ownerAddress ?? null,
+                        depositWalletAddress: t.depositWalletAddress ?? t.proxyAddress ?? null,
+                        isWalletReady: t.isWalletReady ?? !!t.isProxyDeployed,
+                        isApprovalsReady: t.isApprovalsReady ?? !!t.isTokensApproved,
+                        // Force everyone back to GNOSIS_SAFE (2) regardless of
+                        // any prior persisted value. Order signing is the same
+                        // shape, only the type tag changes — no re-approval
+                        // needed, but clear API keys so deriveApiKeys re-runs
+                        // (cheap and avoids any stale-creds edge cases).
+                        signatureType: 2,
+                        ...(fromVersion < 4 ? { apiKeys: null, isApiEnabled: false } : {}),
                     };
                 }
                 return persistedState;

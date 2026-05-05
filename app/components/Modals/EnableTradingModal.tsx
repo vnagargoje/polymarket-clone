@@ -76,10 +76,10 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
     const steps = [
         {
             id: 1,
-            title: 'Set Up Trading Wallet',
+            title: 'Confirm Trading Wallet',
             description: trading.isProxyDeployed
-                ? 'Gasless trading wallet ready. This Safe acts as the funder for all your orders.'
-                : 'We deploy a Polymarket-compatible Safe wallet for you and cover the deployment gas.',
+                ? 'Polymarket trading wallet detected and linked.'
+                : 'Check for an existing trading wallet. If missing, create one here in-app.',
             icon: Wallet,
             isDone: trading.isProxyDeployed,
         },
@@ -93,7 +93,7 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
         {
             id: 3,
             title: 'Approve Tokens',
-            description: 'Sign 4 Safe approval messages — we submit them on-chain and pay the gas. No MATIC needed.',
+            description: 'Approvals are validated for your hosted trading wallet.',
             icon: Landmark,
             isDone: trading.isTokensApproved,
         },
@@ -189,7 +189,7 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
                         ) : null}
 
                         <span className="relative top-[-1px]">
-                            {currentStep === 1 && (isLoading ? 'Setting Up…' : trading.isProxyDeployed ? 'Continue' : 'Set Up Wallet')}
+                            {currentStep === 1 && (isLoading ? 'Checking…' : trading.isProxyDeployed ? 'Continue' : 'Check or Create Wallet')}
                             {currentStep === 2 && (isLoading ? 'Signing…' : 'Sign')}
                             {currentStep === 3 && (isLoading ? 'Approving…' : 'Approve Tokens')}
                             {currentStep === 4 && 'Start Trading'}

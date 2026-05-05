@@ -23,7 +23,7 @@ const isDev = typeof process !== 'undefined' && process.env.NODE_ENV === 'develo
 export async function loader(_: LoaderFunctionArgs) {
     return {
         ENV: {
-            ENABLE_GASLESS_RELAYER: process.env.ENABLE_GASLESS_RELAYER ?? 'true',
+            POLY_NATIVE_WALLET_FLOW: process.env.POLY_NATIVE_WALLET_FLOW ?? 'true',
         },
     };
 }

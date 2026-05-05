@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useAccount, useBalance, useWriteContract, usePublicClient, useSignTypedData } from 'wagmi';
+import { useAccount, useBalance, useWriteContract, usePublicClient } from 'wagmi';
 import { polygon } from 'wagmi/chains';
 import { maxUint256, parseUnits, type Address } from 'viem';
 import {
@@ -81,77 +81,6 @@ const COLLATERAL_ONRAMP_ABI = [
         outputs: [],
     },
 ] as const;
-
-// ─── Relayer helpers (Safe → EOA gasless withdraw) ──────────────────────────
-
-interface WithdrawSafeTx {
-    to: Address;
-    value: string;
-    data: `0x${string}`;
-    operation: number;
-    safeTxGas: string;
-    baseGas: string;
-    gasPrice: string;
-    gasToken: Address;
-    refundReceiver: Address;
-    nonce: string;
-}
-
-interface PreparedWithdraw {
-    safeTx: WithdrawSafeTx;
-    typedData: {
-        domain: { chainId: number; verifyingContract: Address };
-        types: Record<string, Array<{ name: string; type: string }>>;
-        primaryType: 'SafeTx';
-        message: WithdrawSafeTx;
-    };
-}
-
-function makeIdempotencyKey() {
-    return `${Date.now()}-withdraw-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-async function relayerPrepareWithdraw(params: {
-    userAddress: Address;
-    safeAddress: Address;
-    token: Address;
-    recipient: Address;
-    amount: string;
-    idempotencyKey: string;
-}): Promise<PreparedWithdraw> {
-    const res = await fetch('/api/relayer/exec-withdraw', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
-    });
-    const data = await res.json();
-    if (!res.ok || !data?.success) {
-        throw new Error(data?.error || 'Relayer prepare failed');
-    }
-    return { safeTx: data.safeTx, typedData: data.typedData };
-}
-
-async function relayerSubmitWithdraw(params: {
-    userAddress: Address;
-    safeAddress: Address;
-    token: Address;
-    recipient: Address;
-    amount: string;
-    safeTx: WithdrawSafeTx;
-    signature: `0x${string}`;
-    idempotencyKey: string;
-}) {
-    const res = await fetch('/api/relayer/exec-withdraw', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
-    });
-    const data = await res.json();
-    if (!res.ok || !data?.success) {
-        throw new Error(data?.error || 'Relayer submit failed');
-    }
-    return data as { txHash: `0x${string}` };
-}
 
 interface DepositModalProps {
     isOpen: boolean;
@@ -528,11 +457,10 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const { writeContractAsync } = useWriteContract();
     const publicClient = usePublicClient();
 
-    // Withdraw state (Safe → EOA, gasless via relayer)
+    // Withdraw state (hosted wallet → EOA)
     const [withdrawAmount, setWithdrawAmount] = useState<string>('');
     const [isWithdrawing, setIsWithdrawing] = useState(false);
     const [withdrawToken, setWithdrawToken] = useState<'usdc' | 'pusd'>('pusd');
-    const { signTypedDataAsync } = useSignTypedData();
 
     // EOA's USDC.e balance — what's available to transfer into the Safe
     const { data: eoaUsdc, refetch: refetchEoaUsdc } = useBalance({
@@ -637,7 +565,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
         }
     };
 
-    // ─── Withdraw (Safe → EOA, relayer pays gas) ─────────────────────────────
+    // ─── Withdraw (hosted wallet → EOA) ──────────────────────────────────────
 
     const safeUsdcValue = parseFloat(safeUsdc?.formatted || '0');
     const safePusdValue = parseFloat(safePusd?.formatted || '0');
@@ -667,73 +595,12 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
     const handleWithdraw = async () => {
         if (!canWithdraw || !tradingAddress || !eoaAddress) return;
-        setIsWithdrawing(true);
-        try {
-            const amountRaw = parseUnits(parsedWithdrawAmount.toFixed(6), 6);
-            const idempotencyKey = makeIdempotencyKey();
 
-            // Phase 1: ask the relayer to build the SafeTx.
-            const prepared = await relayerPrepareWithdraw({
-                userAddress: eoaAddress as Address,
-                safeAddress: tradingAddress,
-                token: withdrawTokenAddress,
-                recipient: eoaAddress as Address,
-                amount: amountRaw.toString(),
-                idempotencyKey,
-            });
-
-            // Phase 2: user signs the SafeTx EIP-712 payload (no gas).
-            const signature = await signTypedDataAsync({
-                domain: prepared.typedData.domain,
-                types: prepared.typedData.types,
-                primaryType: 'SafeTx',
-                message: {
-                    ...prepared.safeTx,
-                    value: BigInt(prepared.safeTx.value),
-                    safeTxGas: BigInt(prepared.safeTx.safeTxGas),
-                    baseGas: BigInt(prepared.safeTx.baseGas),
-                    gasPrice: BigInt(prepared.safeTx.gasPrice),
-                    nonce: BigInt(prepared.safeTx.nonce),
-                },
-            });
-
-            toast({
-                title: 'Withdrawal submitted',
-                description: 'Relayer is broadcasting your transaction…',
-            });
-
-            // Phase 3: relayer executes execTransaction on-chain.
-            const result = await relayerSubmitWithdraw({
-                userAddress: eoaAddress as Address,
-                safeAddress: tradingAddress,
-                token: withdrawTokenAddress,
-                recipient: eoaAddress as Address,
-                amount: amountRaw.toString(),
-                safeTx: prepared.safeTx,
-                signature,
-                idempotencyKey,
-            });
-
-            if (publicClient && result.txHash) {
-                await publicClient.waitForTransactionReceipt({ hash: result.txHash });
-            }
-
-            toast({
-                title: 'Withdrawal complete',
-                description: `$${parsedWithdrawAmount.toFixed(2)} ${withdrawTokenLabel} is now in your connected wallet.`,
-            });
-            setWithdrawAmount('');
-            await Promise.all([refetchSafeUsdc(), refetchSafePusd(), refetchEoaUsdc(), refetchEoaPusd()]);
-        } catch (err: any) {
-            const msg = err?.shortMessage || err?.message || 'Withdrawal failed';
-            toast({
-                title: 'Withdrawal failed',
-                description: /user rejected|denied/i.test(msg) ? 'You cancelled the signature.' : msg,
-                variant: 'destructive',
-            });
-        } finally {
-            setIsWithdrawing(false);
-        }
+        toast({
+            title: 'Withdraw unavailable in-app',
+            description: 'Hosted wallet withdraw is not executed in-app. Use polymarket.com to withdraw.',
+            variant: 'destructive',
+        });
     };
 
     if (!tradingAddress) return null;
@@ -834,7 +701,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                         </div>
                     )}
 
-                    {/* Withdraw-from-Safe row (gasless via relayer) */}
+                    {/* Withdraw-from-hosted-wallet row */}
                     {showWithdrawRow && (
                         <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-3">
                             <div className="flex items-center gap-2">

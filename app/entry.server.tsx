@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { PassThrough } from "node:stream";
 import { createReadableStreamFromReadable } from "@react-router/node";
 import { ServerRouter } from "react-router";

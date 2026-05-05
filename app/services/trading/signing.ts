@@ -77,7 +77,7 @@ export interface OrderPayload {
     makerAmount: string;
     takerAmount: string;
     side: 'BUY' | 'SELL'; // CLOB REST expects string; EIP-712 uses 0/1 internally
-    signatureType: number; // 0 = EOA, 1 = POLY_PROXY, 2 = GNOSIS_SAFE, 3 = POLY_1271
+    signatureType: number; // 0 = EOA, 2 = POLY_GNOSIS_SAFE (hosted wallet)
     timestamp: string; // ms epoch — v2 only
     expiration: string; // unix seconds, "0" = no expiration
     metadata: string; // bytes32 hex, default zero
