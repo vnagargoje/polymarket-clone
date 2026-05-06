@@ -27,10 +27,10 @@ function PositionSkeleton() {
     );
 }
 
-function PositionsList({ positions, side, isLoading }: { positions: PositionRow[]; side: 'yes' | 'no'; isLoading?: boolean }) {
+function PositionsList({ positions, side, isLoading, outcomeLabels = { YES: 'YES', NO: 'NO' } }: { positions: PositionRow[]; side: 'yes' | 'no'; isLoading?: boolean, outcomeLabels?: { YES: string, NO: string } }) {
     const isYes = side === 'yes';
     const accent = isYes ? '#22C55E' : '#EF4444';
-    const label = isYes ? 'YES POSITIONS' : 'NO POSITIONS';
+    const label = isYes ? `${outcomeLabels['YES']} POSITIONS` : `${outcomeLabels['NO']} POSITIONS`;
     const avatarBg = isYes ? 'bg-[#22C55E]/10' : 'bg-[#EF4444]/10';
     const avatarText = isYes ? 'text-[#22C55E]' : 'text-[#EF4444]';
     const avatarBorder = isYes ? 'border-[#22C55E]/20' : 'border-[#EF4444]/20';
@@ -92,9 +92,10 @@ function PositionsList({ positions, side, isLoading }: { positions: PositionRow[
     );
 }
 
-export function MarketPositions({ positionsData, isLoading }: {
+export function MarketPositions({ positionsData, isLoading, outcomeLabels }: {
     positionsData?: { yes: any[]; no: any[] };
     isLoading?: boolean;
+    outcomeLabels?: { YES: string, NO: string };
 }) {
     const { yes, no } = useMemo(() => ({
         yes: positionsData?.yes ?? [],
@@ -103,8 +104,8 @@ export function MarketPositions({ positionsData, isLoading }: {
 
     return (
         <div className="flex flex-col md:flex-row gap-4">
-            <PositionsList positions={yes} side="yes" isLoading={isLoading} />
-            <PositionsList positions={no} side="no" isLoading={isLoading} />
+            <PositionsList positions={yes} side="yes" isLoading={isLoading} outcomeLabels={outcomeLabels} />
+            <PositionsList positions={no} side="no" isLoading={isLoading} outcomeLabels={outcomeLabels} />
         </div>
     );
 }

@@ -31,7 +31,7 @@ export function Navbar() {
                 <Link to="/" className="flex items-center gap-2 group">
                     <div className="relative flex items-center justify-center w-10 h-10 rounded-xl overflow-hidden shadow-lg shadow-surge-purple/10 transition-transform group-hover:scale-105 border border-white/5">
                         <img
-                            src="/blindspotlight.png"
+                            src="/logo.png"
                             alt="Blindspot Logo"
                             className="w-full h-full object-cover rounded-xl"
                         />

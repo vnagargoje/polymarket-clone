@@ -18,11 +18,12 @@ interface CommentSectionProps {
     activeNoTokenId?: string;
     activeOutcome?: any;
     traderCount?: number;
+    outcomeLabels?: { YES: string, NO: string };
 }
 
 type Tab = 'comments' | 'holders' | 'positions' | 'activity';
 
-export function CommentSection({ marketId, eventId, commentCount, liquidity, clobTokenIds, conditionId, activeClobTokenId, activeNoTokenId, activeOutcome, traderCount }: CommentSectionProps) {
+export function CommentSection({ marketId, eventId, commentCount, liquidity, clobTokenIds, conditionId, activeClobTokenId, activeNoTokenId, activeOutcome, traderCount, outcomeLabels }: CommentSectionProps) {
     const [activeTab, setActiveTab] = useState<Tab>('comments');
 
     const { data: comments, isLoading: isCommentsLoading } = useCommentsQuery({
@@ -102,13 +103,13 @@ export function CommentSection({ marketId, eventId, commentCount, liquidity, clo
                     <MarketComments comments={comments} isLoading={isCommentsLoading} />
                 )}
                 {activeTab === 'holders' && (
-                    <MarketHolders holdersData={holdersData} isLoading={isHoldersLoading} />
+                    <MarketHolders holdersData={holdersData} isLoading={isHoldersLoading} outcomeLabels={outcomeLabels} />
                 )}
                 {activeTab === 'positions' && (
-                    <MarketPositions positionsData={positionsData} isLoading={isPositionsLoading} />
+                    <MarketPositions positionsData={positionsData} isLoading={isPositionsLoading} outcomeLabels={outcomeLabels} />
                 )}
                 {activeTab === 'activity' && (
-                    <MarketActivity eventId={eventId} />
+                    <MarketActivity eventId={eventId} conditionId={conditionId} outcomeLabels={outcomeLabels} />
                 )}
             </div>
         </div>

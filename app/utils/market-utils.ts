@@ -86,3 +86,42 @@ export function getMarketDisplayTitle(market?: Market): DisplayTitle {
 
     return { main: market.title, sub: '' };
 }
+/**
+ * Returns the display labels for a market's outcomes (e.g. YES/NO or UP/DOWN).
+ */
+export function getMarketOutcomeLabels(market?: Market): { YES: string, NO: string } {
+    if (!market) return { YES: 'YES', NO: 'NO' };
+
+    const isDirectional = isRecurringMarket(market) ||
+        (market.outcomes?.length === 2 &&
+            market.outcomes.some(o => o.name.toLowerCase() === 'up') &&
+            market.outcomes.some(o => o.name.toLowerCase() === 'down'));
+
+    if (isDirectional) {
+        return { YES: 'UP', NO: 'DOWN' };
+    }
+
+    return { YES: 'YES', NO: 'NO' };
+}
+
+/**
+ * Returns the display label for a specific outcome given a market title.
+ * Used when a full market object is not available (e.g. portfolio tables).
+ */
+export function getOutcomeDisplayLabel(title: string, outcome: string): string {
+    if (!title || !outcome) return outcome;
+
+    const lowTitle = title.toLowerCase();
+    const isDirectional = /up\s+or\s+down/i.test(lowTitle) ||
+        /(\d+\s*min|1\s*day|hourly|\d+\s*hour)/i.test(lowTitle) ||
+        /\d{1,2}:\d{2}(?:AM|PM)-\d{1,2}:\d{2}(?:AM|PM)/i.test(lowTitle) ||
+        /\d{1,2}(?:AM|PM)\s*ET/i.test(lowTitle);
+
+    if (!isDirectional) return outcome;
+
+    const lowOutcome = outcome.toLowerCase();
+    if (lowOutcome === 'yes') return 'UP';
+    if (lowOutcome === 'no') return 'DOWN';
+    return outcome;
+}
+

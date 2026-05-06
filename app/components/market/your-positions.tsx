@@ -18,6 +18,7 @@ interface YourPositionsProps {
     noPrice: number;
     isConnected?: boolean;
     onSell?: (side: 'YES' | 'NO') => void;
+    outcomeLabels?: { YES: string, NO: string };
 }
 
 function PnlBadge({ value, pct }: { value: number; pct: number }) {
@@ -77,6 +78,7 @@ export function YourPositions({
     yesPrice,
     noPrice,
     onSell,
+    outcomeLabels = { YES: 'YES', NO: 'NO' },
 }: YourPositionsProps) {
     const mergedPositions = useMemo((): PositionRow[] => {
         const apiPos: PositionRow[] = (positions || [])
@@ -191,7 +193,7 @@ export function YourPositions({
                                                         ? "bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/20"
                                                         : "bg-[#EF4444]/10 text-[#EF4444] border-[#EF4444]/20"
                                                 )}>
-                                                    {pos.outcome}
+                                                    {outcomeLabels[pos.outcome as 'YES' | 'NO'] || pos.outcome}
                                                 </span>
                                                 <span className="text-[11px] font-medium text-[#71717A]">Long</span>
                                             </div>
@@ -249,7 +251,7 @@ export function YourPositions({
                                     : "bg-[#EF4444]/10 text-[#EF4444] border-[#EF4444]/20 hover:bg-[#EF4444]/20"
                             )}
                         >
-                            Sell {p.outcome}
+                            Sell {outcomeLabels[p.outcome as 'YES' | 'NO'] || p.outcome}
                         </button>
                     ))}
                 </div>
