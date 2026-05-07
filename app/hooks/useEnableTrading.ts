@@ -109,6 +109,17 @@ export function useEnableTrading() {
     const checkProxyAddress = useCallback(async () => {
         if (!address) return null;
 
+        // If we already have a confirmed proxy for this exact owner address,
+        // return it immediately without hitting the API. This prevents the
+        // Trading Wallet from being wiped on every page load / market switch.
+        const currentState = useStore.getState().trading;
+        if (
+            currentState.proxyAddress &&
+            currentState.ownerAddress?.toLowerCase() === address.toLowerCase()
+        ) {
+            return currentState.proxyAddress as Address;
+        }
+
         try {
             const resp = await axios.get('/api/trading-wallet', {
                 params: { address },
@@ -124,24 +135,35 @@ export function useEnableTrading() {
                 setTradingState('isProxyDeployed', true);
                 return proxy as Address;
             }
-        } catch {
-            // Fall through to hosted-wallet-required path.
-        }
 
-        // Native migration requires hosted wallet linkage from polymarket.com.
-        setTradingState('ownerAddress', address);
-        setTradingState('depositWalletAddress', null);
-        setTradingState('proxyAddress', null);
-        setTradingState('signatureType', 2);
-        setTradingState('isWalletReady', false);
-        setTradingState('isProxyDeployed', false);
-        return null;
+            // API succeeded but returned no proxy — only clear if we don't
+            // already have one persisted (trust the stored value over a blank response).
+            if (!currentState.proxyAddress) {
+                setTradingState('ownerAddress', address);
+                setTradingState('depositWalletAddress', null);
+                setTradingState('proxyAddress', null);
+                setTradingState('signatureType', 2);
+                setTradingState('isWalletReady', false);
+                setTradingState('isProxyDeployed', false);
+            }
+            return currentState.proxyAddress as Address | null;
+        } catch {
+            // API call failed (network, CLOB downtime, etc.)
+            // Preserve the existing proxy — do NOT wipe it just because the
+            // API was temporarily unreachable.
+            if (currentState.proxyAddress) {
+                return currentState.proxyAddress as Address;
+            }
+            // No existing proxy and API failed — nothing we can do.
+            return null;
+        }
     }, [address, setTradingState]);
 
     useEffect(() => {
         if (!address) return;
         checkProxyAddress();
     }, [address, checkProxyAddress]);
+
 
     const setProxyReady = useCallback((proxy: Address) => {
         setTradingState('ownerAddress', address as Address);
