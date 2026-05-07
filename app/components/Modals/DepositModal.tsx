@@ -7,7 +7,6 @@ import {
     Check,
     AlertTriangle,
     ExternalLink,
-    ArrowLeftRight,
     ArrowDownToLine,
     ArrowUpFromLine,
     Loader2,
@@ -220,12 +219,21 @@ function WalletCard({ label, address, isOpen, accent = 'eoa', onCopy, copiedKey,
 
 interface WrapToPusdSectionProps {
     eoaAddress: Address;
-    safeAddress: Address;
+    recipientAddress: Address;
+    recipientLabel: string;
+    title: string;
     isOpen: boolean;
     onSuccess: () => void;
 }
 
-function WrapToPusdSection({ eoaAddress, safeAddress, isOpen, onSuccess }: WrapToPusdSectionProps) {
+function WrapToPusdSection({
+    eoaAddress,
+    recipientAddress,
+    recipientLabel,
+    title,
+    isOpen,
+    onSuccess,
+}: WrapToPusdSectionProps) {
     const publicClient = usePublicClient({ chainId: polygon.id });
     const { writeContractAsync } = useWriteContract();
 
@@ -235,32 +243,45 @@ function WrapToPusdSection({ eoaAddress, safeAddress, isOpen, onSuccess }: WrapT
         chainId: polygon.id,
         query: { enabled: isOpen, refetchInterval: isOpen ? 8000 : false },
     });
+    const { data: usdc, refetch: refetchUsdc } = useBalance({
+        address: eoaAddress,
+        token: POLYGON_USDC_NATIVE,
+        chainId: polygon.id,
+        query: { enabled: isOpen, refetchInterval: isOpen ? 8000 : false },
+    });
     const { data: pusd, refetch: refetchPusd } = useBalance({
-        address: safeAddress,
+        address: recipientAddress,
         token: POLYGON_PUSD,
         chainId: polygon.id,
         query: { enabled: isOpen, refetchInterval: isOpen ? 8000 : false },
     });
 
     const [amount, setAmount] = useState<string>('');
+    const [sourceAsset, setSourceAsset] = useState<'usdce' | 'usdc'>('usdce');
     const [submitting, setSubmitting] = useState(false);
     const [statusLabel, setStatusLabel] = useState<string | null>(null);
 
     const usdceValue = parseFloat(usdce?.formatted || '0');
+    const usdcValue = parseFloat(usdc?.formatted || '0');
+    const sourceTokenLabel = sourceAsset === 'usdce' ? 'USDC.e' : 'USDC';
+    const sourceTokenAddress = sourceAsset === 'usdce' ? POLYGON_USDC_E : POLYGON_USDC_NATIVE;
+    const sourceTokenBalance = sourceAsset === 'usdce' ? usdceValue : usdcValue;
+    const sourceTokenFormatted = sourceAsset === 'usdce' ? usdce?.formatted : usdc?.formatted;
+
     const parsed = useMemo(() => {
         const n = parseFloat(amount);
         return Number.isFinite(n) && n > 0 ? n : 0;
     }, [amount]);
 
     const setMax = () => {
-        if (usdce?.formatted) setAmount(parseFloat(usdce.formatted).toFixed(2));
+        if (sourceTokenFormatted) setAmount(parseFloat(sourceTokenFormatted).toFixed(2));
     };
 
     const canWrap =
         !!publicClient &&
         !submitting &&
         parsed > 0 &&
-        parsed <= usdceValue;
+        parsed <= sourceTokenBalance;
 
     const handleWrap = async () => {
         if (!canWrap || !publicClient) return;
@@ -269,18 +290,18 @@ function WrapToPusdSection({ eoaAddress, safeAddress, isOpen, onSuccess }: WrapT
         try {
             const amountIn = parseUnits(parsed.toFixed(6), 6);
 
-            // 1. Ensure the CollateralOnramp has enough USDC.e allowance from the EOA.
+            // 1. Ensure the CollateralOnramp has enough allowance from the EOA.
             const currentAllowance = (await publicClient.readContract({
-                address: POLYGON_USDC_E,
+                address: sourceTokenAddress,
                 abi: ERC20_TRANSFER_ABI,
                 functionName: 'allowance',
                 args: [eoaAddress, POLYMARKET_COLLATERAL_ONRAMP],
             })) as bigint;
 
             if (currentAllowance < amountIn) {
-                setStatusLabel('Approving USDC.e…');
+                setStatusLabel(`Approving ${sourceTokenLabel}…`);
                 const approveHash = await writeContractAsync({
-                    address: POLYGON_USDC_E,
+                    address: sourceTokenAddress,
                     abi: ERC20_TRANSFER_ABI,
                     functionName: 'approve',
                     args: [POLYMARKET_COLLATERAL_ONRAMP, maxUint256],
@@ -292,13 +313,13 @@ function WrapToPusdSection({ eoaAddress, safeAddress, isOpen, onSuccess }: WrapT
                 await publicClient.waitForTransactionReceipt({ hash: approveHash });
             }
 
-            // 2. Wrap USDC.e → pUSD with the Safe as recipient (`_to`).
+            // 2. Wrap source token -> pUSD with the selected recipient (`_to`).
             setStatusLabel('Converting…');
             const wrapHash = await writeContractAsync({
                 address: POLYMARKET_COLLATERAL_ONRAMP,
                 abi: COLLATERAL_ONRAMP_ABI,
                 functionName: 'wrap',
-                args: [POLYGON_USDC_E, safeAddress, amountIn],
+                args: [sourceTokenAddress, recipientAddress, amountIn],
             });
             toast({
                 title: 'Conversion submitted',
@@ -308,10 +329,10 @@ function WrapToPusdSection({ eoaAddress, safeAddress, isOpen, onSuccess }: WrapT
 
             toast({
                 title: 'Conversion complete',
-                description: `$${parsed.toFixed(2)} pUSD delivered to your trading wallet.`,
+                description: `$${parsed.toFixed(2)} pUSD delivered to your ${recipientLabel}.`,
             });
             setAmount('');
-            await Promise.all([refetchUsdce(), refetchPusd()]);
+            await Promise.all([refetchUsdce(), refetchUsdc(), refetchPusd()]);
             onSuccess();
         } catch (err: any) {
             const msg = err?.shortMessage || err?.message || 'Conversion failed';
@@ -333,7 +354,7 @@ function WrapToPusdSection({ eoaAddress, safeAddress, isOpen, onSuccess }: WrapT
                     <Repeat className="w-3.5 h-3.5 text-[#C084FC]" />
                 </div>
                 <div className="text-[13px] font-bold text-white">
-                    Convert USDC.e → pUSD (Trading Wallet)
+                    {title}
                 </div>
                 <div className="ml-auto text-[10px] font-black uppercase tracking-wider text-[#C084FC] bg-[#9333EA]/15 border border-[#9333EA]/30 rounded px-1.5 py-0.5">
                     1:1 Onramp
@@ -341,10 +362,34 @@ function WrapToPusdSection({ eoaAddress, safeAddress, isOpen, onSuccess }: WrapT
             </div>
             <p className="text-[12px] text-gray-400 leading-relaxed">
                 Polymarket V2 settles in <span className="font-bold text-white">pUSD</span>, backed
-                1:1 by USDC. This calls Polymarket's official <span className="font-bold text-white">CollateralOnramp</span>{' '}
-                from your connected wallet — no slippage, no DEX. Output goes straight to your trading
-                Safe. You'll pay gas in MATIC.
+                1:1 by USDC. This uses Polymarket's official <span className="font-bold text-white">CollateralOnramp</span>{' '}
+                from your connected wallet — no slippage, no DEX. Output goes to your {recipientLabel}.
+                You'll pay gas in MATIC.
             </p>
+            <div className="flex items-center gap-2">
+                <button
+                    onClick={() => setSourceAsset('usdce')}
+                    disabled={submitting}
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${
+                        sourceAsset === 'usdce'
+                            ? 'bg-[#16A34A]/20 border-[#16A34A]/40 text-[#86EFAC]'
+                            : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+                    }`}
+                >
+                    USDC.e
+                </button>
+                <button
+                    onClick={() => setSourceAsset('usdc')}
+                    disabled={submitting}
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${
+                        sourceAsset === 'usdc'
+                            ? 'bg-[#0094FF]/20 border-[#0094FF]/40 text-[#7DD3FC]'
+                            : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+                    }`}
+                >
+                    USDC
+                </button>
+            </div>
             <div className="flex items-stretch gap-2">
                 <div className="flex-1 flex items-center gap-2 bg-[#0d0e12] border border-white/5 rounded-xl px-3">
                     <span className="text-[14px] font-bold text-gray-500">$</span>
@@ -384,7 +429,7 @@ function WrapToPusdSection({ eoaAddress, safeAddress, isOpen, onSuccess }: WrapT
             </div>
 
             <div className="text-[11px] text-gray-500 min-h-[16px]">
-                {parsed > 0 && parsed <= usdceValue && (
+                {parsed > 0 && parsed <= sourceTokenBalance && (
                     <span>
                         You'll receive{' '}
                         <span className="text-white font-bold">{parsed.toFixed(2)} pUSD</span>
@@ -393,54 +438,17 @@ function WrapToPusdSection({ eoaAddress, safeAddress, isOpen, onSuccess }: WrapT
                 )}
                 {parsed <= 0 && (
                     <span>
-                        Available: ${fmtUsd(usdce?.formatted)} USDC.e •
-                        Trading wallet pUSD: ${fmtUsd(pusd?.formatted)}
+                        Available: ${fmtUsd(sourceTokenFormatted)} {sourceTokenLabel} •
+                        {recipientLabel.charAt(0).toUpperCase() + recipientLabel.slice(1)} pUSD: ${fmtUsd(pusd?.formatted)}
                     </span>
                 )}
-                {parsed > usdceValue && (
+                {parsed > sourceTokenBalance && (
                     <span className="text-amber-300/90">
-                        Amount exceeds USDC.e balance (${fmtUsd(usdce?.formatted)}).
+                        Amount exceeds {sourceTokenLabel} balance (${fmtUsd(sourceTokenFormatted)}).
                     </span>
                 )}
             </div>
         </div>
-    );
-}
-
-// ─── Native-USDC swap CTA ───────────────────────────────────────────────────
-
-function NativeUsdcSwapCta({ address, isOpen }: { address: Address; isOpen: boolean }) {
-    const { data } = useBalance({
-        address,
-        token: POLYGON_USDC_NATIVE,
-        chainId: polygon.id,
-        query: { enabled: isOpen, refetchInterval: isOpen ? 6000 : false },
-    });
-    const value = parseFloat(data?.formatted || '0');
-    if (value <= 0.01) return null;
-
-    return (
-        <a
-            href={`https://quickswap.exchange/#/swap?inputCurrency=${POLYGON_USDC_NATIVE}&outputCurrency=${POLYGON_USDC_E}`}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0094FF]/10 hover:bg-[#0094FF]/15 border border-[#0094FF]/30 transition-colors"
-        >
-            <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-[#0094FF]/20 flex items-center justify-center shrink-0">
-                    <ArrowLeftRight className="w-4 h-4 text-[#0094FF]" />
-                </div>
-                <div>
-                    <div className="text-[13px] font-bold text-white leading-tight">
-                        Swap USDC → USDC.e on QuickSwap
-                    </div>
-                    <div className="text-[11px] text-gray-400 mt-0.5 leading-tight">
-                        Connected wallet has ${fmtUsd(data?.formatted)} native USDC.
-                    </div>
-                </div>
-            </div>
-            <ExternalLink className="w-4 h-4 text-[#0094FF] shrink-0" />
-        </a>
     );
 }
 
@@ -451,7 +459,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const { walletAddress: tradingAddress, isProxyWallet } = useTradingWallet();
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-    // Transfer state
+    // Transfer state (connected wallet -> trading wallet)
     const [transferAmount, setTransferAmount] = useState<string>('');
     const [isTransferring, setIsTransferring] = useState(false);
     const { writeContractAsync } = useWriteContract();
@@ -462,10 +470,18 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const [isWithdrawing, setIsWithdrawing] = useState(false);
     const [withdrawToken, setWithdrawToken] = useState<'usdc' | 'pusd'>('pusd');
 
-    // EOA's USDC.e balance — what's available to transfer into the Safe
+    // EOA's USDC.e balance — source for optional USDC.e -> pUSD conversion
     const { data: eoaUsdc, refetch: refetchEoaUsdc } = useBalance({
         address: eoaAddress,
         token: POLYGON_USDC_E,
+        chainId: polygon.id,
+        query: { enabled: isOpen && !!eoaAddress, refetchInterval: isOpen ? 6000 : false },
+    });
+
+    // EOA's pUSD balance — transferable directly into the trading wallet.
+    const { data: eoaPusd, refetch: refetchEoaPusd } = useBalance({
+        address: eoaAddress,
+        token: POLYGON_PUSD,
         chainId: polygon.id,
         query: { enabled: isOpen && !!eoaAddress, refetchInterval: isOpen ? 6000 : false },
     });
@@ -486,16 +502,8 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
         query: { enabled: isOpen && !!tradingAddress && isProxyWallet, refetchInterval: isOpen ? 6000 : false },
     });
 
-    // EOA pUSD balance for post-withdraw refresh.
-    const { refetch: refetchEoaPusd } = useBalance({
-        address: eoaAddress,
-        token: POLYGON_PUSD,
-        chainId: polygon.id,
-        query: { enabled: isOpen && !!eoaAddress, refetchInterval: isOpen ? 6000 : false },
-    });
-
-    const eoaUsdcValue = parseFloat(eoaUsdc?.formatted || '0');
-    const hasUsdcToTransfer = eoaUsdcValue > 0.01;
+    const eoaPusdValue = parseFloat(eoaPusd?.formatted || '0');
+    const hasPusdToTransfer = eoaPusdValue > 0.01;
     const showTransferRow =
         isProxyWallet &&
         !!eoaAddress &&
@@ -513,8 +521,8 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     };
 
     const setMax = () => {
-        if (eoaUsdc?.formatted) {
-            setTransferAmount(parseFloat(eoaUsdc.formatted).toFixed(2));
+        if (eoaPusd?.formatted) {
+            setTransferAmount(parseFloat(eoaPusd.formatted).toFixed(2));
         }
     };
 
@@ -526,7 +534,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const canTransfer =
         showTransferRow &&
         parsedAmount > 0 &&
-        parsedAmount <= eoaUsdcValue &&
+        parsedAmount <= eoaPusdValue &&
         !isTransferring;
 
     const handleTransfer = async () => {
@@ -535,7 +543,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
         try {
             const amountRaw = parseUnits(parsedAmount.toFixed(6), 6);
             const hash = await writeContractAsync({
-                address: POLYGON_USDC_E,
+                address: POLYGON_PUSD,
                 abi: ERC20_TRANSFER_ABI,
                 functionName: 'transfer',
                 args: [tradingAddress, amountRaw],
@@ -549,10 +557,10 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
             }
             toast({
                 title: 'Deposit complete',
-                description: `$${parsedAmount.toFixed(2)} USDC.e is now in your trading wallet.`,
+                description: `$${parsedAmount.toFixed(2)} pUSD is now in your trading wallet.`,
             });
             setTransferAmount('');
-            await refetchEoaUsdc();
+            await Promise.all([refetchEoaPusd(), refetchSafePusd()]);
         } catch (err: any) {
             const msg = err?.shortMessage || err?.message || 'Transfer failed';
             toast({
@@ -644,7 +652,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                         />
                     )}
 
-                    {/* Transfer-to-Safe row */}
+                    {/* Transfer pUSD to trading wallet row */}
                     {showTransferRow && (
                         <div className="bg-[#0094FF]/8 border border-[#0094FF]/25 rounded-2xl p-4 space-y-3">
                             <div className="flex items-center gap-2">
@@ -652,11 +660,11 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                     <ArrowDownToLine className="w-3.5 h-3.5 text-[#0094FF]" />
                                 </div>
                                 <div className="text-[13px] font-bold text-white">
-                                    Move USDC.e to Trading Wallet
+                                    Move pUSD to Trading Wallet
                                 </div>
                             </div>
                             <p className="text-[12px] text-gray-400 leading-relaxed">
-                                Transfer USDC.e from your connected wallet to your trading Safe. You'll need a small amount of MATIC in your connected wallet to pay gas for this one-time transfer.
+                                Transfer pUSD from your connected wallet to your trading Safe. You'll need a small amount of MATIC in your connected wallet to pay gas.
                             </p>
                             <div className="flex items-stretch gap-2">
                                 <div className="flex-1 flex items-center gap-2 bg-[#0d0e12] border border-white/5 rounded-xl px-3">
@@ -674,7 +682,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                     />
                                     <button
                                         onClick={setMax}
-                                        disabled={!hasUsdcToTransfer || isTransferring}
+                                        disabled={!hasPusdToTransfer || isTransferring}
                                         className="text-[11px] font-black uppercase tracking-wider text-[#0094FF] hover:text-[#33a8ff] disabled:opacity-40 disabled:cursor-not-allowed"
                                     >
                                         Max
@@ -696,7 +704,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                 </button>
                             </div>
                             <div className="text-[11px] text-gray-500">
-                                Available in connected wallet: ${fmtUsd(eoaUsdc?.formatted)} USDC.e
+                                Available in connected wallet: ${fmtUsd(eoaPusd?.formatted)} pUSD
                             </div>
                         </div>
                     )}
@@ -785,20 +793,36 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                         </div>
                     )}
 
-                    {/* Native-USDC swap CTA — checks the EOA, since that's where users typically land */}
-                    {eoaAddress && (
-                        <NativeUsdcSwapCta address={eoaAddress} isOpen={isOpen} />
-                    )}
-
                     {/* USDC.e → pUSD (V2 collateral) — Polymarket CollateralOnramp 1:1 wrap */}
                     {showTransferRow && eoaAddress && tradingAddress && (
                         <WrapToPusdSection
                             eoaAddress={eoaAddress as Address}
-                            safeAddress={tradingAddress}
+                            recipientAddress={tradingAddress}
+                            recipientLabel="trading wallet"
+                            title="Convert USDC.e/USDC → pUSD (Trading Wallet)"
                             isOpen={isOpen}
                             onSuccess={() => {
                                 refetchEoaUsdc();
                                 refetchSafeUsdc();
+                                refetchSafePusd();
+                                refetchEoaPusd();
+                            }}
+                        />
+                    )}
+
+                    {/* USDC.e/USDC → pUSD (Connected wallet) — Polymarket CollateralOnramp 1:1 wrap */}
+                    {eoaAddress && (
+                        <WrapToPusdSection
+                            eoaAddress={eoaAddress as Address}
+                            recipientAddress={eoaAddress as Address}
+                            recipientLabel="connected wallet"
+                            title="Convert USDC.e/USDC → pUSD (Connected Wallet)"
+                            isOpen={isOpen}
+                            onSuccess={() => {
+                                refetchEoaUsdc();
+                                refetchEoaPusd();
+                                refetchSafeUsdc();
+                                refetchSafePusd();
                             }}
                         />
                     )}
@@ -807,7 +831,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                     <div className="flex items-start gap-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
                         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                         <div className="text-[12px] text-amber-200/90 leading-relaxed">
-                            Polymarket trades settle in <span className="font-bold">USDC.e</span> (bridged) on Polygon. Only send USDC.e on Polygon to these addresses, or deposit native USDC and swap first.
+                            Polymarket V2 trades settle in <span className="font-bold">pUSD</span> on Polygon. You can move pUSD directly, or convert USDC.e/USDC to pUSD with Polymarket's official collateral onramp above.
                         </div>
                     </div>
 

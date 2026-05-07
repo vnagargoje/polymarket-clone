@@ -119,7 +119,7 @@ export function WalletPill() {
                             </span>
                         </div>
 
-                        {/* Deposit Button — opens our DepositModal (address, QR-less copy, USDC.e + MATIC balances) */}
+                        {/* Deposit Button — opens our DepositModal (wallet balances, pUSD transfer, USDC.e -> pUSD conversion) */}
                         <button
                             onClick={(e) => {
                                 e.stopPropagation();
