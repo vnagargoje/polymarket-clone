@@ -13,7 +13,7 @@ import { useAccount, useBalance } from 'wagmi';
 import { polygon } from 'wagmi/chains';
 import { useStore } from '~/stores/useStore';
 
-// pUSD — Polymarket V2 collateral on Polygon
+// pUSD on Polygon — Polymarket V2 collateral token
 const POLYGON_PUSD = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB' as const;
 
 export function useWalletSync() {
@@ -21,12 +21,20 @@ export function useWalletSync() {
     const { setWalletAddress, setTradingState, resetTradingState } = useStore();
     const wasConnectedRef = useRef(false);
 
-    // Fetch on-chain pUSD balance (Polygon mainnet)
-    const { data: usdcBalance } = useBalance({
-        address,
+    // Determine the effective wallet: use the Trading Wallet (Safe/proxy) when
+    // configured, otherwise fall back to the connected EOA.
+    const trading = useStore((s) => s.trading);
+    const effectiveAddress =
+        trading.signatureType === 2 && trading.proxyAddress
+            ? (trading.proxyAddress as `0x${string}`)
+            : address;
+
+    // Fetch on-chain pUSD balance from the EFFECTIVE wallet (proxy when available)
+    const { data: pusdBalance } = useBalance({
+        address: effectiveAddress,
         token: POLYGON_PUSD,
         chainId: polygon.id,
-        query: { refetchInterval: 5_000 },
+        query: { enabled: !!effectiveAddress, refetchInterval: 10_000 },
     });
 
     // Sync wallet address into store
@@ -50,6 +58,9 @@ export function useWalletSync() {
 
         if (!isConnected || !address) {
             if (wasConnectedRef.current) {
+                // Only reset on a genuine user-initiated disconnect, not page refresh.
+                // Trading wallet config is preserved in localStorage; the wagmi
+                // reconnect will restore isConnected momentarily.
                 resetTradingState();
             }
             wasConnectedRef.current = false;
@@ -60,13 +71,16 @@ export function useWalletSync() {
 
         const tradingOwner = useStore.getState().trading.ownerAddress;
         if (tradingOwner && tradingOwner.toLowerCase() !== address.toLowerCase()) {
+            // Different EOA connected — clear everything so stale proxy/keys
+            // are not used for another user's account.
             resetTradingState();
         }
     }, [address, isConnected, status, resetTradingState]);
 
-    // Sync USDC balance (as a plain dollar number) into store
+    // Sync the pUSD balance of the effective wallet into the store so
+    // every component reading trading.balance sees the Trading Wallet amount.
     useEffect(() => {
-        const dollars = usdcBalance ? parseFloat(usdcBalance.formatted) : 0;
-        setTradingState('balance', dollars);
-    }, [usdcBalance, setTradingState]);
+        const dollars = pusdBalance ? parseFloat(pusdBalance.formatted) : 0;
+        setTradingState('balance', Number.isFinite(dollars) ? dollars : 0);
+    }, [pusdBalance, setTradingState]);
 }

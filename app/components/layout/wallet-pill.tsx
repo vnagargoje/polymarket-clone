@@ -1,30 +1,20 @@
 'use client';
 
 import { ConnectButton } from '@rainbow-me/rainbowkit';
-import { useBalance } from 'wagmi';
 import { Button } from '~/components/ui/button';
 import { Activity } from 'lucide-react';
 import { useState, useEffect } from 'react';
-import { polygon } from 'wagmi/chains';
 import { DepositModal } from '~/components/Modals/DepositModal';
 import { useTradingWallet } from '~/hooks/use-trading-wallet';
 import { useStore } from '~/stores/useStore';
-
-// pUSD on Polygon — Polymarket V2 collateral. V2 abandoned USDC.e; balance/
-// approval checks on the CLOB now read this token. See repo memory Phase 6.
-const POLYGON_PUSD = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB' as const;
 
 export function WalletPill() {
     const [mounted, setMounted] = useState(false);
     const [isDepositOpen, setIsDepositOpen] = useState(false);
     const { walletAddress } = useTradingWallet();
-    const { setTradingState } = useStore();
-
-    const { data: pusd } = useBalance({
-        address: walletAddress,
-        token: POLYGON_PUSD,
-        chainId: polygon.id,
-    });
+    // Read balance from store — kept fresh by useWalletSync which fetches from
+    // the effective wallet (Trading Wallet proxy when configured, EOA otherwise).
+    const { trading } = useStore();
 
     // Surge Balance = total Polymarket portfolio value (positions at current price)
     // for the effective funder wallet, via data-api /value.
@@ -52,20 +42,9 @@ export function WalletPill() {
         setMounted(true);
     }, []);
 
-    useEffect(() => {
-        const onOpenDeposit = () => setIsDepositOpen(true);
-        window.addEventListener('open-deposit-modal', onOpenDeposit);
-        return () => window.removeEventListener('open-deposit-modal', onOpenDeposit);
-    }, []);
-
-    useEffect(() => {
-        const balance = Number(pusd?.formatted || '0');
-        setTradingState('balance', Number.isFinite(balance) ? balance : 0);
-    }, [setTradingState, pusd?.formatted]);
-
     if (!mounted) return <div className="h-10 w-48 bg-muted/20 animate-pulse rounded-full" />;
 
-    const tradeableBalance = parseFloat(pusd?.formatted || '0');
+    const tradeableBalance = trading.balance || 0;
     const formattedBalance = tradeableBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const formattedSurge = (surgeBalance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
