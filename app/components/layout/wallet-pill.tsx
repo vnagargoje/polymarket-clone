@@ -53,6 +53,12 @@ export function WalletPill() {
     }, []);
 
     useEffect(() => {
+        const onOpenDeposit = () => setIsDepositOpen(true);
+        window.addEventListener('open-deposit-modal', onOpenDeposit);
+        return () => window.removeEventListener('open-deposit-modal', onOpenDeposit);
+    }, []);
+
+    useEffect(() => {
         const balance = Number(pusd?.formatted || '0');
         setTradingState('balance', Number.isFinite(balance) ? balance : 0);
     }, [setTradingState, pusd?.formatted]);

@@ -35,39 +35,89 @@ function toFriendlyError(input: unknown): string {
 
 export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps) {
     const { trading } = useStore();
-    const { deployProxy, deriveApiKeys, approveTokens, isLoading } = useEnableTrading();
+    const { bridgeRegisterWallet, deriveApiKeys, approveTokens, resolveAccountState, isLoading, triggerReResolution } = useEnableTrading();
     const [currentStep, setCurrentStep] = useState(1);
     const [error, setError] = useState<string | null>(null);
+    const [provisioningTimeElapsed, setProvisioningTimeElapsed] = useState(0);
 
+    const nextAction = trading.nextRequiredAction;
+    const isWaitingForProxy = nextAction === 'wait_proxy' || trading.onboardingStatus === 'waiting_for_proxy';
+
+    // Track and clear provisioning time
+    useEffect(() => {
+        if (!isWaitingForProxy) {
+            setProvisioningTimeElapsed(0);
+            return;
+        }
+
+        const interval = setInterval(() => {
+            setProvisioningTimeElapsed((prev) => prev + 1);
+        }, 1000);
+
+        return () => clearInterval(interval);
+    }, [isWaitingForProxy]);
+
+    // Re-resolve state only when the modal is opened — NOT on every nextAction
+    // change (that creates a loop: resolveAccountState briefly sets check_status
+    // which re-triggers this effect, which calls resolveAccountState again).
     useEffect(() => {
         if (!isOpen) return;
-
-        // Always derive the active step from the latest store flags so the
-        // modal can move backwards when a stale approval flag gets cleared.
-        const nextStep = !trading.isProxyDeployed
-            ? 1
-            : !trading.isApiEnabled
-                ? 2
-                : !trading.isTokensApproved
-                    ? 3
-                    : 4;
-
-        setCurrentStep(nextStep);
+        resolveAccountState().catch(() => {});
         setError(null);
-    }, [
-        isOpen,
-        trading.isProxyDeployed,
-        trading.isApiEnabled,
-        trading.isTokensApproved,
-    ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen]);
+
+    // Keep currentStep in sync with nextAction (read-only, no side effects).
+    useEffect(() => {
+        const nextStep =
+            nextAction === 'register_wallet' || nextAction === 'wait_proxy' ? 1
+            : nextAction === 'deposit_funds' ? 2
+            : nextAction === 'enable_api' ? 3
+            : nextAction === 'approve_tokens' ? 4
+            : 5;
+        setCurrentStep(nextStep);
+    }, [nextAction]);
+
+    // Auto-advance when backend/indexers are catching up.
+    useEffect(() => {
+        if (!isOpen) return;
+        if (nextAction !== 'check_status') return;
+        if (isLoading) return;
+
+        const timer = setTimeout(() => {
+            triggerReResolution().catch(() => {
+                // Resolver stores error state when needed.
+            });
+        }, 1500);
+
+        return () => clearTimeout(timer);
+    }, [isOpen, nextAction, isLoading, triggerReResolution]);
 
     const handleStep = async () => {
         setError(null);
         try {
-            if (currentStep === 1) await deployProxy();
-            if (currentStep === 2) await deriveApiKeys();
-            if (currentStep === 3) await approveTokens();
-            if (currentStep === 4) onClose();
+            if (nextAction === 'register_wallet' || nextAction === 'wait_proxy') {
+                await bridgeRegisterWallet();
+                return;
+            }
+            if (nextAction === 'deposit_funds') {
+                window.dispatchEvent(new CustomEvent('open-deposit-modal'));
+                onClose();
+                return;
+            }
+            if (nextAction === 'enable_api') {
+                await deriveApiKeys();
+                return;
+            }
+            if (nextAction === 'approve_tokens') {
+                await approveTokens();
+                return;
+            }
+            if (nextAction === 'check_status') {
+                await triggerReResolution();
+                return;
+            }
+            onClose();
         } catch (err: any) {
             setError(toFriendlyError(err));
         }
@@ -76,24 +126,46 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
     const steps = [
         {
             id: 1,
-            title: 'Confirm Trading Wallet',
-            description: trading.isProxyDeployed
-                ? 'Polymarket trading wallet detected and linked.'
-                : 'Check for an existing trading wallet. If missing, create one here in-app.',
+            title: 'Deploy Trading Wallet',
+            description: (() => {
+                if (trading.isProxyDeployed && trading.signatureType === 3) {
+                    return `Your deposit wallet is deployed and ready. Wallet: ${trading.proxyAddress ? `${trading.proxyAddress.slice(0, 6)}...${trading.proxyAddress.slice(-4)}` : ''}`;
+                }
+                if (trading.isProxyDeployed && trading.signatureType === 2) {
+                    return 'Your Polymarket hosted wallet is registered and ready.';
+                }
+                if (isWaitingForProxy) {
+                    return `Deploying deposit wallet (${provisioningTimeElapsed}s)... No signature required — the relayer deploys it for you.`;
+                }
+                return 'Deploy your deposit wallet via the Polymarket relayer. No signature or gas required from your wallet.';
+            })(),
             icon: Wallet,
             isDone: trading.isProxyDeployed,
         },
         {
             id: 2,
+            title: 'Deposit pUSD',
+            description: ['needs_api_key', 'needs_approvals', 'ready'].includes(trading.onboardingStatus)
+                ? 'Trading wallet has funded collateral balance.'
+                : 'Send pUSD to your trading wallet, or convert USDC.e via the deposit screen.',
+            icon: Landmark,
+            // Only mark done when resolveAccountState has confirmed the proxy has pUSD
+            // (not from EOA USDC balance which is a different token at a different address).
+            isDone: ['needs_api_key', 'needs_approvals', 'ready'].includes(trading.onboardingStatus),
+        },
+        {
+            id: 3,
             title: 'Enable Trading',
-            description: 'Sign a message to fetch or generate your CLOB API keys.',
+            description: 'Sign a message to generate your CLOB API keys (on-chain credentials for trading).',
             icon: Key,
             isDone: trading.isApiEnabled,
         },
         {
-            id: 3,
-            title: 'Approve Tokens',
-            description: 'Approvals are validated for your hosted trading wallet.',
+            id: 4,
+            title: 'Approve Tokens (pUSD)',
+            description: trading.signatureType === 3
+                ? 'Grant your deposit wallet permission to spend pUSD and outcome tokens. Sign one batch — no gas.'
+                : 'Grant your trading wallet permission to use pUSD and outcome tokens.',
             icon: Landmark,
             isDone: trading.isTokensApproved,
         },
@@ -173,29 +245,40 @@ export function EnableTradingModal({ isOpen, onClose }: EnableTradingModalProps)
                     </div>
                 )}
 
-                <div className="px-8 pb-10 pt-2">
+                <div className="px-8 pb-10 pt-2 space-y-3">
+                    {nextAction === 'deposit_funds' && (
+                        <button
+                            onClick={async () => { setError(null); await triggerReResolution(); }}
+                            disabled={isLoading}
+                            className="w-full text-[13px] text-gray-400 hover:text-white transition-colors py-1 disabled:opacity-40"
+                        >
+                            Already deposited? Re-check balance →
+                        </button>
+                    )}
                     <Button
                         onClick={handleStep}
                         disabled={isLoading}
-                        className={`w-full h-[56px] rounded-[14px] text-[17px] font-bold transition-all duration-300 flex items-center justify-center gap-3 ${currentStep === 4
+                        className={`w-full h-[56px] rounded-[14px] text-[17px] font-bold transition-all duration-300 flex items-center justify-center gap-3 ${currentStep === 5
                             ? 'bg-[#3ceb6c] hover:bg-[#34d160] text-[#1a1b20]'
                             : 'bg-[#0094FF] hover:bg-[#0080EA] text-white shadow-[0_4px_20px_rgba(0,148,255,0.3)]'
                             }`}
                     >
                         {isLoading ? (
                             <Loader2 className="w-5 h-5 animate-spin" />
-                        ) : currentStep === 4 ? (
+                        ) : currentStep === 5 ? (
                             <Check className="w-5 h-5 stroke-[3px]" />
                         ) : null}
 
                         <span className="relative top-[-1px]">
-                            {currentStep === 1 && (isLoading ? 'Checking…' : trading.isProxyDeployed ? 'Continue' : 'Check or Create Wallet')}
-                            {currentStep === 2 && (isLoading ? 'Signing…' : 'Sign')}
-                            {currentStep === 3 && (isLoading ? 'Approving…' : 'Approve Tokens')}
-                            {currentStep === 4 && 'Start Trading'}
+                            {(nextAction === 'register_wallet' || nextAction === 'wait_proxy') && (isLoading ? 'Registering…' : 'Register Wallet')}
+                            {nextAction === 'deposit_funds' && 'Open Deposit'}
+                            {nextAction === 'enable_api' && (isLoading ? 'Signing…' : 'Sign')}
+                            {nextAction === 'approve_tokens' && (isLoading ? 'Approving…' : 'Approve Tokens')}
+                            {nextAction === 'check_status' && (isLoading ? 'Checking…' : 'Check Again')}
+                            {(nextAction === 'none' || nextAction === 'connect_wallet') && 'Start Trading'}
                         </span>
 
-                        {!isLoading && currentStep < 4 && (
+                        {!isLoading && currentStep < 5 && (
                             <ArrowRight className="w-5 h-5 opacity-50" />
                         )}
                     </Button>
