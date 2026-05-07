@@ -61,6 +61,124 @@ export const ORDER_TYPES = {
     ],
 } as const;
 
+// ─── POLY_1271 (ERC-7739) Signing for Deposit Wallet ─────────────────────────
+//
+// Polymarket's deposit wallet flow uses a simplified ERC-7739 variant.
+// The signer signs a TypedDataSign struct under the CTF Exchange V2 domain.
+// The wallet domain fields go inside TypedDataSign (not as the outer domain).
+//
+// Signature wire format:
+//   innerSig (65 bytes) || appDomainSep (32 bytes) || contentsHash (32 bytes)
+//   || ORDER_TYPE_STRING (UTF-8 bytes) || len (2-byte big-endian uint16)
+//
+// Reference: @polymarket/clob-client-v2 src/order-utils/exchangeOrderBuilderV2.ts
+
+const _POLY1271_ORDER_TYPE_STRING =
+    'Order(uint256 salt,address maker,address signer,uint256 tokenId,uint256 makerAmount,uint256 takerAmount,uint8 side,uint8 signatureType,uint256 timestamp,bytes32 metadata,bytes32 builder)';
+
+const _POLY1271_ORDER_TYPE_HASH = keccak256(toHex(_POLY1271_ORDER_TYPE_STRING));
+
+// keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)")
+const _POLY1271_DOMAIN_TYPE_HASH = keccak256(
+    toHex('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)'),
+);
+const _CTF_NAME_HASH = keccak256(toHex('Polymarket CTF Exchange'));
+const _CTF_VERSION_HASH = keccak256(toHex('2'));
+
+/**
+ * EIP-712 types used for POLY_1271 order signing.
+ * The outer signing domain is the CTF Exchange V2 domain.
+ * The TypedDataSign message embeds the Order plus the deposit wallet domain fields.
+ */
+export const POLY1271_TYPED_DATA_SIGN_TYPES = {
+    TypedDataSign: [
+        { name: 'contents', type: 'Order' },
+        { name: 'name', type: 'string' },
+        { name: 'version', type: 'string' },
+        { name: 'chainId', type: 'uint256' },
+        { name: 'verifyingContract', type: 'address' },
+        { name: 'salt', type: 'bytes32' },
+    ],
+    Order: ORDER_TYPES.Order,
+} as const;
+
+/**
+ * Assemble the final POLY_1271 signature from the inner EIP-712 signature.
+ *
+ * Call `signTypedDataAsync` with POLY1271_TYPED_DATA_SIGN_TYPES and the
+ * CTF Exchange V2 domain first, then pass the result here.
+ */
+export function buildPoly1271Signature(
+    innerSig: `0x${string}`,
+    exchangeAddress: Address,
+    orderStruct: {
+        salt: bigint;
+        maker: Address;
+        signer: Address;
+        tokenId: bigint;
+        makerAmount: bigint;
+        takerAmount: bigint;
+        side: number;
+        signatureType: number;
+        timestamp: bigint;
+        metadata: `0x${string}`;
+        builder: `0x${string}`;
+    },
+): `0x${string}` {
+    // App domain separator = keccak256(abi.encode(domainTypeHash, nameHash, versionHash, chainId, exchange))
+    const appDomainSep = keccak256(
+        encodeAbiParameters(
+            [
+                { type: 'bytes32' },
+                { type: 'bytes32' },
+                { type: 'bytes32' },
+                { type: 'uint256' },
+                { type: 'address' },
+            ],
+            [_POLY1271_DOMAIN_TYPE_HASH, _CTF_NAME_HASH, _CTF_VERSION_HASH, 137n, exchangeAddress],
+        ),
+    );
+
+    // Contents hash = hashStruct(Order) = keccak256(abi.encode(ORDER_TYPE_HASH, ...fields))
+    const contentsHash = keccak256(
+        encodeAbiParameters(
+            [
+                { type: 'bytes32' },
+                { type: 'uint256' },
+                { type: 'address' },
+                { type: 'address' },
+                { type: 'uint256' },
+                { type: 'uint256' },
+                { type: 'uint256' },
+                { type: 'uint8' },
+                { type: 'uint8' },
+                { type: 'uint256' },
+                { type: 'bytes32' },
+                { type: 'bytes32' },
+            ],
+            [
+                _POLY1271_ORDER_TYPE_HASH,
+                orderStruct.salt,
+                orderStruct.maker,
+                orderStruct.signer,
+                orderStruct.tokenId,
+                orderStruct.makerAmount,
+                orderStruct.takerAmount,
+                orderStruct.side,
+                orderStruct.signatureType,
+                orderStruct.timestamp,
+                orderStruct.metadata,
+                orderStruct.builder,
+            ],
+        ),
+    );
+
+    const typeStringHex = toHex(_POLY1271_ORDER_TYPE_STRING).slice(2); // strip '0x'
+    const lenHex = _POLY1271_ORDER_TYPE_STRING.length.toString(16).padStart(4, '0');
+
+    return `0x${innerSig.slice(2)}${appDomainSep.slice(2)}${contentsHash.slice(2)}${typeStringHex}${lenHex}` as `0x${string}`;
+}
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 /**
@@ -77,7 +195,7 @@ export interface OrderPayload {
     makerAmount: string;
     takerAmount: string;
     side: 'BUY' | 'SELL'; // CLOB REST expects string; EIP-712 uses 0/1 internally
-    signatureType: number; // 0 = EOA, 2 = POLY_GNOSIS_SAFE (hosted wallet)
+    signatureType: number; // 0 = EOA, 2 = POLY_GNOSIS_SAFE, 3 = POLY_1271 (deposit wallet)
     timestamp: string; // ms epoch — v2 only
     expiration: string; // unix seconds, "0" = no expiration
     metadata: string; // bytes32 hex, default zero
