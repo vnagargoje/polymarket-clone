@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type {
+    TradingAccountClass,
+    TradingNextAction,
+    TradingOnboardingStatus,
+} from '~/types';
 
 export interface OptimisticPosition {
     marketId: string;
@@ -37,11 +42,10 @@ interface AppState {
         /**
          * Polymarket signature type for this account.
          *  0 = EOA (pure browser wallet, funder = EOA itself)
-         *  2 = POLY_GNOSIS_SAFE (Polymarket-provisioned Gnosis Safe is the
-         *      funder; EOA owner co-signs orders via standard EIP-712).
-         *      Documented as the most-common type for browser/embedded wallets.
+         *  2 = POLY_GNOSIS_SAFE (Polymarket-provisioned Gnosis Safe)
+         *  3 = POLY_1271 (deposit wallet, the new path for new API users)
          */
-        signatureType: 0 | 2;
+        signatureType: 0 | 2 | 3;
         apiKeys: {
             apiKey: string;
             secret: string;
@@ -50,6 +54,12 @@ interface AppState {
         isTermsAccepted: boolean;
         /** Live USDC balance in dollars — synced from chain via useWalletSync */
         balance: number;
+        onboardingStatus: TradingOnboardingStatus;
+        nextRequiredAction: TradingNextAction;
+        accountClass: TradingAccountClass;
+        lastError: string | null;
+        lastResolvedAt: number | null;
+        setupStatusMessage: string; // User-friendly message during proxy provisioning
     };
     optimisticPositions: OptimisticPosition[];
     applyOptimisticTrade: (trade: { marketId: string; outcome: string; shares: number; price: number; type: 'BUY' | 'SELL'; title?: string; conditionId?: string; endDate?: string; icon?: string; eventSlug?: string }) => void;
@@ -92,6 +102,12 @@ export const useStore = create<AppState>()(
                 apiKeys: null,
                 isTermsAccepted: false,
                 balance: 0,
+                onboardingStatus: 'disconnected',
+                nextRequiredAction: 'connect_wallet',
+                accountClass: 'unknown',
+                lastError: null,
+                lastResolvedAt: null,
+                setupStatusMessage: '',
             },
             optimisticPositions: [],
             applyOptimisticTrade: ({ marketId, outcome, shares, price, type, title, conditionId, endDate, icon, eventSlug }) =>
@@ -183,6 +199,12 @@ export const useStore = create<AppState>()(
                         apiKeys: null,
                         isTermsAccepted: false,
                         balance: 0,
+                        onboardingStatus: 'disconnected',
+                        nextRequiredAction: 'connect_wallet',
+                        accountClass: 'unknown',
+                        lastError: null,
+                        lastResolvedAt: null,
+                        setupStatusMessage: '',
                     },
                 }),
         }),
@@ -197,7 +219,9 @@ export const useStore = create<AppState>()(
             //     address has to be the address of the API KEY") because that
             //     path expects an ERC-7739 wrapped sig with signer=wallet
             //     contract, not the EOA-as-signer flow we actually use.
-            version: 4,
+            //   v4 -> v5 (2026-05-07): Added explicit frontend onboarding
+            //     state machine fields for status/action/account classification.
+            version: 5,
             migrate: (persistedState: any, fromVersion) => {
                 if (!persistedState || typeof persistedState !== 'object') return persistedState;
                 if (fromVersion < 2 && persistedState.trading) {
@@ -220,6 +244,12 @@ export const useStore = create<AppState>()(
                         // needed, but clear API keys so deriveApiKeys re-runs
                         // (cheap and avoids any stale-creds edge cases).
                         signatureType: 2,
+                        onboardingStatus: t.onboardingStatus ?? 'disconnected',
+                        nextRequiredAction: t.nextRequiredAction ?? 'connect_wallet',
+                        accountClass: t.accountClass ?? 'unknown',
+                        lastError: t.lastError ?? null,
+                        lastResolvedAt: t.lastResolvedAt ?? null,
+                        setupStatusMessage: t.setupStatusMessage ?? '', // Phase 3: Proxy provisioning status messages
                         ...(fromVersion < 4 ? { apiKeys: null, isApiEnabled: false } : {}),
                     };
                 }

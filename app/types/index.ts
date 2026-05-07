@@ -115,3 +115,32 @@ export interface Activity {
     size: number;
     price: number;
 }
+
+export type TradingOnboardingStatus =
+    | 'disconnected'
+    | 'checking'
+    | 'needs_registration'
+    | 'waiting_for_proxy'
+    | 'needs_deposit'
+    | 'needs_api_key'
+    | 'needs_approvals'
+    | 'ready'
+    | 'trading'
+    | 'withdrawing'
+    | 'error';
+
+export type TradingNextAction =
+    | 'connect_wallet'
+    | 'check_status'
+    | 'register_wallet'
+    | 'wait_proxy'
+    | 'deposit_funds'
+    | 'enable_api'
+    | 'approve_tokens'
+    | 'none';
+
+export type TradingAccountClass =
+    | 'unknown'
+    | 'fresh_wallet'
+    | 'returning_app_wallet'
+    | 'existing_polymarket_wallet';
