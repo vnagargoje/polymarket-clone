@@ -72,10 +72,10 @@ export async function action({ request }: ActionFunctionArgs) {
 
                 const sigType = signedOrder?.order?.signatureType;
 
-                // For sigType=3 (hosted-wallet funder), force CLOB to refresh its
+                // For sigType=2 (hosted-wallet funder), force CLOB to refresh its
                 // internal balance cache right before posting the order.
                 if (sigType === 2) {
-                    const refreshPath = '/balance-allowance/update?signature_type=3&asset_type=COLLATERAL';
+                    const refreshPath = '/balance-allowance/update?signature_type=2&asset_type=COLLATERAL';
                     const refreshHeaders = await buildL2Headers(
                         apiKeys.apiKey,
                         apiKeys.secret,
@@ -97,7 +97,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
                     const refreshRaw = await refreshResp.text();
 
-                    const checkPath = '/balance-allowance?signature_type=3&asset_type=COLLATERAL';
+                    const checkPath = '/balance-allowance?signature_type=2&asset_type=COLLATERAL';
                     const checkHeaders = await buildL2Headers(
                         apiKeys.apiKey,
                         apiKeys.secret,
@@ -119,7 +119,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
                     const checkRaw = await checkResp.text();
 
-                    console.info('[trade/post-order] sigType=3 preflight refresh/check', {
+                    console.info('[trade/post-order] sigType=2 preflight refresh/check', {
                         refreshStatus: refreshResp.status,
                         refreshBody: refreshRaw,
                         balanceAllowanceStatus: checkResp.status,
@@ -177,10 +177,10 @@ export async function action({ request }: ActionFunctionArgs) {
                         upstreamBody: raw,
                         sentPayload: orderPayload,
                         ...(sigType === 2 && {
-                            sigType3Diagnostics: {
+                            sigType2Diagnostics: {
                                 maker: signedOrder?.order?.maker,
                                 signer: signedOrder?.order?.signer,
-                                note: 'For sigType 3: maker should be hosted trading wallet and signer should be owner EOA.',
+                                note: 'For sigType 2: maker should be hosted trading wallet and signer should be owner EOA.',
                             },
                         }),
                     });

@@ -13,20 +13,19 @@ import { useAccount, useBalance } from 'wagmi';
 import { polygon } from 'wagmi/chains';
 import { useStore } from '~/stores/useStore';
 
-// USDC contract address on Polygon (PoS)
-const POLYGON_USDC = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
+// pUSD — Polymarket V2 collateral on Polygon
+const POLYGON_PUSD = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB' as const;
 
 export function useWalletSync() {
     const { address, isConnected, status } = useAccount();
     const { setWalletAddress, setTradingState, resetTradingState } = useStore();
     const wasConnectedRef = useRef(false);
 
-    // Fetch on-chain USDC balance (Polygon mainnet)
+    // Fetch on-chain pUSD balance (Polygon mainnet)
     const { data: usdcBalance } = useBalance({
         address,
-        token: POLYGON_USDC,
+        token: POLYGON_PUSD,
         chainId: polygon.id,
-        // Refetch every 15 seconds so balance stays fresh after trades
         query: { refetchInterval: 5_000 },
     });
 

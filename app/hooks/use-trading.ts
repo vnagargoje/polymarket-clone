@@ -17,6 +17,8 @@ import {
     ORDER_DOMAIN,
     NEG_RISK_ORDER_DOMAIN,
     ORDER_TYPES,
+    POLY1271_TYPED_DATA_SIGN_TYPES,
+    buildPoly1271Signature,
     BYTES32_ZERO,
     generateSalt,
     computeBuyAmounts,
@@ -48,6 +50,8 @@ export interface TradeParams {
     tickSize?: string;
     /** Expiration in seconds from now (0 = no expiration) */
     expirationSeconds?: number;
+    /** Optional condition id (kept for market call-site compatibility) */
+    conditionId?: string;
 }
 
 export interface TradeResult {
@@ -86,9 +90,9 @@ function estimateBuyFeeRaw(makerAmount: bigint, price: number, feeRateBps: numbe
 
 // ─── Helper: Map CLOB errors to user-friendly messages ───────────────────────
 
-function mapClobError(raw: string, sigType: 0 | 2): string {
+function mapClobError(raw: string, sigType: 0 | 2 | 3): string {
     const lower = raw.toLowerCase();
-    const walletNoun = sigType === 2 ? 'hosted wallet' : 'wallet';
+    const walletNoun = sigType === 2 ? 'hosted wallet' : sigType === 3 ? 'deposit wallet' : 'wallet';
     if (lower.includes('invalid funder') || lower.includes('not the funder')) {
         return `Your ${walletNoun} is not recognised as the funder for this market. Re-run trading setup.`;
     }
@@ -120,22 +124,56 @@ function mapClobError(raw: string, sigType: 0 | 2): string {
 
 // ─── Helper: Call our server proxy ───────────────────────────────────────────
 
-async function callTradeApi(body: Record<string, any>): Promise<any> {
-    const res = await fetch('/api/trade', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    if (!res.ok && !data.success) {
-        // Force full object expansion in DevTools and include a text dump.
-        console.error(
-            `[callTradeApi] CLOB error (status ${res.status}) action=${body.action} — ${JSON.stringify(data)}`,
-        );
-        console.error('[callTradeApi] CLOB error response (object)', data);
-        throw new Error(data.errorMsg || data.error || `Trade API error: ${res.status}`);
+async function callTradeApi(
+    body: Record<string, any>,
+    opts?: { retries?: number; retryDelayMs?: number },
+): Promise<any> {
+    const retryableActions = new Set([
+        'get-fee-rate',
+        'get-open-orders',
+        'get-trades',
+        'heartbeat',
+        'update-balance-allowance',
+    ]);
+    const retries = opts?.retries ?? (retryableActions.has(body.action) ? 2 : 0);
+    const retryDelayMs = opts?.retryDelayMs ?? 350;
+
+    let attempt = 0;
+    while (true) {
+        try {
+            const res = await fetch('/api/trade', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok && !data.success) {
+                const shouldRetry = (res.status === 429 || res.status >= 500) && attempt < retries;
+                if (shouldRetry) {
+                    attempt += 1;
+                    await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
+                    continue;
+                }
+
+                // Force full object expansion in DevTools and include a text dump.
+                console.error(
+                    `[callTradeApi] CLOB error (status ${res.status}) action=${body.action} — ${JSON.stringify(data)}`,
+                );
+                console.error('[callTradeApi] CLOB error response (object)', data);
+                throw new Error(data.errorMsg || data.error || `Trade API error: ${res.status}`);
+            }
+            return data;
+        } catch (err) {
+            // Network/transient fetch errors can happen during wallet popups or weak connection.
+            if (attempt < retries) {
+                attempt += 1;
+                await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
+                continue;
+            }
+            throw err;
+        }
     }
-    return data;
 }
 
 // ─── Hook ────────────────────────────────────────────────────────────────────
@@ -197,15 +235,27 @@ export function useTrading() {
             throw new Error('Connected wallet changed. Re-run trading setup (Step 2) to derive API keys for this address.');
         }
 
-        // Funder address = hosted deposit wallet (sigType 3), else the EOA itself.
+        if (trading.nextRequiredAction && trading.nextRequiredAction !== 'none') {
+            if (trading.nextRequiredAction === 'deposit_funds') {
+                throw new Error('Trading wallet is registered but not funded yet. Open Deposit and add pUSD before placing an order.');
+            }
+            if (trading.nextRequiredAction === 'enable_api') {
+                throw new Error('Trading API is not enabled. Complete Step 3 to derive API keys.');
+            }
+            if (trading.nextRequiredAction === 'approve_tokens') {
+                throw new Error('Token approvals are missing. Complete Step 4 before placing an order.');
+            }
+        }
+
+        // Funder address = hosted deposit wallet (sigType 2 or 3), else the EOA itself.
         const sigType = trading.signatureType;
-        const funder = sigType === 2 ? trading.proxyAddress : address;
+        const funder = (sigType === 2 || sigType === 3) ? trading.proxyAddress : address;
         if (!funder) {
             throw new Error('Trading not enabled. Please complete setup first.');
         }
 
-        // For hosted wallet (sigType 3): require all three setup steps before allowing orders.
-        if (sigType === 2) {
+        // For hosted wallet (sigType 2) or deposit wallet (sigType 3): require all three setup steps.
+        if (sigType === 2 || sigType === 3) {
             if (!trading.isProxyDeployed) {
                 throw new Error('Hosted wallet not linked. Please complete trading setup (Step 1).');
             }
@@ -218,16 +268,17 @@ export function useTrading() {
         }
 
         setIsSubmitting(true);
+        setTradingState('onboardingStatus', 'trading');
         try {
-            // For sigType=3, tell the CLOB to refresh its internal balance cache
-            // before every order. CLOB doesn't auto-monitor hosted wallets; without
-            // this call it rejects orders with "balance: 0" even when the Safe is funded.
-            if (sigType === 2 && trading.apiKeys) {
+            // For hosted wallet (sigType=2) or deposit wallet (sigType=3): tell the CLOB to
+            // refresh its internal balance cache before every order. Without this call it
+            // rejects orders with "balance: 0" even when the wallet is funded.
+            if ((sigType === 2 || sigType === 3) && trading.apiKeys) {
                 await callTradeApi({
                     action: 'update-balance-allowance',
                     apiKeys: trading.apiKeys,
                     address,
-                    sigType: 3,
+                    sigType: sigType,
                     assetType: 'COLLATERAL',
                 }).catch((err: unknown) => {
                     console.warn('[placeOrder] CLOB balance refresh failed (non-fatal):', err);
@@ -392,10 +443,11 @@ export function useTrading() {
             // v2 EIP-712 message — no taker/expiration/nonce/feeRateBps; adds
             // timestamp (ms epoch), metadata, builder. taker/expiration are
             // still sent in the JSON payload for backwards compat.
+            // For sigType=3 (deposit wallet): both maker AND signer must be the deposit wallet.
             const orderStruct = {
                 salt: generateSalt(),
-                maker: funder as Address,               // Funder (hosted wallet for sigType 3, EOA for sigType 0)
-                signer: address as Address,             // EOA that signs
+                maker: funder as Address,
+                signer: (sigType === 3 ? funder : address) as Address,
                 tokenId: BigInt(tokenId),
                 makerAmount,
                 takerAmount,
@@ -433,13 +485,36 @@ export function useTrading() {
                 });
             }
 
-            // Sign the order via wagmi (prompts MetaMask)
-            const signature = await signTypedDataAsync({
-                domain: { ...domain },
-                types: ORDER_TYPES,
-                primaryType: 'Order',
-                message: orderStruct,
-            });
+            // Sign the order via wagmi
+            let signature: `0x${string}`;
+            if (sigType === 3) {
+                // POLY_1271 (ERC-7739) signing for deposit wallet orders.
+                // The outer signing domain is the CTF Exchange V2 domain.
+                // The TypedDataSign message embeds the Order + deposit wallet domain fields.
+                const exchangeAddress = negRisk ? NEG_RISK_CTF_EXCHANGE : CTF_EXCHANGE;
+                const innerSig = await signTypedDataAsync({
+                    domain: { ...domain },
+                    types: POLY1271_TYPED_DATA_SIGN_TYPES,
+                    primaryType: 'TypedDataSign',
+                    message: {
+                        contents: orderStruct,
+                        name: 'DepositWallet',
+                        version: '1',
+                        chainId: 137n,
+                        verifyingContract: funder as Address,
+                        salt: BYTES32_ZERO,
+                    },
+                });
+                signature = buildPoly1271Signature(innerSig, exchangeAddress, orderStruct);
+            } else {
+                // EOA (sigType=0) or Polymarket Safe (sigType=2): standard EIP-712 order signing.
+                signature = await signTypedDataAsync({
+                    domain: { ...domain },
+                    types: ORDER_TYPES,
+                    primaryType: 'Order',
+                    message: orderStruct,
+                });
+            }
 
             // Map order type
             let clobOrderType: string;
@@ -464,13 +539,45 @@ export function useTrading() {
                 console.log('[placeOrder] posting signed order', signedOrder);
             }
 
-            // POST through our server proxy
-            const result = await callTradeApi({
-                action: 'post-order',
-                apiKeys: trading.apiKeys,
-                address,
-                signedOrder,
-            });
+            // POST through our server proxy. For hosted-wallets we perform one
+            // extra refresh+retry when CLOB briefly reports stale balance.
+            let result: any;
+            try {
+                result = await callTradeApi({
+                    action: 'post-order',
+                    apiKeys: trading.apiKeys,
+                    address,
+                    signedOrder,
+                });
+            } catch (postErr: any) {
+                const postMsg = String(postErr?.message || '').toLowerCase();
+                const isStaleBalanceLike =
+                    postMsg.includes('not_enough_balance') ||
+                    postMsg.includes('not enough balance') ||
+                    postMsg.includes('insufficient balance') ||
+                    postMsg.includes('balance or allowance');
+
+                if ((sigType === 2 || sigType === 3) && isStaleBalanceLike) {
+                    await callTradeApi({
+                        action: 'update-balance-allowance',
+                        apiKeys: trading.apiKeys,
+                        address,
+                        sigType: sigType,
+                        assetType: 'COLLATERAL',
+                    }).catch(() => {
+                        // Best-effort refresh only.
+                    });
+
+                    result = await callTradeApi({
+                        action: 'post-order',
+                        apiKeys: trading.apiKeys,
+                        address,
+                        signedOrder,
+                    });
+                } else {
+                    throw postErr;
+                }
+            }
 
             const tradeResult: TradeResult = {
                 success: result.success !== false,
@@ -512,7 +619,7 @@ export function useTrading() {
                 rawLower.includes('not enough balance') ||
                 rawLower.includes('insufficient balance') ||
                 rawLower.includes('balance or allowance');
-            if (isClobBalanceErr && trading.signatureType === 2) {
+            if (isClobBalanceErr && (trading.signatureType === 2 || trading.signatureType === 3)) {
                 console.warn(
                     '[placeOrder] CLOB balance/allowance error despite preflight pass — ' +
                     'possible CLOB-side funder mismatch or stale hosted-wallet context. ' +
@@ -529,8 +636,11 @@ export function useTrading() {
                 rawLower.includes('approval not set') ||
                 rawLower.includes('re-run trading setup (step 3)') ||
                 rawLower.includes('complete trading setup (step 3)');
-            if (isApprovalErr && trading.isTokensApproved) {
+            if (isApprovalErr) {
                 setTradingState('isTokensApproved', false);
+                setTradingState('isApprovalsReady', false);
+                setTradingState('onboardingStatus', 'needs_approvals');
+                setTradingState('nextRequiredAction', 'approve_tokens');
             }
 
             toast({
@@ -541,6 +651,7 @@ export function useTrading() {
             throw new Error(msg);
         } finally {
             setIsSubmitting(false);
+            setTradingState('onboardingStatus', trading.nextRequiredAction === 'none' ? 'ready' : 'checking');
         }
     }, [address, trading, signTypedDataAsync, getFeeRate, publicClient, setTradingState]);
 
@@ -658,7 +769,7 @@ export function useTrading() {
     const isTradingReady = !!(
         address &&
         trading.isTermsAccepted &&
-        trading.signatureType === 2 &&
+        (trading.signatureType === 2 || trading.signatureType === 3) &&
         trading.isProxyDeployed &&
         trading.isApiEnabled &&
         trading.isTokensApproved &&

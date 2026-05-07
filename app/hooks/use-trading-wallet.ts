@@ -11,7 +11,11 @@ export function useTradingWallet() {
         if (!address) {
             return undefined;
         }
-        if (trading.signatureType === 2 && trading.proxyAddress) {
+        // sigType=2: Polymarket-hosted Gnosis Safe; sigType=3: relayer deposit wallet.
+        // Both are "proxy" wallets — the actual funder/trader is the deployed contract,
+        // not the signer EOA. Return the proxy address so all balance/activity checks
+        // reflect the correct trading wallet.
+        if ((trading.signatureType === 2 || trading.signatureType === 3) && trading.proxyAddress) {
             return trading.proxyAddress as Address;
         }
         return address as Address;
@@ -19,6 +23,6 @@ export function useTradingWallet() {
 
     return {
         walletAddress,
-        isProxyWallet: !!address && trading.signatureType === 2 && !!trading.proxyAddress,
+        isProxyWallet: !!address && (trading.signatureType === 2 || trading.signatureType === 3) && !!trading.proxyAddress,
     };
 }

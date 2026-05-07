@@ -709,8 +709,16 @@ export default function MarketPage() {
             return;
         }
 
-        // Gate 3: Trading must be enabled (proxy + API keys + token approval)
-        if (!trading.isProxyDeployed || !trading.isApiEnabled || !trading.isTokensApproved) {
+        // Gate 3: State machine controls blocking onboarding actions.
+        // `check_status` is an internal/transient revalidation state and should
+        // not open the modal by itself; `placeOrder` has stricter final guards.
+        if ([
+            'register_wallet',
+            'wait_proxy',
+            'deposit_funds',
+            'enable_api',
+            'approve_tokens',
+        ].includes(trading.nextRequiredAction)) {
             setIsEnableTradingModalOpen(true);
             return;
         }
