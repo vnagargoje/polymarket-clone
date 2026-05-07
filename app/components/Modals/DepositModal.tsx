@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import { useAccount, useBalance, useWriteContract, usePublicClient } from 'wagmi';
+import React, { useMemo, useState, useCallback } from 'react';
+import { useAccount, useBalance, useWriteContract, usePublicClient, useWalletClient } from 'wagmi';
 import { polygon } from 'wagmi/chains';
-import { maxUint256, parseUnits, type Address } from 'viem';
+import { encodeFunctionData, maxUint256, parseUnits, type Address } from 'viem';
+import { RelayClient, RelayerTxType } from '@polymarket/builder-relayer-client';
 import {
     Copy,
     Check,
@@ -370,22 +371,20 @@ function WrapToPusdSection({
                 <button
                     onClick={() => setSourceAsset('usdce')}
                     disabled={submitting}
-                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${
-                        sourceAsset === 'usdce'
-                            ? 'bg-[#16A34A]/20 border-[#16A34A]/40 text-[#86EFAC]'
-                            : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
-                    }`}
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${sourceAsset === 'usdce'
+                        ? 'bg-[#16A34A]/20 border-[#16A34A]/40 text-[#86EFAC]'
+                        : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+                        }`}
                 >
                     USDC.e
                 </button>
                 <button
                     onClick={() => setSourceAsset('usdc')}
                     disabled={submitting}
-                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${
-                        sourceAsset === 'usdc'
-                            ? 'bg-[#0094FF]/20 border-[#0094FF]/40 text-[#7DD3FC]'
-                            : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
-                    }`}
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${sourceAsset === 'usdc'
+                        ? 'bg-[#0094FF]/20 border-[#0094FF]/40 text-[#7DD3FC]'
+                        : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+                        }`}
                 >
                     USDC
                 </button>
@@ -458,6 +457,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const { address: eoaAddress } = useAccount();
     const { walletAddress: tradingAddress, isProxyWallet } = useTradingWallet();
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
+    const { data: walletClient } = useWalletClient();
 
     // Transfer state (connected wallet -> trading wallet)
     const [transferAmount, setTransferAmount] = useState<string>('');
@@ -469,6 +469,15 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const [withdrawAmount, setWithdrawAmount] = useState<string>('');
     const [isWithdrawing, setIsWithdrawing] = useState(false);
     const [withdrawToken, setWithdrawToken] = useState<'usdc' | 'pusd'>('pusd');
+    const [withdrawStatus, setWithdrawStatus] = useState<string | null>(null);
+
+    // Build a relayer client bound to the current wallet signer — same host/chainId
+    // used in useEnableTrading for gasless approvals.
+    const getRelayerClient = useCallback(() => {
+        if (!walletClient) throw new Error('Wallet signer not ready. Please reconnect your wallet.');
+        const host = typeof window !== 'undefined' ? `${window.location.origin}/api/relayer` : '/api/relayer';
+        return new RelayClient(host, 137, walletClient as any, undefined, RelayerTxType.SAFE);
+    }, [walletClient]);
 
     // EOA's USDC.e balance — source for optional USDC.e -> pUSD conversion
     const { data: eoaUsdc, refetch: refetchEoaUsdc } = useBalance({
@@ -603,12 +612,56 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
     const handleWithdraw = async () => {
         if (!canWithdraw || !tradingAddress || !eoaAddress) return;
+        setIsWithdrawing(true);
+        setWithdrawStatus(null);
+        try {
+            const amountRaw = parseUnits(parsedWithdrawAmount.toFixed(6), 6);
 
-        toast({
-            title: 'Withdraw unavailable in-app',
-            description: 'Hosted wallet withdraw is not executed in-app. Use polymarket.com to withdraw.',
-            variant: 'destructive',
-        });
+            // Build the ERC-20 transfer call data: transfer(to, amount)
+            // This will be executed *from the Safe* via the relayer, so no MATIC needed.
+            const transferData = encodeFunctionData({
+                abi: ERC20_TRANSFER_ABI,
+                functionName: 'transfer',
+                args: [eoaAddress as Address, amountRaw],
+            });
+
+            const relayer = getRelayerClient();
+
+            setWithdrawStatus('Requesting relayer…');
+            const relayed = await relayer.execute(
+                [{ to: withdrawTokenAddress as Address, data: transferData, value: '0' }],
+                `Withdraw ${parsedWithdrawAmount.toFixed(2)} ${withdrawTokenLabel} to connected wallet`,
+            );
+
+            setWithdrawStatus('Confirming…');
+            const result = await relayed.wait();
+
+            if (!result?.transactionHash) {
+                throw new Error('Transaction submitted but not yet confirmed. Please check your trading wallet balance in a moment.');
+            }
+
+            toast({
+                title: 'Withdrawal complete ✓',
+                description: `$${parsedWithdrawAmount.toFixed(2)} ${withdrawTokenLabel} sent to your connected wallet.`,
+            });
+
+            setWithdrawAmount('');
+            // Refresh all relevant balances so UI updates without a page reload.
+            await Promise.all([refetchSafePusd(), refetchSafeUsdc(), refetchEoaPusd()]);
+        } catch (err: any) {
+            const raw = err?.shortMessage || err?.message || 'Withdrawal failed';
+            const isUserCancel = /user rejected|denied|cancelled/i.test(raw);
+            toast({
+                title: isUserCancel ? 'Withdrawal cancelled' : 'Withdrawal failed',
+                description: isUserCancel
+                    ? 'You cancelled the transaction.'
+                    : raw.length > 140 ? raw.slice(0, 140) + '…' : raw,
+                variant: 'destructive',
+            });
+        } finally {
+            setIsWithdrawing(false);
+            setWithdrawStatus(null);
+        }
     };
 
     if (!tradingAddress) return null;
@@ -730,22 +783,20 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                 <button
                                     onClick={() => setWithdrawToken('pusd')}
                                     disabled={isWithdrawing}
-                                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${
-                                        withdrawToken === 'pusd'
-                                            ? 'bg-[#9333EA]/20 border-[#9333EA]/40 text-[#D8B4FE]'
-                                            : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
-                                    }`}
+                                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${withdrawToken === 'pusd'
+                                        ? 'bg-[#9333EA]/20 border-[#9333EA]/40 text-[#D8B4FE]'
+                                        : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+                                        }`}
                                 >
                                     pUSD
                                 </button>
                                 <button
                                     onClick={() => setWithdrawToken('usdc')}
                                     disabled={isWithdrawing}
-                                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${
-                                        withdrawToken === 'usdc'
-                                            ? 'bg-[#16A34A]/20 border-[#16A34A]/40 text-[#86EFAC]'
-                                            : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
-                                    }`}
+                                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${withdrawToken === 'usdc'
+                                        ? 'bg-[#16A34A]/20 border-[#16A34A]/40 text-[#86EFAC]'
+                                        : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+                                        }`}
                                 >
                                     USDC.e
                                 </button>
@@ -775,12 +826,12 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                 <button
                                     onClick={handleWithdraw}
                                     disabled={!canWithdraw}
-                                    className="px-4 rounded-xl bg-white/10 hover:bg-white/15 disabled:bg-white/5 disabled:text-gray-500 disabled:cursor-not-allowed text-white text-[13px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 min-w-[110px] justify-center"
+                                    className="px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:bg-[#22C55E]/30 disabled:text-white/40 disabled:cursor-not-allowed text-white text-[13px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 min-w-[110px] justify-center"
                                 >
                                     {isWithdrawing ? (
                                         <>
                                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                            Sending…
+                                            {withdrawStatus ?? 'Sending…'}
                                         </>
                                     ) : (
                                         'Withdraw'
@@ -861,7 +912,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                 </div>
 
                 <div className="px-8 pb-8 pt-2 text-[12px] text-gray-500 leading-relaxed">
-                    Need MATIC for the one-time transfer gas? Bridge a small amount from any exchange that supports Polygon withdrawals.
+                    Withdrawals from your Trading Wallet are gasless — Polymarket's relayer pays the gas. Depositing pUSD to the trading wallet requires a small amount of MATIC in your connected wallet.
                 </div>
             </DialogContent>
         </Dialog>
