@@ -145,62 +145,62 @@ function WalletCard({ label, address, isOpen, accent = 'eoa', onCopy, copiedKey,
         query: { enabled: isOpen, refetchInterval: isOpen ? 6000 : false },
     });
 
-    const accentBorder = accent === 'safe' ? 'border-[#0094FF]/30' : 'border-white/5';
+    const accentBorder = accent === 'safe' ? 'border-[#0094FF]/40' : 'border-white/5';
     const accentLabel = accent === 'safe' ? 'text-[#0094FF]' : 'text-[#424b5a]';
     const isCopied = copiedKey === cardKey;
 
     return (
-        <div className={`bg-[#0d0e12] border ${accentBorder} rounded-2xl p-4 space-y-3`}>
-            <div className="flex items-center justify-between gap-2">
-                <div className={`text-[11px] font-black tracking-[0.15em] uppercase ${accentLabel}`}>
+        <div className={`bg-[#0d0e12] border ${accentBorder} rounded-[24px] p-5 space-y-5 shadow-xl`}>
+            <div className="flex items-center justify-between">
+                <div className={`text-[12px] font-black tracking-[0.1em] uppercase ${accentLabel}`}>
                     {label}
                 </div>
                 <button
                     onClick={() => onCopy(address, cardKey)}
-                    className="flex items-center gap-1.5 px-2 h-7 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] font-bold text-white transition-all active:scale-[0.98]"
+                    className="flex items-center gap-2 px-3 h-8 rounded-full bg-[#16171c] hover:bg-[#1c1d24] border border-white/5 text-[11px] font-bold text-white transition-all active:scale-[0.98]"
                 >
                     {isCopied ? (
                         <>
-                            <Check className="w-3 h-3" /> Copied
+                            <Check className="w-3.5 h-3.5 text-[#22C55E]" /> Copied
                         </>
                     ) : (
                         <>
-                            <Copy className="w-3 h-3" /> {shortAddr(address)}
+                            <Copy className="w-3.5 h-3.5 text-gray-400" /> {shortAddr(address)}
                         </>
                     )}
                 </button>
             </div>
 
             <div className="grid grid-cols-4 gap-2">
-                <div className="bg-[#16171c] rounded-xl p-2.5">
-                    <div className="text-[9px] font-black tracking-[0.1em] uppercase text-[#C084FC] mb-1">
+                <div className="bg-[#16171c] rounded-xl p-2.5 border border-white/5 flex flex-col justify-center">
+                    <div className="text-[10px] font-black tracking-[0.05em] uppercase text-[#C084FC] mb-1 opacity-90">
                         pUSD
                     </div>
-                    <div className="text-[14px] font-bold text-white leading-none">
+                    <div className="text-[16px] font-bold text-white leading-tight">
                         ${fmtUsd(pusd?.formatted)}
                     </div>
                 </div>
-                <div className="bg-[#16171c] rounded-xl p-2.5">
-                    <div className="text-[9px] font-black tracking-[0.1em] uppercase text-[#22C55E] mb-1">
+                <div className="bg-[#16171c] rounded-xl p-2.5 border border-white/5 flex flex-col justify-center">
+                    <div className="text-[10px] font-black tracking-[0.05em] uppercase text-[#22C55E] mb-1 opacity-90">
                         USDC.e
                     </div>
-                    <div className="text-[14px] font-bold text-white leading-none">
+                    <div className="text-[16px] font-bold text-white leading-tight">
                         ${fmtUsd(usdc?.formatted)}
                     </div>
                 </div>
-                <div className="bg-[#16171c] rounded-xl p-2.5">
-                    <div className="text-[9px] font-black tracking-[0.1em] uppercase text-[#424b5a] mb-1">
+                <div className="bg-[#16171c] rounded-xl p-2.5 border border-white/5 flex flex-col justify-center">
+                    <div className="text-[10px] font-black tracking-[0.05em] uppercase text-[#424b5a] mb-1 opacity-90">
                         USDC
                     </div>
-                    <div className="text-[14px] font-bold text-white leading-none">
+                    <div className="text-[16px] font-bold text-white leading-tight">
                         ${fmtUsd(native?.formatted)}
                     </div>
                 </div>
-                <div className="bg-[#16171c] rounded-xl p-2.5">
-                    <div className="text-[9px] font-black tracking-[0.1em] uppercase text-[#424b5a] mb-1">
+                <div className="bg-[#16171c] rounded-xl p-2.5 border border-white/5 flex flex-col justify-center">
+                    <div className="text-[10px] font-black tracking-[0.05em] uppercase text-[#424b5a] mb-1 opacity-90">
                         MATIC
                     </div>
-                    <div className="text-[14px] font-bold text-white leading-none">
+                    <div className="text-[16px] font-bold text-white leading-tight">
                         {fmtMatic(matic?.formatted)}
                     </div>
                 </div>
@@ -349,19 +349,19 @@ function WrapToPusdSection({
     };
 
     return (
-        <div className="bg-[#9333EA]/8 border border-[#9333EA]/30 rounded-2xl p-4 space-y-3">
-            <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-[#9333EA]/20 flex items-center justify-center shrink-0">
-                    <Repeat className="w-3.5 h-3.5 text-[#C084FC]" />
+        <div className="bg-[#9333EA]/8 border border-[#9333EA]/30 rounded-2xl p-5 space-y-4 shadow-sm transition-all hover:bg-[#9333EA]/10">
+            <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-[#9333EA]/20 flex items-center justify-center shrink-0 border border-[#9333EA]/30">
+                    <Repeat className="w-4 h-4 text-[#C084FC]" />
                 </div>
-                <div className="text-[13px] font-bold text-white">
+                <div className="text-[14px] font-bold text-white tracking-tight">
                     {title}
                 </div>
-                <div className="ml-auto text-[10px] font-black uppercase tracking-wider text-[#C084FC] bg-[#9333EA]/15 border border-[#9333EA]/30 rounded px-1.5 py-0.5">
-                    1:1 Onramp
+                <div className="ml-auto text-[10px] font-black uppercase tracking-[0.1em] text-[#C084FC] bg-[#9333EA]/15 border border-[#9333EA]/30 rounded px-2 py-0.5 shadow-sm">
+                    1:1
                 </div>
             </div>
-            <p className="text-[12px] text-gray-400 leading-relaxed">
+            <p className="text-[12px] text-gray-400 leading-relaxed opacity-90">
                 Polymarket V2 settles in <span className="font-bold text-white">pUSD</span>, backed
                 1:1 by USDC. This uses Polymarket's official <span className="font-bold text-white">CollateralOnramp</span>{' '}
                 from your connected wallet — no slippage, no DEX. Output goes to your {recipientLabel}.
@@ -389,9 +389,9 @@ function WrapToPusdSection({
                     USDC
                 </button>
             </div>
-            <div className="flex items-stretch gap-2">
-                <div className="flex-1 flex items-center gap-2 bg-[#0d0e12] border border-white/5 rounded-xl px-3">
-                    <span className="text-[14px] font-bold text-gray-500">$</span>
+            <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
+                <div className="flex-1 flex items-center gap-3 bg-[#0d0e12] border border-white/10 rounded-xl px-4 focus-within:border-[#9333EA]/50 transition-colors h-[46px]">
+                    <span className="text-[15px] font-bold text-gray-500">$</span>
                     <input
                         type="number"
                         min="0"
@@ -400,13 +400,13 @@ function WrapToPusdSection({
                         placeholder="0.00"
                         value={amount}
                         onChange={(e) => setAmount(e.target.value)}
-                        className="flex-1 bg-transparent outline-none text-[14px] font-bold text-white py-2.5 placeholder:text-gray-600"
+                        className="flex-1 bg-transparent outline-none text-[15px] font-bold text-white py-2 placeholder:text-gray-600 w-full"
                         disabled={submitting}
                     />
                     <button
                         onClick={setMax}
                         disabled={usdceValue <= 0.01 || submitting}
-                        className="text-[11px] font-black uppercase tracking-wider text-[#C084FC] hover:text-[#D8B4FE] disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="text-[11px] font-black uppercase tracking-wider text-[#C084FC] hover:text-[#D8B4FE] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                     >
                         Max
                     </button>
@@ -414,11 +414,11 @@ function WrapToPusdSection({
                 <button
                     onClick={handleWrap}
                     disabled={!canWrap}
-                    className="px-4 rounded-xl bg-[#9333EA] hover:bg-[#7E22CE] disabled:bg-[#9333EA]/40 disabled:cursor-not-allowed text-white text-[13px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 min-w-[110px] justify-center"
+                    className="px-6 rounded-xl bg-[#9333EA] hover:bg-[#7E22CE] disabled:bg-[#9333EA]/40 disabled:text-white/40 disabled:cursor-not-allowed text-white text-[14px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 sm:min-w-[120px] h-[46px] justify-center shadow-lg shadow-purple-900/20"
                 >
                     {submitting ? (
                         <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <Loader2 className="w-4 h-4 animate-spin" />
                             {statusLabel ?? 'Working…'}
                         </>
                     ) : (
@@ -668,17 +668,17 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
     return (
         <Dialog open={isOpen} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[480px] bg-[#1a1b20] border-[#2D2D2D] text-white rounded-[24px] p-0 overflow-hidden shadow-2xl">
-                <DialogHeader className="px-8 pt-8 pb-2">
-                    <DialogTitle className="text-[22px] font-bold text-white">
-                        Deposit
+            <DialogContent className="sm:max-w-[500px] bg-[#1a1b20] border-[#2D2D2D] text-white rounded-[28px] p-0 overflow-hidden shadow-[0_32px_64px_-12px_rgba(0,0,0,0.6)]">
+                <DialogHeader className="px-8 pt-8 pb-4">
+                    <DialogTitle className="text-[24px] font-bold text-white tracking-tight">
+                        Deposit & Withdraw
                     </DialogTitle>
-                    <DialogDescription className="text-[14px] text-gray-400 mt-2 font-medium leading-relaxed">
-                        Fund your gasless trading wallet (Safe) to start placing orders. Orders settle from your trading wallet, not your connected wallet.
+                    <DialogDescription className="text-[14px] text-gray-400 mt-2.5 font-medium leading-relaxed opacity-90">
+                        Manage funds in your gasless trading wallet (Safe). Orders settle from your trading wallet, while deposits and withdrawals bridge to your connected wallet.
                     </DialogDescription>
                 </DialogHeader>
 
-                <div className="px-8 py-5 space-y-4 max-h-[70vh] overflow-y-auto">
+                <div className="px-8 py-2 space-y-6 max-h-[65vh] overflow-y-auto custom-scrollbar pb-6">
                     {/* Trading Safe (proxy) */}
                     {isProxyWallet && (
                         <WalletCard
@@ -707,21 +707,21 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
                     {/* Transfer pUSD to trading wallet row */}
                     {showTransferRow && (
-                        <div className="bg-[#0094FF]/8 border border-[#0094FF]/25 rounded-2xl p-4 space-y-3">
-                            <div className="flex items-center gap-2">
-                                <div className="w-7 h-7 rounded-lg bg-[#0094FF]/20 flex items-center justify-center shrink-0">
-                                    <ArrowDownToLine className="w-3.5 h-3.5 text-[#0094FF]" />
+                        <div className="bg-[#0094FF]/8 border border-[#0094FF]/25 rounded-2xl p-5 space-y-4 shadow-sm transition-all hover:bg-[#0094FF]/10">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-xl bg-[#0094FF]/20 flex items-center justify-center shrink-0 border border-[#0094FF]/30">
+                                    <ArrowDownToLine className="w-4 h-4 text-[#0094FF]" />
                                 </div>
-                                <div className="text-[13px] font-bold text-white">
+                                <div className="text-[14px] font-bold text-white tracking-tight">
                                     Move pUSD to Trading Wallet
                                 </div>
                             </div>
-                            <p className="text-[12px] text-gray-400 leading-relaxed">
+                            <p className="text-[12px] text-gray-400 leading-relaxed opacity-90">
                                 Transfer pUSD from your connected wallet to your trading Safe. You'll need a small amount of MATIC in your connected wallet to pay gas.
                             </p>
-                            <div className="flex items-stretch gap-2">
-                                <div className="flex-1 flex items-center gap-2 bg-[#0d0e12] border border-white/5 rounded-xl px-3">
-                                    <span className="text-[14px] font-bold text-gray-500">$</span>
+                            <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
+                                <div className="flex-1 flex items-center gap-3 bg-[#0d0e12] border border-white/10 rounded-xl px-4 focus-within:border-[#0094FF]/50 transition-colors h-[46px]">
+                                    <span className="text-[15px] font-bold text-gray-500">$</span>
                                     <input
                                         type="number"
                                         min="0"
@@ -730,13 +730,13 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                         placeholder="0.00"
                                         value={transferAmount}
                                         onChange={(e) => setTransferAmount(e.target.value)}
-                                        className="flex-1 bg-transparent outline-none text-[14px] font-bold text-white py-2.5 placeholder:text-gray-600"
+                                        className="flex-1 bg-transparent outline-none text-[15px] font-bold text-white py-2 placeholder:text-gray-600 w-full"
                                         disabled={isTransferring}
                                     />
                                     <button
                                         onClick={setMax}
                                         disabled={!hasPusdToTransfer || isTransferring}
-                                        className="text-[11px] font-black uppercase tracking-wider text-[#0094FF] hover:text-[#33a8ff] disabled:opacity-40 disabled:cursor-not-allowed"
+                                        className="text-[11px] font-black uppercase tracking-wider text-[#0094FF] hover:text-[#33a8ff] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                                     >
                                         Max
                                     </button>
@@ -744,11 +744,11 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                 <button
                                     onClick={handleTransfer}
                                     disabled={!canTransfer}
-                                    className="px-4 rounded-xl bg-[#0094FF] hover:bg-[#0080EA] disabled:bg-[#0094FF]/40 disabled:cursor-not-allowed text-white text-[13px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 min-w-[110px] justify-center"
+                                    className="px-6 rounded-xl bg-[#0094FF] hover:bg-[#0080EA] disabled:bg-[#0094FF]/40 disabled:text-white/40 disabled:cursor-not-allowed text-white text-[14px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 sm:min-w-[120px] h-[46px] justify-center shadow-lg shadow-blue-900/20"
                                 >
                                     {isTransferring ? (
                                         <>
-                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            <Loader2 className="w-4 h-4 animate-spin" />
                                             Sending…
                                         </>
                                     ) : (
@@ -756,36 +756,37 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                     )}
                                 </button>
                             </div>
-                            <div className="text-[11px] text-gray-500">
-                                Available in connected wallet: ${fmtUsd(eoaPusd?.formatted)} pUSD
+                            <div className="text-[11px] text-gray-500 flex items-center gap-1.5 px-0.5">
+                                <div className="w-1 h-1 rounded-full bg-gray-600" />
+                                Available in connected wallet: <span className="text-gray-400 font-medium ml-0.5">${fmtUsd(eoaPusd?.formatted)} pUSD</span>
                             </div>
                         </div>
                     )}
 
                     {/* Withdraw-from-hosted-wallet row */}
                     {showWithdrawRow && (
-                        <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4 space-y-3">
-                            <div className="flex items-center gap-2">
-                                <div className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
-                                    <ArrowUpFromLine className="w-3.5 h-3.5 text-gray-300" />
+                        <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-5 space-y-4 shadow-sm transition-all hover:bg-white/[0.05]">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0 border border-white/10">
+                                    <ArrowUpFromLine className="w-4 h-4 text-gray-300" />
                                 </div>
-                                <div className="text-[13px] font-bold text-white">
+                                <div className="text-[14px] font-bold text-white tracking-tight">
                                     Withdraw to Connected Wallet
                                 </div>
-                                <div className="ml-auto text-[10px] font-black uppercase tracking-wider text-[#22C55E] bg-[#22C55E]/10 border border-[#22C55E]/25 rounded px-1.5 py-0.5">
+                                <div className="ml-auto text-[10px] font-black uppercase tracking-[0.1em] text-[#22C55E] bg-[#22C55E]/10 border border-[#22C55E]/25 rounded px-2 py-0.5 shadow-sm">
                                     Gasless
                                 </div>
                             </div>
-                            <p className="text-[12px] text-gray-400 leading-relaxed">
+                            <p className="text-[12px] text-gray-400 leading-relaxed opacity-90">
                                 Move funds from your trading Safe back to your connected wallet. Claim payouts are often in pUSD.
                             </p>
                             <div className="flex items-center gap-2">
                                 <button
                                     onClick={() => setWithdrawToken('pusd')}
                                     disabled={isWithdrawing}
-                                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${withdrawToken === 'pusd'
-                                        ? 'bg-[#9333EA]/20 border-[#9333EA]/40 text-[#D8B4FE]'
-                                        : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+                                    className={`h-7 px-3 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-all ${withdrawToken === 'pusd'
+                                        ? 'bg-[#9333EA]/20 border-[#9333EA]/40 text-[#D8B4FE] shadow-[0_0_12px_rgba(147,51,234,0.1)]'
+                                        : 'bg-white/5 border-white/10 text-gray-300 hover:text-white hover:bg-white/10'
                                         }`}
                                 >
                                     pUSD
@@ -793,17 +794,17 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                 <button
                                     onClick={() => setWithdrawToken('usdc')}
                                     disabled={isWithdrawing}
-                                    className={`h-7 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-colors ${withdrawToken === 'usdc'
-                                        ? 'bg-[#16A34A]/20 border-[#16A34A]/40 text-[#86EFAC]'
-                                        : 'bg-white/5 border-white/10 text-gray-300 hover:text-white'
+                                    className={`h-7 px-3 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-all ${withdrawToken === 'usdc'
+                                        ? 'bg-[#16A34A]/20 border-[#16A34A]/40 text-[#86EFAC] shadow-[0_0_12px_rgba(22,163,74,0.1)]'
+                                        : 'bg-white/5 border-white/10 text-gray-300 hover:text-white hover:bg-white/10'
                                         }`}
                                 >
                                     USDC.e
                                 </button>
                             </div>
-                            <div className="flex items-stretch gap-2">
-                                <div className="flex-1 flex items-center gap-2 bg-[#0d0e12] border border-white/5 rounded-xl px-3">
-                                    <span className="text-[14px] font-bold text-gray-500">$</span>
+                            <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
+                                <div className="flex-1 flex items-center gap-3 bg-[#0d0e12] border border-white/10 rounded-xl px-4 focus-within:border-white/20 transition-colors h-[46px]">
+                                    <span className="text-[15px] font-bold text-gray-500">$</span>
                                     <input
                                         type="number"
                                         min="0"
@@ -812,13 +813,13 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                         placeholder="0.00"
                                         value={withdrawAmount}
                                         onChange={(e) => setWithdrawAmount(e.target.value)}
-                                        className="flex-1 bg-transparent outline-none text-[14px] font-bold text-white py-2.5 placeholder:text-gray-600"
+                                        className="flex-1 bg-transparent outline-none text-[15px] font-bold text-white py-2 placeholder:text-gray-600 w-full"
                                         disabled={isWithdrawing}
                                     />
                                     <button
                                         onClick={setWithdrawMax}
                                         disabled={selectedSafeBalance <= 0.01 || isWithdrawing}
-                                        className="text-[11px] font-black uppercase tracking-wider text-gray-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed"
+                                        className="text-[11px] font-black uppercase tracking-wider text-gray-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                                     >
                                         Max
                                     </button>
@@ -826,11 +827,11 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                 <button
                                     onClick={handleWithdraw}
                                     disabled={!canWithdraw}
-                                    className="px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:bg-[#22C55E]/30 disabled:text-white/40 disabled:cursor-not-allowed text-white text-[13px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 min-w-[110px] justify-center"
+                                    className="px-6 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:bg-[#22C55E]/30 disabled:text-white/40 disabled:cursor-not-allowed text-white text-[14px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 sm:min-w-[120px] h-[46px] justify-center shadow-lg shadow-green-900/20"
                                 >
                                     {isWithdrawing ? (
                                         <>
-                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            <Loader2 className="w-4 h-4 animate-spin" />
                                             {withdrawStatus ?? 'Sending…'}
                                         </>
                                     ) : (
@@ -838,8 +839,9 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                     )}
                                 </button>
                             </div>
-                            <div className="text-[11px] text-gray-500">
-                                Available in trading wallet: ${fmtUsd(selectedSafeFormatted)} {withdrawTokenLabel}
+                            <div className="text-[11px] text-gray-500 flex items-center gap-1.5 px-0.5">
+                                <div className="w-1 h-1 rounded-full bg-gray-600" />
+                                Available in trading wallet: <span className="text-gray-400 font-medium ml-0.5">${fmtUsd(selectedSafeFormatted)} {withdrawTokenLabel}</span>
                             </div>
                         </div>
                     )}
@@ -879,9 +881,10 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                     )}
 
                     {/* Warning */}
-                    <div className="flex items-start gap-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
-                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                        <div className="text-[12px] text-amber-200/90 leading-relaxed">
+                    <div className="flex items-start gap-3.5 p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20">
+                        <AlertTriangle className="w-4.5 h-4.5 text-amber-500 shrink-0 mt-0.5" />
+                        <div className="text-[12px] text-amber-200/80 leading-relaxed">
+                            <span className="font-bold text-amber-400 block mb-0.5">Asset Compatibility</span>
                             Polymarket V2 trades settle in <span className="font-bold">pUSD</span> on Polygon. You can move pUSD directly, or convert USDC.e/USDC to pUSD with Polymarket's official collateral onramp above.
                         </div>
                     </div>
@@ -911,8 +914,10 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                     </div>
                 </div>
 
-                <div className="px-8 pb-8 pt-2 text-[12px] text-gray-500 leading-relaxed">
-                    Withdrawals from your Trading Wallet are gasless — Polymarket's relayer pays the gas. Depositing pUSD to the trading wallet requires a small amount of MATIC in your connected wallet.
+                <div className="px-8 pb-8 pt-4 border-t border-white/5 bg-[#16171c]/50">
+                    <p className="text-[12px] text-gray-500 leading-relaxed italic">
+                        Withdrawals from your Trading Wallet are <span className="text-gray-400 font-bold">gasless</span> — Polymarket's relayer pays the gas. Depositing pUSD to the trading wallet requires a small amount of MATIC in your connected wallet.
+                    </p>
                 </div>
             </DialogContent>
         </Dialog>
