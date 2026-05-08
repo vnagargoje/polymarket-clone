@@ -24,6 +24,9 @@ import { useTradingWallet } from '~/hooks/use-trading-wallet';
 import { useEnableTrading } from '~/hooks/useEnableTrading';
 import { toast } from '~/hooks/use-toast';
 import { useStore } from '~/stores/useStore';
+import { useSupportedAssets, useBridgeDeposit, useBridgeStatus } from '~/hooks/use-bridge';
+import type { BridgeAsset, BridgeToken } from '~/types';
+
 
 // USDC.e (bridged) on Polygon — what the CLOB actually uses
 const POLYGON_USDC_E = '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' as const;
@@ -463,7 +466,65 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const { writeContractAsync } = useWriteContract();
     const publicClient = usePublicClient();
 
+    // ─── Bridge Flow (Multi-chain) ───────────────────────────────────────────
+    const { data: supportedAssets, isLoading: loadingAssets } = useSupportedAssets();
+    const bridgeDeposit = useBridgeDeposit();
+    
+    const [selectedChain, setSelectedChain] = useState<string>('');
+    const [selectedToken, setSelectedToken] = useState<(BridgeToken & { minCheckoutUsd: number }) | null>(null);
+    const [bridgeAmount, setBridgeAmount] = useState<string>('');
+    const [depositAddresses, setDepositAddresses] = useState<any>(null);
+    const [isBridging, setIsBridging] = useState(false);
+    const [bridgeStep, setBridgeStep] = useState<'selection' | 'deposit' | 'confirming'>('selection');
+
+    const chains = useMemo(() => {
+        if (!supportedAssets) return [];
+        const unique = new Set<string>();
+        return supportedAssets.filter(a => {
+            if (unique.has(a.chainName)) return false;
+            unique.add(a.chainName);
+            return true;
+        }).map(a => ({ name: a.chainName, id: a.chainId }));
+    }, [supportedAssets]);
+
+    const availableTokens = useMemo(() => {
+        if (!supportedAssets || !selectedChain) return [];
+        return supportedAssets
+            .filter(a => a.chainName === selectedChain)
+            .map(a => ({ ...a.token, minCheckoutUsd: a.minCheckoutUsd }));
+    }, [supportedAssets, selectedChain]);
+
+    const handleChainChange = (chainName: string) => {
+        setSelectedChain(chainName);
+        setSelectedToken(null);
+    };
+
+    const handleInitiateBridge = async () => {
+        if (!tradingAddress) return;
+        setIsBridging(true);
+        try {
+            const addresses = await bridgeDeposit.mutateAsync(tradingAddress);
+            setDepositAddresses(addresses);
+            setBridgeStep('deposit');
+        } catch (err) {
+            toast({
+                title: 'Bridge Error',
+                description: 'Failed to initialize bridge. Please try again.',
+                variant: 'destructive',
+            });
+        } finally {
+            setIsBridging(false);
+        }
+    };
+
+    const resetBridge = () => {
+        setBridgeStep('selection');
+        setDepositAddresses(null);
+        setBridgeAmount('');
+    };
+
     // Withdraw state (hosted wallet → EOA)
+
     const [withdrawAmount, setWithdrawAmount] = useState<string>('');
     const [isWithdrawing, setIsWithdrawing] = useState(false);
     const [withdrawToken, setWithdrawToken] = useState<'usdc' | 'pusd'>('pusd');
@@ -484,6 +545,15 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
         chainId: polygon.id,
         query: { enabled: isOpen && !!eoaAddress, refetchInterval: isOpen ? 6000 : false },
     });
+
+    // EOA's native USDC balance — for quick conversion to pUSD
+    const { data: eoaUsdcNative, refetch: refetchEoaUsdcNative } = useBalance({
+        address: eoaAddress,
+        token: POLYGON_USDC_NATIVE,
+        chainId: polygon.id,
+        query: { enabled: isOpen && !!eoaAddress, refetchInterval: isOpen ? 6000 : false },
+    });
+
 
     // EOA's pUSD balance — transferable directly into the trading wallet.
     const { data: eoaPusd, refetch: refetchEoaPusd } = useBalance({
@@ -678,7 +748,107 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
         }
     };
 
+    const getChainAddress = () => {
+        if (!depositAddresses) return 'Loading…';
+        
+        // The API returns the addresses inside an 'address' property
+        const addrs = (depositAddresses as any).address || depositAddresses;
+        
+        if (!selectedChain) return null;
+        
+        const lowerChain = selectedChain.toLowerCase();
+
+        let targetAddr = '';
+        
+        if (lowerChain.includes('solana')) targetAddr = addrs.svm;
+        else if (lowerChain.includes('bitcoin')) targetAddr = addrs.btc;
+        else if (lowerChain.includes('tron')) targetAddr = addrs.tvm;
+        else targetAddr = addrs.evm;
+
+        return targetAddr || 'Address not found';
+    };
+
+
+    // Quick Convert Logic (Auto-convert USDC/USDC.e on Polygon)
+    const [isQuickConverting, setIsQuickConverting] = useState(false);
+    const nativeUsdcValue = parseFloat(eoaUsdcNative?.formatted || '0');
+    const usdceValue = parseFloat(eoaUsdc?.formatted || '0');
+    const hasAnyUsdc = nativeUsdcValue > 0.1 || usdceValue > 0.1;
+
+    const handleQuickConvert = async (tokenType: 'usdc' | 'usdce') => {
+        if (!tradingAddress) return;
+        setIsQuickConverting(true);
+        try {
+            const tokenAddr = tokenType === 'usdc' ? POLYGON_USDC_NATIVE : POLYGON_USDC_E;
+            const tokenBalance = tokenType === 'usdc' ? eoaUsdcNative : eoaUsdc;
+            const amountRaw = tokenBalance?.value || 0n;
+
+            if (amountRaw === 0n) return;
+
+            // 1. Get bridge deposit address (EVM)
+            const addresses = await bridgeDeposit.mutateAsync(tradingAddress);
+            const target = (addresses as any).address?.evm || (addresses as any).evm;
+
+            if (!target) throw new Error('No bridge address returned');
+
+            // 2. Trigger transfer
+            const hash = await writeContractAsync({
+                address: tokenAddr,
+                abi: ERC20_TRANSFER_ABI,
+                functionName: 'transfer',
+                args: [target as Address, amountRaw],
+            });
+
+            toast({
+                title: 'Conversion started',
+                description: 'Bridging your funds to pUSD…',
+            });
+
+            if (publicClient) {
+                await publicClient.waitForTransactionReceipt({ hash });
+            }
+
+            toast({
+                title: 'Transfer successful',
+                description: 'Funds are being converted to pUSD. They will appear in your trading wallet shortly.',
+            });
+
+            await Promise.all([refetchEoaUsdc(), refetchEoaUsdcNative()]);
+        } catch (err: any) {
+            toast({
+                title: 'Conversion failed',
+                description: err?.message || 'Failed to trigger conversion',
+                variant: 'destructive',
+            });
+        } finally {
+            setIsQuickConverting(false);
+        }
+    };
+
+    // Auto-sync balances when bridge status changes
+
+    const { data: status } = useBridgeStatus(tradingAddress, isOpen);
+    
+    React.useEffect(() => {
+        if (status?.status === 'completed') {
+            toast({
+                title: 'Bridge Deposit Confirmed',
+                description: 'Your funds have been converted to pUSD and are ready for trading.',
+            });
+            // Refresh all relevant balances
+            Promise.all([
+                refetchSafePusd(),
+                refetchSafeUsdc(),
+                refetchEoaPusd(),
+                refetchEoaUsdc(),
+                triggerReResolution()
+            ]).catch(console.error);
+        }
+    }, [status?.status, refetchSafePusd, refetchSafeUsdc, refetchEoaPusd, refetchEoaUsdc, triggerReResolution]);
+
     if (!tradingAddress) return null;
+
+
 
     return (
         <Dialog open={isOpen} onOpenChange={onClose}>
@@ -719,9 +889,186 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                         />
                     )}
 
-                    {/* Transfer pUSD to trading wallet row */}
+                    {/* Quick Convert Banner */}
+                    {hasAnyUsdc && (
+                        <div className="bg-[#16A34A]/10 border border-[#16A34A]/30 rounded-2xl p-4 flex items-center justify-between gap-4 animate-in fade-in slide-in-from-top-2">
+                            <div className="space-y-1">
+                                <div className="text-[13px] font-bold text-white flex items-center gap-2">
+                                    <Repeat className="w-3.5 h-3.5 text-[#4ADE80]" />
+                                    Convert to pUSD
+                                </div>
+                                <p className="text-[11px] text-[#86EFAC]/80 leading-tight">
+                                    You have {nativeUsdcValue > 0.1 ? `$${nativeUsdcValue.toFixed(2)} USDC` : ''} 
+                                    {nativeUsdcValue > 0.1 && usdceValue > 0.1 ? ' and ' : ''}
+                                    {usdceValue > 0.1 ? `$${usdceValue.toFixed(2)} USDC.e` : ''} in your wallet.
+                                </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                {nativeUsdcValue > 0.1 && (
+                                    <button 
+                                        onClick={() => handleQuickConvert('usdc')}
+                                        disabled={isQuickConverting}
+                                        className="h-8 px-3 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-[11px] font-bold transition-all disabled:opacity-50"
+                                    >
+                                        {isQuickConverting ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Convert USDC'}
+                                    </button>
+                                )}
+                                {usdceValue > 0.1 && (
+                                    <button 
+                                        onClick={() => handleQuickConvert('usdce')}
+                                        disabled={isQuickConverting}
+                                        className="h-8 px-3 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-[11px] font-bold transition-all disabled:opacity-50"
+                                    >
+                                        {isQuickConverting ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Convert USDC.e'}
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Bridge Funds (Multi-chain) */}
+
+                    <div className="bg-[#1e293b]/30 border border-[#334155]/50 rounded-2xl p-5 space-y-4 shadow-sm">
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-xl bg-[#3b82f6]/20 flex items-center justify-center shrink-0 border border-[#3b82f6]/30">
+                                    <ExternalLink className="w-4 h-4 text-[#3b82f6]" />
+                                </div>
+                                <div className="text-[14px] font-bold text-white tracking-tight">
+                                    Deposit Funds
+                                </div>
+                            </div>
+                            <div className="text-[10px] font-black uppercase tracking-[0.1em] text-[#3b82f6] bg-[#3b82f6]/10 border border-[#3b82f6]/25 rounded px-2 py-0.5 shadow-sm">
+                                Multi-Chain
+                            </div>
+                        </div>
+
+                        {bridgeStep === 'selection' && (
+                            <div className="space-y-4">
+                                <p className="text-[12px] text-gray-400 leading-relaxed opacity-90">
+                                    Bridge assets from Ethereum, Solana, Base, and more. All deposits are <span className="text-[#3b82f6] font-bold">automatically converted to pUSD</span> on Polygon.
+                                </p>
+                                
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="space-y-1.5">
+                                        <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 ml-1">Source Chain</label>
+                                        <select 
+                                            value={selectedChain} 
+                                            onChange={(e) => handleChainChange(e.target.value)}
+                                            className="w-full bg-[#0d0e12] border border-white/10 rounded-xl px-3 h-[42px] text-[13px] font-bold text-white outline-none focus:border-[#3b82f6]/50 transition-colors appearance-none cursor-pointer"
+                                            disabled={loadingAssets}
+                                        >
+                                            <option value="" disabled>{loadingAssets ? 'Loading chains...' : 'Select Chain'}</option>
+                                            {chains.map(c => (
+                                                <option key={c.id} value={c.name}>{c.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 ml-1">Token</label>
+                                        <select 
+                                            value={selectedToken?.symbol || ''} 
+                                            onChange={(e) => {
+                                                const token = availableTokens.find(t => t.symbol === e.target.value);
+                                                if (token) setSelectedToken(token);
+                                            }}
+                                            disabled={!selectedChain}
+                                            className="w-full bg-[#0d0e12] border border-white/10 rounded-xl px-3 h-[42px] text-[13px] font-bold text-white outline-none focus:border-[#3b82f6]/50 transition-colors appearance-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                        >
+                                            <option value="" disabled>Select Token</option>
+                                            {availableTokens.map(t => (
+                                                <option key={t.address} value={t.symbol}>{t.symbol}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div className="flex-1 flex items-center gap-3 bg-[#0d0e12] border border-white/10 rounded-xl px-4 focus-within:border-[#3b82f6]/50 transition-colors h-[46px]">
+                                    <span className="text-[15px] font-bold text-gray-500">$</span>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        inputMode="decimal"
+                                        placeholder="0.00"
+                                        value={bridgeAmount}
+                                        onChange={(e) => setBridgeAmount(e.target.value)}
+                                        className="flex-1 bg-transparent outline-none text-[15px] font-bold text-white py-2 placeholder:text-gray-600 w-full"
+                                    />
+                                    {selectedToken && (
+                                        <span className="text-[11px] font-black text-gray-500 uppercase">Min ${selectedToken.minCheckoutUsd}</span>
+                                    )}
+                                </div>
+
+                                <button
+                                    onClick={handleInitiateBridge}
+                                    disabled={!selectedChain || !selectedToken || parseFloat(bridgeAmount || '0') < (selectedToken?.minCheckoutUsd || 0) || isBridging}
+                                    className="w-full h-[46px] rounded-xl bg-[#3b82f6] hover:bg-[#2563eb] disabled:bg-[#3b82f6]/40 disabled:text-white/40 disabled:cursor-not-allowed text-white text-[14px] font-bold transition-all active:scale-[0.98] flex items-center justify-center gap-2 shadow-lg shadow-blue-900/20"
+                                >
+                                    {isBridging ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Get Deposit Address'}
+                                </button>
+                            </div>
+                        )}
+
+                        {bridgeStep === 'deposit' && (
+                            <div className="space-y-5">
+                                <div className="p-4 bg-[#0d0e12] border border-[#3b82f6]/30 rounded-xl space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <div className="text-[11px] font-black uppercase text-gray-500 tracking-wider">Deposit {selectedToken?.symbol} to {selectedChain}</div>
+                                        <button onClick={resetBridge} className="text-[10px] text-[#3b82f6] hover:underline font-bold">Change</button>
+                                    </div>
+                                    
+                                    <div className="flex items-center gap-3">
+                                        <div className="flex-1 bg-white/5 border border-white/5 rounded-lg px-3 py-2 text-[13px] font-mono text-gray-300 break-all select-all">
+                                            {getChainAddress()}
+                                        </div>
+                                        <button 
+                                            onClick={() => handleCopy(getChainAddress() || '', 'bridge-addr')}
+                                            className="shrink-0 w-9 h-9 rounded-lg bg-[#3b82f6]/20 flex items-center justify-center border border-[#3b82f6]/30 hover:bg-[#3b82f6]/30 transition-colors"
+                                        >
+                                            {copiedKey === 'bridge-addr' ? <Check className="w-4 h-4 text-green-400" /> : <Copy className="w-4 h-4 text-[#3b82f6]" />}
+                                        </button>
+                                    </div>
+
+                                    <div className="flex items-start gap-2 pt-1">
+                                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                                        <p className="text-[11px] text-amber-200/70 leading-normal">
+                                            Send only <span className="text-white font-bold">{selectedToken?.symbol}</span> via <span className="text-white font-bold">{selectedChain}</span> network. Other assets will be lost.
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center gap-3">
+                                    <div className="flex-1 h-px bg-white/5" />
+                                    <div className="text-[10px] font-black uppercase text-gray-600 tracking-widest">Transaction Status</div>
+                                    <div className="flex-1 h-px bg-white/5" />
+                                </div>
+
+                                <div className="flex items-center justify-between px-2">
+                                    <div className="flex items-center gap-3">
+                                        <div className="w-2 h-2 rounded-full bg-[#3b82f6] animate-pulse" />
+                                        <div className="text-[12px] font-bold text-white">
+                                            {status?.deposits && status.deposits.length > 0 
+                                                ? `Deposit of ${status.deposits[0].amount} detected…`
+                                                : 'Waiting for deposit…'}
+                                        </div>
+                                    </div>
+                                    <div className="text-[11px] text-gray-500 font-medium">
+                                        {status?.deposits?.[0]?.status || 'Auto-syncing'}
+                                    </div>
+                                </div>
+
+                                <p className="text-[11px] text-gray-500 text-center px-4 leading-relaxed">
+                                    Once detected, your funds will be bridged and converted to pUSD. This typically takes 5-15 minutes depending on the network.
+                                </p>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Move pUSD to Trading Wallet row (Legacy/Direct) */}
                     {showTransferRow && (
                         <div className="bg-[#0094FF]/8 border border-[#0094FF]/25 rounded-2xl p-5 space-y-4 shadow-sm transition-all hover:bg-[#0094FF]/10">
+
                             <div className="flex items-center gap-2.5">
                                 <div className="w-8 h-8 rounded-xl bg-[#0094FF]/20 flex items-center justify-center shrink-0 border border-[#0094FF]/30">
                                     <ArrowDownToLine className="w-4 h-4 text-[#0094FF]" />
