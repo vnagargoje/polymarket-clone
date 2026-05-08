@@ -30,6 +30,8 @@ export default [
     route("api/relayer/*", "routes/api/relayer/$.ts"),
     route("api/trade", "routes/api/trade/route.ts"),
     route("api/bridge-deposit", "routes/api/bridge-deposit.ts"),
+    route("api/bridge-assets", "routes/api/bridge-assets.ts"),
+    route("api/bridge-status", "routes/api/bridge-status.ts"),
     route("api/trades", "routes/api/trades.ts"),
     route("api/trading-wallet", "routes/api/trading-wallet.ts"),
     route(":category", "routes/$category.tsx"),
