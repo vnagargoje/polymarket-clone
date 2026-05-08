@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useCallback } from 'react';
 import { useAccount, useBalance, useWriteContract, usePublicClient, useWalletClient } from 'wagmi';
 import { polygon } from 'wagmi/chains';
-import { encodeFunctionData, maxUint256, parseUnits, type Address } from 'viem';
+import { encodeFunctionData, maxUint256, parseUnits, getAddress, type Address } from 'viem';
 import { RelayClient, RelayerTxType } from '@polymarket/builder-relayer-client';
 import {
     Copy,
@@ -460,7 +460,7 @@ function WrapToPusdSection({
 export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const { address: eoaAddress } = useAccount();
     const { walletAddress: tradingAddress, isProxyWallet } = useTradingWallet();
-    const { setTradingState } = useStore();
+    const { trading, setTradingState } = useStore();
     const { triggerReResolution } = useEnableTrading();
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
     const { data: walletClient } = useWalletClient();
@@ -614,8 +614,14 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const getRelayerClient = useCallback(() => {
         if (!walletClient) throw new Error('Wallet signer not ready. Please reconnect your wallet.');
         const host = typeof window !== 'undefined' ? `${window.location.origin}/api/relayer` : '/api/relayer';
-        return new RelayClient(host, 137, walletClient as any, undefined, RelayerTxType.SAFE);
-    }, [walletClient]);
+        const chainId = walletClient.chain?.id || 137;
+        
+        // Use SAFE as default initialization; the specific execution methods 
+        // (like executeDepositWalletBatch) handle their own domain logic internally.
+        // The 4th argument in this SDK version is BuilderConfig, which we leave undefined.
+        console.log(`[Relayer] Init: chainId=${chainId}, tradingAddress=${tradingAddress || 'none'}`);
+        return new RelayClient(host, chainId, walletClient as any, undefined, RelayerTxType.SAFE);
+    }, [walletClient, trading.signatureType, tradingAddress]);
 
     // EOA's USDC.e balance — source for optional USDC.e -> pUSD conversion
     const { data: eoaUsdc, refetch: refetchEoaUsdc } = useBalance({
@@ -811,11 +817,87 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
             const relayer = getRelayerClient();
 
+            // 1. Ensure the trading wallet is deployed.
+            // If the store says it's not deployed, double-check on-chain.
+            let isDeployed = trading.isProxyDeployed;
+            if (!isDeployed && publicClient && tradingAddress) {
+                const code = await publicClient.getBytecode({ address: tradingAddress });
+                if (code && code.length > 2) {
+                    isDeployed = true;
+                    setTradingState('isProxyDeployed', true);
+                }
+            }
+
+            // 2. If still not deployed, trigger deployment via the relayer.
+            if (!isDeployed) {
+                console.log(`[Withdraw] Proxy not deployed at ${tradingAddress}. Triggering deployment...`);
+                setWithdrawStatus('Deploying wallet…');
+                try {
+                    const deployResp = trading.signatureType === 3
+                        ? await relayer.deployDepositWallet()
+                        : await relayer.deploy();
+                    console.log(`[Withdraw] Deployment tx submitted: ${deployResp.hash}. Waiting for confirmation...`);
+                    await deployResp.wait();
+
+                    // Polling loop: Wait for bytecode to be visible (Polygon indexing can be slow)
+                    if (publicClient && tradingAddress) {
+                        for (let i = 0; i < 10; i++) {
+                            console.log(`[Withdraw] Polling for bytecode visibility (attempt ${i + 1}/10)...`);
+                            const code = await publicClient.getBytecode({ address: tradingAddress });
+                            if (code && code.length > 2) {
+                                console.log(`[Withdraw] Bytecode visible at ${tradingAddress}`);
+                                isDeployed = true;
+                                break;
+                            }
+                            await new Promise(res => setTimeout(res, 2000));
+                        }
+                    }
+
+                    setTradingState('isProxyDeployed', true);
+                } catch (deployErr: any) {
+                    console.error('[Withdraw] Deployment failed:', deployErr);
+                    const msg = String(deployErr.message || deployErr).toLowerCase();
+                    if (!msg.includes('already deployed') && !msg.includes('safe exists')) {
+                        throw deployErr;
+                    }
+                    setTradingState('isProxyDeployed', true);
+                }
+            }
+
+            console.log(`[Withdraw] Executing withdrawal from ${tradingAddress} (type: ${trading.signatureType})...`);
             setWithdrawStatus('Requesting relayer…');
-            const relayed = await relayer.execute(
-                [{ to: withdrawTokenAddress as Address, data: transferData, value: '0' }],
-                `Withdraw ${parsedWithdrawAmount.toFixed(2)} ${withdrawTokenLabel} to connected wallet`,
-            );
+
+            let relayed;
+            if (trading.signatureType === 3) {
+                // Type 3: Deposit Wallet (ERC-1271)
+                const deadline = Math.floor(Date.now() / 1000 + 3600).toString(); // 1 hour deadline
+                try {
+                    relayed = await relayer.executeDepositWalletBatch(
+                        [{ target: getAddress(withdrawTokenAddress), data: transferData, value: '0' }],
+                        getAddress(tradingAddress),
+                        deadline
+                    );
+                } catch (batchErr: any) {
+                    console.error('[Withdraw] Batch execution failed:', batchErr);
+                    // If MetaMask rejects the Deposit Wallet domain, try the standard Safe execution path as a fallback.
+                    // This can happen if the relayer backend sees the account as a Safe despite the local type setting.
+                    if (String(batchErr).includes('internal accounts')) {
+                        console.log('[Withdraw] MetaMask internal account error detected. Falling back to standard execution...');
+                        relayed = await relayer.execute(
+                            [{ to: getAddress(withdrawTokenAddress), data: transferData, value: '0' }],
+                            `Withdraw ${parsedWithdrawAmount.toFixed(2)} ${withdrawTokenLabel} to connected wallet`,
+                        );
+                    } else {
+                        throw batchErr;
+                    }
+                }
+            } else {
+                // Type 2: Gnosis Safe (Default)
+                relayed = await relayer.execute(
+                    [{ to: getAddress(withdrawTokenAddress), data: transferData, value: '0' }],
+                    `Withdraw ${parsedWithdrawAmount.toFixed(2)} ${withdrawTokenLabel} to connected wallet`,
+                );
+            }
 
             setWithdrawStatus('Confirming…');
             const result = await relayed.wait();
