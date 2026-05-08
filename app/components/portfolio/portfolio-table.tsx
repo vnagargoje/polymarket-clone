@@ -20,15 +20,28 @@ interface Position {
     eventSlug?: string;
     icon?: string;
     status?: 'WIN' | 'LOSS' | 'OPEN';
+    redeemable?: boolean;
+    redeemableAmount?: number;
+    currentValue?: number;
+    outcomeIndex?: number;
+    negativeRisk?: boolean;
+    initialValue?: number;
 }
 
 interface PortfolioTableProps {
     activePositions: Position[];
     closedPositions: Position[];
     trades?: UserTrade[];
+    onClaimPosition?: (position: {
+        conditionId: string;
+        outcomeIndex: number;
+        size: number;
+        negativeRisk?: boolean;
+    }) => void;
+    isClaiming?: boolean;
 }
 
-export function PortfolioTable({ activePositions, closedPositions, trades = [] }: PortfolioTableProps) {
+export function PortfolioTable({ activePositions, closedPositions, trades = [], onClaimPosition, isClaiming }: PortfolioTableProps) {
     const [activeTab, setActiveTab] = useState<'active' | 'history' | 'trades'>('active');
     const [searchQuery, setSearchQuery] = useState('');
     const [currentPage, setCurrentPage] = useState(1);
@@ -221,7 +234,7 @@ export function PortfolioTable({ activePositions, closedPositions, trades = [] }
                                                     <td className="py-6 px-7">
                                                         <div className="space-y-0.5">
                                                             <p className="text-sm font-semibold text-[#E1E4E8] tracking-tight">{pos.size.toLocaleString()} <span className="text-[#404557] font-medium text-[11px]">shares</span></p>
-                                                            <p className="text-[10px] font-medium text-[#404557]">{formatCurrency(pos.size * pos.avgPrice)} cost</p>
+                                                            <p className="text-[10px] font-medium text-[#404557]">{pos.initialValue !== undefined ? formatCurrency(pos.initialValue) : formatCurrency(pos.size * pos.avgPrice)} cost</p>
                                                         </div>
                                                     </td>
                                                     <td className="py-6 px-7">
@@ -241,9 +254,22 @@ export function PortfolioTable({ activePositions, closedPositions, trades = [] }
                                                         </div>
                                                     </td>
                                                     <td className="py-6 px-7 text-right">
-                                                        {pos.status === 'WIN' ? (
-                                                            <Button size="sm" className="bg-surge-purple hover:bg-surge-purple/90 text-[10px] font-black px-4 h-8 rounded-lg shadow-lg shadow-surge-purple/20 transition-all active:scale-[0.98]">
-                                                                Claim {formatCurrency(pos.size)}
+                                                        {pos.redeemable ? (
+                                                            <Button
+                                                                size="sm"
+                                                                disabled={!pos.redeemable || isClaiming}
+                                                                onClick={() => onClaimPosition?.({
+                                                                    conditionId: pos.conditionId,
+                                                                    outcomeIndex: Number(pos.outcomeIndex) || 0,
+                                                                    size: Number(pos.size) || 0,
+                                                                    negativeRisk: pos.negativeRisk,
+                                                                })}
+                                                                className={cn(
+                                                                    "text-[10px] font-black px-4 h-8 rounded-lg shadow-lg transition-all active:scale-[0.98]",
+                                                                    isClaiming ? "bg-muted/20 text-muted-foreground border border-border/50" : "bg-surge-purple hover:bg-surge-purple/90 text-white shadow-surge-purple/20"
+                                                                )}
+                                                            >
+                                                                {isClaiming ? 'Claiming…' : `Claim ${formatCurrency(pos.redeemableAmount ?? pos.currentValue ?? 0)}`}
                                                             </Button>
                                                         ) : (
                                                             <Link to={`/event/${pos.eventSlug || pos.conditionId}`}>
