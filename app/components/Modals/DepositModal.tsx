@@ -619,7 +619,6 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
         // Use SAFE as default initialization; the specific execution methods 
         // (like executeDepositWalletBatch) handle their own domain logic internally.
         // The 4th argument in this SDK version is BuilderConfig, which we leave undefined.
-        console.log(`[Relayer] Init: chainId=${chainId}, tradingAddress=${tradingAddress || 'none'}`);
         return new RelayClient(host, chainId, walletClient as any, undefined, RelayerTxType.SAFE);
     }, [walletClient, trading.signatureType, tradingAddress]);
 
@@ -830,22 +829,18 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
             // 2. If still not deployed, trigger deployment via the relayer.
             if (!isDeployed) {
-                console.log(`[Withdraw] Proxy not deployed at ${tradingAddress}. Triggering deployment...`);
                 setWithdrawStatus('Deploying wallet…');
                 try {
                     const deployResp = trading.signatureType === 3
                         ? await relayer.deployDepositWallet()
                         : await relayer.deploy();
-                    console.log(`[Withdraw] Deployment tx submitted: ${deployResp.hash}. Waiting for confirmation...`);
                     await deployResp.wait();
 
                     // Polling loop: Wait for bytecode to be visible (Polygon indexing can be slow)
                     if (publicClient && tradingAddress) {
                         for (let i = 0; i < 10; i++) {
-                            console.log(`[Withdraw] Polling for bytecode visibility (attempt ${i + 1}/10)...`);
                             const code = await publicClient.getBytecode({ address: tradingAddress });
                             if (code && code.length > 2) {
-                                console.log(`[Withdraw] Bytecode visible at ${tradingAddress}`);
                                 isDeployed = true;
                                 break;
                             }
@@ -864,7 +859,6 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                 }
             }
 
-            console.log(`[Withdraw] Executing withdrawal from ${tradingAddress} (type: ${trading.signatureType})...`);
             setWithdrawStatus('Requesting relayer…');
 
             let relayed;
@@ -882,7 +876,6 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                     // If MetaMask rejects the Deposit Wallet domain, try the standard Safe execution path as a fallback.
                     // This can happen if the relayer backend sees the account as a Safe despite the local type setting.
                     if (String(batchErr).includes('internal accounts')) {
-                        console.log('[Withdraw] MetaMask internal account error detected. Falling back to standard execution...');
                         relayed = await relayer.execute(
                             [{ to: getAddress(withdrawTokenAddress), data: transferData, value: '0' }],
                             `Withdraw ${parsedWithdrawAmount.toFixed(2)} ${withdrawTokenLabel} to connected wallet`,
