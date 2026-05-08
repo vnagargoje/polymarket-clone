@@ -329,23 +329,27 @@ export function useTrading() {
                 ? computeBuyAmounts(effectiveSize, effectivePrice, { isMarket })
                 : computeSellAmounts(effectiveSize, effectivePrice, { isMarket });
 
-            // Market BUY should treat entered dollar amount as all-in spend.
-            // CLOB enforces collateral >= makerAmount + taker fee, so reduce
-            // maker side by fee headroom before signing/posting.
+            // Market BUY treats entered dollars as all-in spend (fees included).
+            // CLOB also enforces a hard minimum maker amount of $1.00 for
+            // marketable BUY orders, so clamp maker to >= $1.00.
             let buyFeeRateBps = 0;
             if (sideNum === 0) {
                 buyFeeRateBps = await getFeeRate(tokenId);
                 if (isMarket) {
                     const quoteBudget = Number.isFinite(marketAmount) ? marketAmount : 0;
-                    // Market BUY input is interpreted as collateral to commit
-                    // (maker side), not all-in total. Fees are charged on top
-                    // from available pUSD balance and are validated in preflight.
-                    // Keep a hard $1 maker minimum for CLOB market orders.
-                    const makerBudget = Math.floor(quoteBudget * 100) / 100;
-                    if (makerBudget < 1) {
-                        throw new Error('Minimum market BUY is $1.00 collateral.');
+                    // Keep a hard $1 all-in minimum for market BUY orders.
+                    const totalBudget = Math.floor(quoteBudget * 100) / 100;
+                    if (totalBudget < 1) {
+                        throw new Error('Minimum market BUY is $1.00 total (including fees).');
                     }
 
+                    const feeRate = buyFeeRateBps > 0 ? buyFeeRateBps / 10_000 : 0;
+                    const feeMultiplier = feeRate > 0
+                        ? (1 + feeRate * (1 - effectivePrice))
+                        : 1;
+                    // Use ceil so tiny fee headroom doesn't round maker below
+                    // CLOB's $1.00 market-BUY maker minimum.
+                    const makerBudget = Math.max(1, Math.ceil((totalBudget / feeMultiplier) * 100) / 100);
                     const feeAwareSize = makerBudget / effectivePrice;
                     const recomputed = computeBuyAmounts(feeAwareSize, effectivePrice, { isMarket });
                     makerAmount = recomputed.makerAmount;
@@ -648,6 +652,18 @@ export function useTrading() {
                 description: msg,
                 variant: "destructive",
             });
+
+            // Mirror the snackbar message in developer logs with raw context
+            // to speed up debugging of relayer/CLOB edge cases.
+            console.error('[Trade Error]', {
+                message: msg,
+                rawMessage: rawMsg,
+                signatureType: trading.signatureType,
+                proxyAddress: trading.proxyAddress,
+                nextRequiredAction: trading.nextRequiredAction,
+                error,
+            });
+
             throw new Error(msg);
         } finally {
             setIsSubmitting(false);

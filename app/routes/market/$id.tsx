@@ -166,6 +166,16 @@ function parseExpirationOption(opt: string): number {
     return 0;
 }
 
+function estimateBuyFeeUsd(makerUsd: number, price: number, feeRateBps: number): number {
+    if (!Number.isFinite(makerUsd) || makerUsd <= 0) return 0;
+    if (!Number.isFinite(price) || price <= 0 || price >= 1) return 0;
+    const rate = feeRateBps > 0 ? feeRateBps / 10_000 : 0;
+    if (rate <= 0) return 0;
+    const makerMicros = Math.round(makerUsd * 1e6);
+    const feeMicros = Math.ceil(makerMicros * rate * (1 - price));
+    return feeMicros / 1e6;
+}
+
 export default function MarketPage() {
     const { id, slug } = useParams<{ id?: string; slug?: string }>();
     const marketId = (slug || id) as string;
@@ -190,6 +200,7 @@ export default function MarketPage() {
     const [expirationOption, setExpirationOption] = useState<string>('5m');
     const [isExpirationDropdownOpen, setIsExpirationDropdownOpen] = useState(false);
     const [sellStep, setSellStep] = useState<'input' | 'confirm' | 'success'>('input');
+    const [buyFeeRateBps, setBuyFeeRateBps] = useState<number>(0);
     const navigate = useNavigate();
 
     const { address } = useAccount();
@@ -940,6 +951,45 @@ export default function MarketPage() {
     const activeOutcome = isBinaryMain
         ? outcomesWithLivePrices?.find((o: any) => o.name === 'Yes') || outcomesWithLivePrices?.[0]
         : outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId) || outcomesWithLivePrices?.[0];
+    const activeTokenId = activeOutcome?.clobTokenId;
+
+    useEffect(() => {
+        let cancelled = false;
+        const apiKeys = trading.apiKeys;
+        if (!activeTokenId || !address || !apiKeys?.apiKey || !apiKeys?.secret || !apiKeys?.passphrase) {
+            setBuyFeeRateBps(0);
+            return;
+        }
+
+        const loadFeeRate = async () => {
+            try {
+                const res = await fetch('/api/trade', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'get-fee-rate',
+                        tokenId: activeTokenId,
+                        apiKeys,
+                        address,
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                const bps = Number(data?.base_fee ?? data?.fee_rate_bps ?? data?.feeRateBps ?? 0);
+                if (!cancelled) {
+                    setBuyFeeRateBps(Number.isFinite(bps) ? bps : 0);
+                }
+            } catch {
+                if (!cancelled) {
+                    setBuyFeeRateBps(0);
+                }
+            }
+        };
+
+        loadFeeRate();
+        return () => {
+            cancelled = true;
+        };
+    }, [activeTokenId, trading.apiKeys, address]);
 
     const yesOutcome = outcomesWithLivePrices?.find((o: any) => o.name === 'Yes');
     const noOutcome = outcomesWithLivePrices?.find((o: any) => o.name === 'No');
@@ -957,6 +1007,36 @@ export default function MarketPage() {
     // Display price should favor the actual side outcome's price
     const displayPrice = side === 'YES' ? (yesPrice || 0) : (noPrice || 0);
     const displayCent = side === 'YES' ? roundedYes : roundedNo;
+
+    const buyPayableNow = useMemo(() => {
+        if (tradeType !== 'BUY') {
+            return { totalUsd: 0, feeUsd: 0 };
+        }
+
+        if (orderType === 'Market') {
+            const inputTotal = Math.floor((parseFloat(marketAmount || '0') || 0) * 100) / 100;
+            if (!Number.isFinite(inputTotal) || inputTotal <= 0) {
+                return { totalUsd: 0, feeUsd: 0 };
+            }
+
+            const marketPriceForOrder = 0.99;
+            const rate = buyFeeRateBps > 0 ? buyFeeRateBps / 10_000 : 0;
+            const multiplier = rate > 0 ? (1 + rate * (1 - marketPriceForOrder)) : 1;
+            const makerUsd = Math.max(1, Math.ceil((inputTotal / multiplier) * 100) / 100);
+            const feeUsd = estimateBuyFeeUsd(makerUsd, marketPriceForOrder, buyFeeRateBps);
+            const totalUsd = makerUsd + feeUsd;
+            return { totalUsd, feeUsd };
+        }
+
+        const shareCount = parseFloat(shares || '0') || 0;
+        const limitPx = parseFloat(limitPrice || '0') || displayPrice || 0;
+        if (shareCount <= 0 || limitPx <= 0) {
+            return { totalUsd: 0, feeUsd: 0 };
+        }
+        const makerUsd = shareCount * limitPx;
+        const feeUsd = estimateBuyFeeUsd(makerUsd, limitPx, buyFeeRateBps);
+        return { totalUsd: makerUsd + feeUsd, feeUsd };
+    }, [tradeType, orderType, marketAmount, shares, limitPrice, displayPrice, buyFeeRateBps]);
 
     const maxShares = useMemo(() => {
         const balance = trading.balance || 0;
@@ -2413,8 +2493,8 @@ export default function MarketPage() {
                                             {
                                                 isSubmitting ? 'Signing...' : tradeType === 'BUY' ? (
                                                     orderType === 'Market'
-                                                        ? `Buy ${outcomeLabels[side]} · $${marketAmount || '0'}`
-                                                        : `Place Limit ${outcomeLabels[side]} · $${(parseFloat(shares || '0') * parseFloat(limitPrice || '0')).toFixed(2)}`
+                                                        ? `Buy ${outcomeLabels[side]} · $${buyPayableNow.totalUsd.toFixed(2)} incl fees`
+                                                        : `Place Limit ${outcomeLabels[side]} · $${buyPayableNow.totalUsd.toFixed(2)} incl fees`
                                                 ) : (
                                                     !activePosition ? `No ${outcomeLabels[side]} shares to sell` :
                                                         parseFloat(shares || '0') > parseFloat(activePosition.size) ? 'Insufficient shares' :
