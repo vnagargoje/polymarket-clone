@@ -86,6 +86,62 @@ function baseHeaders(request: Request): Record<string, string> {
     return out;
 }
 
+function sleep(ms: number) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function errorDetail(err: unknown): string {
+    const parts: string[] = [];
+    let current: any = err;
+
+    for (let depth = 0; current && depth < 4; depth += 1) {
+        const name = current?.name ? `${current.name}: ` : '';
+        const code = current?.code ? ` (${current.code})` : '';
+        const message = current?.message ? `${name}${current.message}${code}` : String(current);
+        if (message && !parts.includes(message)) parts.push(message);
+        current = current?.cause;
+    }
+
+    return parts.join(' | ') || String(err);
+}
+
+function isDnsResolutionError(err: unknown): boolean {
+    const detail = errorDetail(err);
+    return /ENOTFOUND|EAI_AGAIN|ERR_INVALID_IP_ADDRESS/i.test(detail);
+}
+
+function isRetryableNetworkError(err: unknown): boolean {
+    const detail = errorDetail(err);
+    return /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|ERR_INVALID_IP_ADDRESS|fetch failed/i.test(detail);
+}
+
+async function fetchRelayerWithRetry(upstreamUrl: string, init: RequestInit, method: string) {
+    const maxAttempts = method === 'GET' || method === 'HEAD' ? 3 : 2;
+    let lastErr: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+            return await polymarketFetch(upstreamUrl, init);
+        } catch (err) {
+            lastErr = err;
+            const canRetry =
+                attempt < maxAttempts &&
+                (
+                    ((method === 'GET' || method === 'HEAD') && isRetryableNetworkError(err)) ||
+                    // POST /submit carries signed, nonce-sensitive payloads. Only retry if the
+                    // failure happened before any connection could be made (DNS/setup), avoiding
+                    // accidental duplicate submissions when the relayer received the first request.
+                    (!(method === 'GET' || method === 'HEAD') && isDnsResolutionError(err))
+                );
+
+            if (!canRetry) break;
+            await sleep(250 * attempt);
+        }
+    }
+
+    throw lastErr;
+}
+
 async function proxy(request: Request, splat: string) {
     if (!splat) {
         return Response.json({ error: 'path required' }, { status: 400 });
@@ -120,7 +176,7 @@ async function proxy(request: Request, splat: string) {
     if (bodyText.length > 0) init.body = bodyText;
 
     try {
-        const upstream = await polymarketFetch(upstreamUrl, init);
+        const upstream = await fetchRelayerWithRetry(upstreamUrl, init, request.method);
         const raw = await upstream.text();
 
         return new Response(raw, {
@@ -132,7 +188,11 @@ async function proxy(request: Request, splat: string) {
         });
     } catch (err) {
         return Response.json(
-            { error: 'Relayer proxy failed', detail: String(err) },
+            {
+                error: 'Relayer proxy failed',
+                detail: errorDetail(err),
+                upstream: `${RELAYER_API_URL}${relayerPath}`,
+            },
             { status: 502 },
         );
     }
