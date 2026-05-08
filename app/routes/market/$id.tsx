@@ -208,6 +208,16 @@ export default function MarketPage() {
     const [orderBookSide, setOrderBookSide] = useState<'YES' | 'NO'>('YES');
 
     const [isOutcomesExpanded, setIsOutcomesExpanded] = useState(false);
+
+    const handleSelectSide = (nextSide: 'YES' | 'NO') => {
+        setSide(nextSide);
+        if (outcomesWithLivePrices?.length && nextSide) {
+            const sideOutcome = outcomesWithLivePrices.find(o => o.name === (nextSide === 'YES' ? 'Yes' : 'No'));
+            if (sideOutcome) {
+                setSelectedOutcomeId(sideOutcome.id);
+            }
+        }
+    };
     const [isRulesExpanded, setIsRulesExpanded] = useState(true);
 
     // Sticky Shrinking Header State
@@ -908,13 +918,16 @@ export default function MarketPage() {
     }, [selectedOutcomeId]);
 
     const chartOutcomes: OutcomeSeries[] = useMemo(() => {
-        if (!outcomesWithLivePrices) return [];
+        if (!outcomesWithLivePrices?.length) return [];
         const isBin = outcomes?.length === 2;
 
-        // Use activeOutcome if it exists, otherwise use selectedOutcomeId
-        const active = outcomesWithLivePrices.find(o =>
-            (isBin ? o.name === 'Yes' : o.id === selectedOutcomeId)
-        ) || outcomesWithLivePrices[0];
+        // Use the selected outcome when present, otherwise default to YES for binary.
+        const active = selectedOutcomeId
+            ? outcomesWithLivePrices.find(o => o.id === selectedOutcomeId)
+            : (isBin
+                ? outcomesWithLivePrices.find(o => o.name === 'Yes')
+                : outcomesWithLivePrices.find(o => o.id === selectedOutcomeId)
+            ) || outcomesWithLivePrices[0];
 
         const eligible = outcomesWithLivePrices.filter(o => {
             if (isBin && o.name === 'No') return false;
@@ -936,7 +949,8 @@ export default function MarketPage() {
                 return set;
             })();
 
-        return finalSet
+        const filteredOutcomes = finalSet.filter((o): o is NonNullable<typeof o> => Boolean(o));
+        return filteredOutcomes
             .map((o, i) => ({
                 id: o.id,
                 name: (isBin && o.name === 'Yes') ? (market?.title ?? 'Yes') : o.name,
@@ -948,9 +962,11 @@ export default function MarketPage() {
 
     const isBinaryMain = outcomes?.length === 2;
 
-    const activeOutcome = isBinaryMain
-        ? outcomesWithLivePrices?.find((o: any) => o.name === 'Yes') || outcomesWithLivePrices?.[0]
-        : outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId) || outcomesWithLivePrices?.[0];
+    const activeOutcome = selectedOutcomeId
+        ? outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId)
+        : isBinaryMain
+            ? outcomesWithLivePrices?.find((o: any) => o.name === 'Yes') || outcomesWithLivePrices?.[0]
+            : outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId) || outcomesWithLivePrices?.[0];
     const activeTokenId = activeOutcome?.clobTokenId;
 
     useEffect(() => {
@@ -1156,11 +1172,7 @@ export default function MarketPage() {
                                     traders={market.traderCount || market.commentCount || 0}
                                     closingDate={market.endDate ? formatET(new Date(market.endDate), 'date') : '---'}
                                     isRecurring={isRecurring}
-                                    onVote={(side) => {
-                                        setSide(side.toUpperCase() as 'YES' | 'NO');
-                                        const sideOutcome = outcomesWithLivePrices?.find(o => o.name === (side === 'yes' ? 'Yes' : 'No'));
-                                        if (sideOutcome) setSelectedOutcomeId(sideOutcome.id);
-                                    }}
+                                    onVote={(side) => handleSelectSide(side.toUpperCase() as 'YES' | 'NO')}
                                 />
 
                                 {/* Chart Area */}
@@ -1842,7 +1854,7 @@ export default function MarketPage() {
                                     /* Figma Section: YES/NO cards (Buy Perspective) */
                                     <div className="grid grid-cols-2 gap-3">
                                         <button
-                                            onClick={() => setSide('YES')}
+                                            onClick={() => handleSelectSide('YES')}
                                             className={cn(
                                                 "relative flex flex-col items-start p-3 rounded-xl transition-all border overflow-hidden h-[95px]",
                                                 side === 'YES'
@@ -1871,7 +1883,7 @@ export default function MarketPage() {
                                         </button>
 
                                         <button
-                                            onClick={() => setSide('NO')}
+                                            onClick={() => handleSelectSide('NO')}
                                             className={cn(
                                                 "relative flex flex-col items-start p-3 rounded-xl transition-all border overflow-hidden h-[95px]",
                                                 side === 'NO'
@@ -1903,7 +1915,7 @@ export default function MarketPage() {
                                     /* Figma Section: YES/NO cards (Sell Perspective) */
                                     <div className="grid grid-cols-2 gap-3 mb-3">
                                         <button
-                                            onClick={() => setSide('YES')}
+                                            onClick={() => handleSelectSide('YES')}
                                             className={cn(
                                                 "relative flex flex-col items-center justify-center py-2.5 rounded-xl transition-all border font-bold uppercase tracking-[0.08em] text-[13px]",
                                                 side === 'YES'
@@ -1915,7 +1927,7 @@ export default function MarketPage() {
                                         </button>
 
                                         <button
-                                            onClick={() => setSide('NO')}
+                                            onClick={() => handleSelectSide('NO')}
                                             className={cn(
                                                 "relative flex flex-col items-center justify-center py-2.5 rounded-xl transition-all border font-bold uppercase tracking-[0.08em] text-[13px]",
                                                 side === 'NO'
