@@ -144,3 +144,32 @@ export type TradingAccountClass =
     | 'fresh_wallet'
     | 'returning_app_wallet'
     | 'existing_polymarket_wallet';
+
+// Bridge API Types
+export interface BridgeToken {
+    name: string;
+    symbol: string;
+    address: string;
+    decimals: number;
+}
+
+export interface BridgeAsset {
+    chainId: string;
+    chainName: string;
+    token: BridgeToken;
+    minCheckoutUsd: number;
+}
+
+export interface DepositAddresses {
+    evm?: string;
+    svm?: string;
+    btc?: string;
+    tvm?: string;
+    [key: string]: string | undefined;
+}
+
+export interface BridgeStatusResponse {
+    status: 'pending' | 'completed' | 'failed';
+    deposits: any[];
+}
+
