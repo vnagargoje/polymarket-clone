@@ -88,9 +88,9 @@ export function WalletPill() {
                             </div>
                         </div>
 
-                        {/* Tradeable pUSD balance on the effective Polymarket funder wallet (V2 collateral) */}
+                        {/* Live trading wallet balance. */}
                         <div className="flex flex-col justify-center">
-                            <span className="text-[9px] text-[#C084FC] font-black tracking-[0.15em] uppercase leading-none mb-1">pUSD</span>
+                            <span className="text-[9px] text-[#C084FC] font-black tracking-[0.15em] uppercase leading-none mb-1">pUSD balance</span>
                             <span className="text-[18px] font-bold text-white tracking-tight leading-none">
                                 ${formattedBalance}
                             </span>
