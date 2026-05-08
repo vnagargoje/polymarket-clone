@@ -21,11 +21,11 @@ export function useWalletSync() {
     const { setWalletAddress, setTradingState, resetTradingState } = useStore();
     const wasConnectedRef = useRef(false);
 
-    // Determine the effective wallet: use the Trading Wallet (Safe/proxy) when
-    // configured, otherwise fall back to the connected EOA.
+    // Determine the effective wallet: use the Trading Wallet (Safe/proxy or deposit wallet)
+    // when configured, otherwise fall back to the connected EOA.
     const trading = useStore((s) => s.trading);
     const effectiveAddress =
-        trading.signatureType === 2 && trading.proxyAddress
+        (trading.signatureType === 2 || trading.signatureType === 3) && trading.proxyAddress
             ? (trading.proxyAddress as `0x${string}`)
             : address;
 

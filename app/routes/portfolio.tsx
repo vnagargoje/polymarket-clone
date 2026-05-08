@@ -57,9 +57,59 @@ export default function PortfolioPage() {
                     getUserTrades(address, { limit: 200 }),
                 ]);
 
+                // Normalize position data to ensure consistent field names
+                const normalizePosition = (pos: any) => {
+                    const size = Number(pos.size) || 0;
+                    const avgPrice = Number(pos.avgPrice) || 0;
+                    const redeemableAmountRaw = Number(pos.redeemableAmount);
+                    const currentValueRaw = Number(pos.currentValue);
+                    const rawCurPrice = Number(pos.curPrice ?? pos.currentPrice);
+                    const hasRedeemableAmount = Number.isFinite(redeemableAmountRaw) && redeemableAmountRaw >= 0;
+                    const hasCurrentValue = Number.isFinite(currentValueRaw) && currentValueRaw >= 0;
+                    const isRedeemable = Boolean(pos.redeemable || pos.claimable || hasRedeemableAmount || hasCurrentValue);
+                    const claimAmount = hasRedeemableAmount ? redeemableAmountRaw : hasCurrentValue ? currentValueRaw : 0;
+                    const curPrice = Number.isFinite(rawCurPrice) ? rawCurPrice : 0;
+
+                    const rawCashPnl = pos.cashPnl;
+                    let cashPnl = Number.isFinite(Number(rawCashPnl)) ? Number(rawCashPnl) : NaN;
+                    if (!Number.isFinite(cashPnl)) {
+                        cashPnl = Number.isFinite(Number(pos.realizedPnl)) ? Number(pos.realizedPnl) : NaN;
+                    }
+                    if (!Number.isFinite(cashPnl) && avgPrice > 0) {
+                        cashPnl = (curPrice - avgPrice) * size;
+                    }
+                    if (!Number.isFinite(cashPnl)) {
+                        cashPnl = 0;
+                    }
+
+                    let percentPnl = Number(pos.percentPnl);
+                    if (!Number.isFinite(percentPnl) && avgPrice > 0) {
+                        percentPnl = (cashPnl / (size * avgPrice)) * 100;
+                    }
+
+                    return {
+                        ...pos,
+                        cashPnl,
+                        percentPnl: Number.isFinite(percentPnl) ? percentPnl : 0,
+                        redeemableAmount: hasRedeemableAmount ? redeemableAmountRaw : hasCurrentValue ? currentValueRaw : 0,
+                        redeemable: isRedeemable,
+                        status: pos.status || 'OPEN',
+                        size,
+                        avgPrice,
+                        curPrice,
+                        conditionId: pos.conditionId || '',
+                        title: pos.title || '',
+                        outcome: pos.outcome || '',
+                        endDate: pos.endDate || '',
+                        eventSlug: pos.eventSlug || '',
+                        icon: pos.icon || '',
+                        asset: pos.asset || '',
+                    };
+                };
+
                 setProfile(prof);
-                setActivePositions(active || []);
-                setClosedPositions(closed || []);
+                setActivePositions((active || []).map(normalizePosition));
+                setClosedPositions((closed || []).map(normalizePosition));
                 setTrades(userTrades || []);
             } catch (error) {
                 console.error("Error fetching portfolio data:", error);
@@ -152,7 +202,7 @@ export default function PortfolioPage() {
     // Check for redeemable rewards
     const redeemableValue = activePositions
         .filter(p => p.redeemable && !locallyClaimedConditions.has(String(p.conditionId || '').toLowerCase()))
-        .reduce((acc, p) => acc + Number(p.size), 0);
+        .reduce((acc, p) => acc + Number(p.redeemableAmount ?? p.currentValue ?? 0), 0);
     const hasRewards = redeemableValue > 0;
     const redeemablePositions = activePositions
         .filter(p => p.redeemable && !locallyClaimedConditions.has(String(p.conditionId || '').toLowerCase()))
@@ -197,6 +247,72 @@ export default function PortfolioPage() {
 
             // Indexers can lag for a few seconds after confirmation. Keep the
             // button in a syncing state and poll until rewards clear.
+            setIsSyncingClaim(true);
+            if (address) {
+                for (let i = 0; i < 6; i++) {
+                    const [active, closed] = await Promise.all([
+                        getPositions(address),
+                        getClosedPositions(address),
+                    ]);
+                    const nextActive = active || [];
+                    setActivePositions(nextActive);
+                    setClosedPositions(closed || []);
+
+                    const remaining = nextActive
+                        .filter((p: any) => p.redeemable)
+                        .reduce((acc: number, p: any) => acc + Number(p.size), 0);
+                    if (remaining <= 0) break;
+                    await new Promise((resolve) => setTimeout(resolve, 2000));
+                }
+            }
+        } catch (e: unknown) {
+            const msg = e instanceof Error ? e.message : String(e);
+            toast({
+                title: 'Claim failed',
+                description: msg.length > 140 ? msg.slice(0, 140) + '…' : msg,
+                variant: 'destructive',
+            });
+        } finally {
+            setIsSyncingClaim(false);
+        }
+    };
+
+    const handleClaimPosition = async (position: {
+        conditionId: string;
+        outcomeIndex: number;
+        size: number;
+        negativeRisk?: boolean;
+    }) => {
+        if (!position || isClaiming || isSyncingClaim) return;
+
+        try {
+            const result = await claim([position], { autoWithdrawToEoa: true });
+            const payoutDetected = !!result && (
+                BigInt(result.detectedPayout.pusd || '0') > 0n ||
+                BigInt(result.detectedPayout.usdce || '0') > 0n
+            );
+
+            if (result?.txHashes?.length) {
+                setLocallyClaimedConditions((prev) => {
+                    const next = new Set(prev);
+                    next.add(String(position.conditionId || '').toLowerCase());
+                    return next;
+                });
+            }
+
+            toast({
+                title: 'Reward claimed',
+                description: result?.withdrawTxHashes?.length
+                    ? `${result.txHashes.length} claim tx + ${result.withdrawTxHashes.length} payout tx submitted to your connected wallet.`
+                    : result?.autoWithdrawError && result?.txHashes?.length
+                    ? `${result.txHashes.length} claim tx confirmed, but auto-transfer failed. Use Withdraw in Deposit dialog.`
+                    : result?.txHashes?.length
+                    ? payoutDetected
+                        ? `${result.txHashes.length} claim tx submitted. Payout detected but transfer not yet submitted; retry Claim once.`
+                        : `${result.txHashes.length} claim tx submitted. No immediate payout delta detected.`
+                    : 'Redemption complete',
+            });
+
             setIsSyncingClaim(true);
             if (address) {
                 for (let i = 0; i < 6; i++) {
@@ -336,6 +452,8 @@ export default function PortfolioPage() {
                     activePositions={activePositions}
                     closedPositions={closedPositions}
                     trades={trades}
+                    onClaimPosition={handleClaimPosition}
+                    isClaiming={isClaiming || isSyncingClaim}
                 />
             </section>
         </div>

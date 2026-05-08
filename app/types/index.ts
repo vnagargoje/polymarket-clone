@@ -144,3 +144,50 @@ export type TradingAccountClass =
     | 'fresh_wallet'
     | 'returning_app_wallet'
     | 'existing_polymarket_wallet';
+
+// Bridge API Types
+export interface BridgeToken {
+    name: string;
+    symbol: string;
+    address: string;
+    decimals: number;
+}
+
+export interface BridgeAsset {
+    chainId: string;
+    chainName: string;
+    token: BridgeToken;
+    minCheckoutUsd: number;
+}
+
+export interface DepositAddresses {
+    evm?: string;
+    svm?: string;
+    btc?: string;
+    tvm?: string;
+    [key: string]: string | undefined;
+}
+
+export type BridgeFlowStep = 
+    | 'selection'    // User choosing chain/token
+    | 'preparing'    // Getting bridge address
+    | 'sign'         // Waiting for wallet signature
+    | 'bridging'     // Transaction sent, waiting for bridge detection
+    | 'converting'   // Bridge detected, converting to pUSD
+    | 'completed'    // Funds arrived in Trading Wallet
+    | 'deposit'      // Manual address display
+    | 'failed';      // Error state
+
+export interface BridgeDepositStatus {
+    id: string;
+    status: string;
+    amount: string;
+    token: string;
+    txHash?: string;
+    createdAt: string;
+}
+
+export interface BridgeStatusResponse {
+    status: 'pending' | 'completed' | 'failed' | 'not_found';
+    deposits: BridgeDepositStatus[];
+}
