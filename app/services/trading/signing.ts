@@ -102,6 +102,23 @@ export const POLY1271_TYPED_DATA_SIGN_TYPES = {
     Order: ORDER_TYPES.Order,
 } as const;
 
+export const POLY1271_AUTH_SIGN_TYPES = {
+    TypedDataSign: [
+        { name: 'contents', type: 'ClobAuth' },
+        { name: 'name', type: 'string' },
+        { name: 'version', type: 'string' },
+        { name: 'chainId', type: 'uint256' },
+        { name: 'verifyingContract', type: 'address' },
+        { name: 'salt', type: 'bytes32' },
+    ],
+    ClobAuth: [
+        { name: 'address', type: 'address' },
+        { name: 'timestamp', type: 'string' },
+        { name: 'nonce', type: 'uint256' },
+        { name: 'message', type: 'string' },
+    ],
+} as const;
+
 /**
  * Assemble the final POLY_1271 signature from the inner EIP-712 signature.
  *
@@ -179,6 +196,58 @@ export function buildPoly1271Signature(
     return `0x${innerSig.slice(2)}${appDomainSep.slice(2)}${contentsHash.slice(2)}${typeStringHex}${lenHex}` as `0x${string}`;
 }
 
+const _POLY1271_AUTH_TYPE_STRING =
+    'ClobAuth(address address,string timestamp,uint256 nonce,string message)';
+const _POLY1271_AUTH_TYPE_HASH = keccak256(toHex(_POLY1271_AUTH_TYPE_STRING));
+
+export function buildPoly1271AuthSignature(
+    innerSig: `0x${string}`,
+    proxyAddress: Address,
+    authStruct: {
+        address: Address;
+        timestamp: string;
+        nonce: bigint;
+        message: string;
+    },
+): `0x${string}` {
+    const appDomainSep = keccak256(
+        encodeAbiParameters(
+            [
+                { type: 'bytes32' },
+                { type: 'bytes32' },
+                { type: 'bytes32' },
+                { type: 'uint256' },
+                { type: 'address' },
+            ],
+            [_POLY1271_DOMAIN_TYPE_HASH, _CTF_NAME_HASH, _CTF_VERSION_HASH, 137n, CTF_EXCHANGE], // ClobAuth uses Exchange domain
+        ),
+    );
+
+    const contentsHash = keccak256(
+        encodeAbiParameters(
+            [
+                { type: 'bytes32' },
+                { type: 'address' },
+                { type: 'bytes32' },
+                { type: 'uint256' },
+                { type: 'bytes32' },
+            ],
+            [
+                _POLY1271_AUTH_TYPE_HASH,
+                authStruct.address,
+                keccak256(toHex(authStruct.timestamp)),
+                authStruct.nonce,
+                keccak256(toHex(authStruct.message)),
+            ],
+        ),
+    );
+
+    const typeStringHex = toHex(_POLY1271_AUTH_TYPE_STRING).slice(2);
+    const lenHex = _POLY1271_AUTH_TYPE_STRING.length.toString(16).padStart(4, '0');
+
+    return `0x${innerSig.slice(2)}${appDomainSep.slice(2)}${contentsHash.slice(2)}${typeStringHex}${lenHex}` as `0x${string}`;
+}
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 /**
@@ -205,7 +274,7 @@ export interface OrderPayload {
 export interface SignedOrder {
     order: OrderPayload;
     signature: string;
-    owner: string; // API key UUID (NOT funder address)
+    owner: string; // Ethereum address of API key owner (EOA)
     orderType: string; // GTC, GTD, FOK, FAK
 }
 
