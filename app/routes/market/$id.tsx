@@ -212,7 +212,14 @@ export default function MarketPage() {
     const handleSelectSide = (nextSide: 'YES' | 'NO') => {
         setSide(nextSide);
         if (outcomesWithLivePrices?.length && nextSide) {
-            const sideOutcome = outcomesWithLivePrices.find(o => o.name === (nextSide === 'YES' ? 'Yes' : 'No'));
+            // More robust outcome matching: check for Yes/No, Up/Down, or use index fallback (0=YES, 1=NO)
+            const sideOutcome = outcomesWithLivePrices.find(o => {
+                const name = (o.name || '').toLowerCase();
+                if (nextSide === 'YES') return name === 'yes' || name === 'up';
+                if (nextSide === 'NO') return name === 'no' || name === 'down';
+                return false;
+            }) || (nextSide === 'YES' ? outcomesWithLivePrices[0] : outcomesWithLivePrices[1]);
+
             if (sideOutcome) {
                 setSelectedOutcomeId(sideOutcome.id);
             }
@@ -244,22 +251,34 @@ export default function MarketPage() {
         variables: marketId,
         enabled: !!marketId,
     });
+    // Read trading state directly (Zustand getState is safe to call synchronously).
+    // Positions on Polymarket are keyed by the proxy address for Deposit Wallet users.
+    const _tradingSnap = useStore.getState().trading;
+    const positionsAddress = (
+        (_tradingSnap.signatureType === 2 || _tradingSnap.signatureType === 3) && _tradingSnap.proxyAddress
+    ) ? _tradingSnap.proxyAddress : address;
 
     const {
         data: positions,
         isLoading: isPositionsLoading
     } = usePositionsQuery({
-        variables: address!,
-        enabled: !!address,
+        variables: positionsAddress!,
+        enabled: !!positionsAddress,
     });
 
     const activePosition = useMemo(() => {
         if (!positions || !market) return null;
-        return positions.find((p: any) =>
-            p.marketId === marketId &&
-            p.outcome?.toUpperCase() === side
-        );
-    }, [positions, marketId, side]);
+        return positions.find((p: any) => {
+            const outcomeMatch = p.outcome?.toUpperCase() === side;
+            if (!outcomeMatch) return false;
+            // Match by any of marketId, conditionId, or eventId
+            return (
+                p.marketId === marketId ||
+                (market.conditionId && p.conditionId && p.conditionId.toLowerCase() === market.conditionId.toLowerCase()) ||
+                (market.id && p.marketId === market.id)
+            );
+        });
+    }, [positions, marketId, market, side]);
 
     // Chart State
     const [chartInterval, setChartInterval] = useState<ChartInterval>('all');
@@ -660,8 +679,15 @@ export default function MarketPage() {
     // ── Pre-calculate probability legend (YES/NO) ──
     const { legendYesPrice, legendNoPrice } = useMemo(() => {
         if (!outcomes || outcomes.length < 2) return {};
-        const yes = outcomes.find(o => o.name === 'Yes');
-        const no = outcomes.find(o => o.name === 'No');
+        // Robust check for Yes/Up and No/Down
+        const yes = outcomes.find(o => {
+            const name = (o.name || '').toLowerCase();
+            return name === 'yes' || name === 'up';
+        });
+        const no = outcomes.find(o => {
+            const name = (o.name || '').toLowerCase();
+            return name === 'no' || name === 'down';
+        });
         if (yes && no) {
             return {
                 legendYesPrice: yes.price ? yes.price * 100 : undefined,
@@ -696,6 +722,7 @@ export default function MarketPage() {
     const { trading, optimisticPositions, applyOptimisticTrade } = useStore();
     const { placeOrder, isSubmitting } = useTrading();
     const queryClient = useQueryClient();
+
 
     const maybeReopenTradingSetup = (err: unknown) => {
         const raw = err && typeof err === 'object' && 'message' in err
@@ -875,20 +902,32 @@ export default function MarketPage() {
 
     useEffect(() => {
         if (outcomesWithLivePrices && outcomesWithLivePrices.length > 0) {
-            const isBinaryEnv = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+            const isBinaryEnv = outcomes?.length === 2 && !!outcomes?.find(o => {
+                const name = (o.name || '').toLowerCase();
+                return name === 'yes' || name === 'up';
+            });
 
             if (!selectedOutcomeId) {
                 const sortedList = [...outcomesWithLivePrices].sort((a, b) => (b.price || 0) - (a.price || 0));
                 const defaultOutcome = isBinaryEnv
-                    ? sortedList.find(o => o.name === 'Yes') || sortedList[0]
+                    ? sortedList.find(o => {
+                        const name = (o.name || '').toLowerCase();
+                        return name === 'yes' || name === 'up';
+                    }) || sortedList[0]
                     : sortedList[0];
 
                 setSelectedOutcomeId(defaultOutcome.id);
 
                 // Get actual price for the selected side
                 const p = side === 'YES'
-                    ? (outcomesWithLivePrices?.find(o => o.name === 'Yes')?.price || defaultOutcome.price || 0)
-                    : (outcomesWithLivePrices?.find(o => o.name === 'No')?.price || (1 - (defaultOutcome.price || 0)));
+                    ? (outcomesWithLivePrices?.find(o => {
+                        const name = (o.name || '').toLowerCase();
+                        return name === 'yes' || name === 'up';
+                    })?.price || defaultOutcome.price || 0)
+                    : (outcomesWithLivePrices?.find(o => {
+                        const name = (o.name || '').toLowerCase();
+                        return name === 'no' || name === 'down';
+                    })?.price || (1 - (defaultOutcome.price || 0)));
 
                 setLimitPrice(p.toFixed(3));
             }
@@ -896,14 +935,23 @@ export default function MarketPage() {
                 // Update limit price when outcome or side changes
                 const current = outcomesWithLivePrices.find(o => o.id === selectedOutcomeId);
                 if (current) {
-                    const isBinary = outcomes?.length === 2 && !!outcomes?.find(o => o.name === 'Yes');
+                    const isBinary = outcomes?.length === 2 && !!outcomes?.find(o => {
+                        const name = (o.name || '').toLowerCase();
+                        return name === 'yes' || name === 'up';
+                    });
                     const target = isBinary
-                        ? (outcomesWithLivePrices.find(o => o.name === 'Yes') || current)
+                        ? (outcomesWithLivePrices.find(o => {
+                            const name = (o.name || '').toLowerCase();
+                            return name === 'yes' || name === 'up';
+                        }) || current)
                         : current;
 
                     const p = side === 'YES'
                         ? (target.price || 0)
-                        : (outcomesWithLivePrices?.find(o => o.name === 'No')?.price || (1 - (target.price || 0)));
+                        : (outcomesWithLivePrices?.find(o => {
+                            const name = (o.name || '').toLowerCase();
+                            return name === 'no' || name === 'down';
+                        })?.price || (1 - (target.price || 0)));
                     setLimitPrice(p.toFixed(3));
                 }
             }
@@ -1007,12 +1055,18 @@ export default function MarketPage() {
         };
     }, [activeTokenId, trading.apiKeys, address]);
 
-    const yesOutcome = outcomesWithLivePrices?.find((o: any) => o.name === 'Yes');
-    const noOutcome = outcomesWithLivePrices?.find((o: any) => o.name === 'No');
+    const yesOutcome = outcomesWithLivePrices?.find((o: any) => {
+        const name = (o.name || '').toLowerCase();
+        return name === 'yes' || name === 'up';
+    });
+    const noOutcome = outcomesWithLivePrices?.find((o: any) => {
+        const name = (o.name || '').toLowerCase();
+        return name === 'no' || name === 'down';
+    });
 
     // Use actual prices from outcomes if they exist, otherwise fallback to complement
-    const yesPrice = yesOutcome?.price ?? activeOutcome?.price ?? 0.5;
-    const noPrice = noOutcome?.price ?? activeOutcome?.noPrice ?? (1 - yesPrice);
+    const yesPrice = yesOutcome?.price ?? (side === 'YES' ? activeOutcome?.price : (1 - (activeOutcome?.price || 0.5)));
+    const noPrice = noOutcome?.price ?? (side === 'NO' ? activeOutcome?.price : (1 - (activeOutcome?.price || 0.5)));
 
     // Rounded pair for recurring markets to ensure they sum to 100
     const [roundedYes, roundedNo] = useMemo(() => {
@@ -1584,9 +1638,12 @@ export default function MarketPage() {
                             positions={positions || []}
                             optimisticPositions={optimisticPositions}
                             marketId={marketId}
+                            conditionId={market?.conditionId}
+                            eventId={market?.id}
                             yesPrice={yesPrice}
                             noPrice={noPrice}
                             isConnected={!!address}
+                            isLoading={isPositionsLoading}
                             outcomeLabels={outcomeLabels}
                             onSell={(s) => {
                                 setSide(s);
