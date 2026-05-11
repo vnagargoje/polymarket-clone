@@ -14,9 +14,12 @@ interface YourPositionsProps {
     positions: any[];
     optimisticPositions: Array<{ marketId: string; outcome: string; size: number; avgPrice: number }>;
     marketId: string;
+    conditionId?: string;
+    eventId?: string;
     yesPrice: number;
     noPrice: number;
     isConnected?: boolean;
+    isLoading?: boolean;
     onSell?: (side: 'YES' | 'NO') => void;
     outcomeLabels?: { YES: string, NO: string };
 }
@@ -75,32 +78,63 @@ export function YourPositions({
     positions,
     optimisticPositions,
     marketId,
+    conditionId,
+    eventId,
     yesPrice,
     noPrice,
+    isConnected,
+    isLoading,
     onSell,
     outcomeLabels = { YES: 'YES', NO: 'NO' },
 }: YourPositionsProps) {
     const mergedPositions = useMemo((): PositionRow[] => {
+        // Collect all valid identifiers for this market to ensure persistent lookup after refresh
+        const validIds = new Set([
+            String(marketId),
+            conditionId ? String(conditionId).toLowerCase() : null,
+            eventId ? String(eventId) : null
+        ].filter(Boolean));
+
         const apiPos: PositionRow[] = (positions || [])
-            .filter((p: any) => p.marketId === marketId || p.conditionId === marketId)
-            .map((p: any) => ({
-                outcome: (p.outcome || '').toUpperCase(),
-                shares: parseFloat(p.size || '0'),
-                avgPrice: parseFloat(p.avgPrice || '0'),
-                currentPrice: (p.outcome || '').toUpperCase() === 'YES' ? yesPrice : noPrice,
-                cashPnl: parseFloat(p.cashPnl || '0'),
-            }))
+            .filter((p: any) => {
+                const pMarketId = p.marketId ? String(p.marketId) : null;
+                const pConditionId = p.conditionId ? String(p.conditionId).toLowerCase() : null;
+                const pEventId = p.eventId ? String(p.eventId) : null;
+                const pEventSlug = p.eventSlug ? String(p.eventSlug) : null;
+
+                return (
+                    (pMarketId && validIds.has(pMarketId)) ||
+                    (pConditionId && validIds.has(pConditionId)) ||
+                    (pEventId && validIds.has(pEventId)) ||
+                    (pEventSlug && validIds.has(pEventSlug))
+                );
+            })
+            .map((p: any) => {
+                const outcome = (p.outcome || '').toUpperCase();
+                const isYesSide = outcome === 'YES' || outcome === 'UP';
+                return {
+                    outcome,
+                    shares: parseFloat(p.size || '0'),
+                    avgPrice: parseFloat(p.avgPrice || '0'),
+                    currentPrice: isYesSide ? yesPrice : noPrice,
+                    cashPnl: parseFloat(p.cashPnl || '0'),
+                };
+            })
             .filter(p => p.shares > 0);
 
         const optPos: PositionRow[] = optimisticPositions
-            .filter(p => p.marketId === marketId)
-            .map(p => ({
-                outcome: p.outcome.toUpperCase(),
-                shares: p.size,
-                avgPrice: p.avgPrice,
-                currentPrice: p.outcome.toUpperCase() === 'YES' ? yesPrice : noPrice,
-                cashPnl: undefined,
-            }));
+            .filter(p => validIds.has(String(p.marketId)))
+            .map(p => {
+                const outcome = p.outcome.toUpperCase();
+                const isYesSide = outcome === 'YES' || outcome === 'UP';
+                return {
+                    outcome,
+                    shares: p.size,
+                    avgPrice: p.avgPrice,
+                    currentPrice: isYesSide ? yesPrice : noPrice,
+                    cashPnl: undefined,
+                };
+            });
 
         const merged = [...apiPos];
         for (const opt of optPos) {
@@ -113,10 +147,19 @@ export function YourPositions({
         }
 
         return merged.filter(p => p.shares > 0);
-    }, [positions, optimisticPositions, marketId, yesPrice, noPrice]);
+    }, [positions, optimisticPositions, marketId, conditionId, eventId, yesPrice, noPrice]);
 
-    // Hidden when no positions
-    if (mergedPositions.length === 0) return null;
+    // Hidden when no positions and not loading
+    if (mergedPositions.length === 0 && !isLoading) return null;
+
+    if (isLoading && mergedPositions.length === 0) {
+        return (
+            <div className="bg-[#161a24] border border-white/[0.04] rounded-2xl overflow-hidden shadow-2xl p-6 flex flex-col items-center justify-center gap-3">
+                <div className="w-5 h-5 border-2 border-surge-purple border-t-transparent rounded-full animate-spin" />
+                <span className="text-[13px] font-bold text-muted-foreground/60">Loading your positions...</span>
+            </div>
+        );
+    }
 
     const { totalInvested, totalCurrentValue, totalUnrealizedPnl } = (() => {
         let invested = 0, currentValue = 0;
@@ -170,11 +213,17 @@ export function YourPositions({
                             {mergedPositions.map((pos) => {
                                 const invested = pos.shares * pos.avgPrice;
                                 const currentVal = pos.shares * pos.currentPrice;
-                                const pnl = pos.cashPnl !== undefined && pos.cashPnl !== 0
+                                // Always use live price-based P&L so the color (green/red) matches
+                                // the current market movement. cashPnl from the API is a snapshot
+                                // that can be stale and contradict the live price.
+                                // Only fall back to cashPnl when the market is fully resolved
+                                // (price settled to 0 or 1) and the live calc would be unreliable.
+                                const isResolved = pos.currentPrice <= 0.01 || pos.currentPrice >= 0.99;
+                                const pnl = (isResolved && pos.cashPnl !== undefined && pos.cashPnl !== 0)
                                     ? pos.cashPnl
                                     : (currentVal - invested);
                                 const pct = invested > 0 ? (pnl / invested) * 100 : 0;
-                                const isYes = pos.outcome === 'YES';
+                                const isYes = pos.outcome === 'YES' || pos.outcome === 'UP';
 
                                 return (
                                     <motion.tr
