@@ -15,6 +15,13 @@ import {
     CLOB_API_URL,
 } from '../utils/clobAuth';
 import {
+    ORDER_DOMAIN,
+    ORDER_TYPES,
+    BYTES32_ZERO,
+    POLY1271_TYPED_DATA_SIGN_TYPES,
+    POLY1271_AUTH_SIGN_TYPES,
+    buildPoly1271Signature,
+    buildPoly1271AuthSignature,
     CTF_EXCHANGE,
     NEG_RISK_CTF_EXCHANGE,
     COLLATERAL_V2,
@@ -86,34 +93,35 @@ function isSafeAlreadyDeployedError(err: unknown): boolean {
 async function signClobAuth(
     address: Address,
     signTypedDataAsync: ReturnType<typeof useSignTypedData>['signTypedDataAsync'],
-    addrCheckBeforeFinal?: Address,
-): Promise<{ headers: Record<string, string> }> {
+    sigType: number,
+    proxyAddress?: Address,
+): Promise<{ headers: Record<string, string>, authAddress: string }> {
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const nonce = 0;
 
+    // The EOA always signs for itself. The ?signature_type=3 query param tells
+    // the CLOB backend to link these credentials with the deposit wallet.
+    // POLY_ADDRESS and the message 'address' are BOTH the EOA.
     const signature = await signTypedDataAsync({
         domain: { ...CLOB_DOMAIN, chainId: 137 },
         types: CLOB_TYPES,
         primaryType: 'ClobAuth',
         message: {
-            address,
+            address,   // EOA address
             timestamp,
             nonce: BigInt(nonce),
             message: CLOB_AUTH_MESSAGE,
         },
     });
 
-    if (addrCheckBeforeFinal && addrCheckBeforeFinal.toLowerCase() !== address.toLowerCase()) {
-        throw new Error(`Wallet was switched during signing. Please reconnect and restart the step. (was ${addrCheckBeforeFinal}, now ${address})`);
-    }
-
     return {
         headers: {
-            POLY_ADDRESS: address,
+            POLY_ADDRESS: address,  // EOA address
             POLY_SIGNATURE: signature,
             POLY_TIMESTAMP: timestamp,
             POLY_NONCE: nonce.toString(),
         },
+        authAddress: address,  // Keys are linked to EOA
     };
 }
 
@@ -465,18 +473,30 @@ export function useEnableTrading() {
         if (!address) return;
         const addrAtStart = address;
 
-        if (!useStore.getState().trading.isProxyDeployed) {
+        const trading = useStore.getState().trading;
+        if (!trading.isProxyDeployed || !trading.proxyAddress) {
             throw new Error('Wallet setup incomplete. Please complete Step 1 first.');
         }
-        const sigTypeNow = useStore.getState().trading.signatureType;
+        const sigTypeNow = trading.signatureType;
         if (sigTypeNow !== 0 && sigTypeNow !== 2 && sigTypeNow !== 3) {
             throw new Error('Unrecognised signature type. Please complete Step 1 again.');
         }
 
+        // For Proxy/Deposit wallets, the API key must be derived FOR the proxy address.
+        // We sign the ClobAuth message using the owner (EOA) but the identity in the message is the Proxy.
+        const derivationAddress = (sigTypeNow === 2 || sigTypeNow === 3)
+            ? (trading.proxyAddress as Address)
+            : (address as Address);
+
         setIsLoading(true);
         setMachineState('needs_api_key', 'enable_api', undefined, null);
         try {
-            const { headers } = await signClobAuth(address as Address, signTypedDataAsync, addrAtStart);
+            const { headers, authAddress } = await signClobAuth(
+                address as Address, 
+                signTypedDataAsync, 
+                trading.signatureType, 
+                trading.proxyAddress as Address
+            );
 
             const addrNow = useStore.getState().walletAddress;
             if (addrNow && addrNow.toLowerCase() !== addrAtStart.toLowerCase()) {
@@ -487,8 +507,13 @@ export function useEnableTrading() {
 
             let keys: { apiKey: string; secret: string; passphrase: string } | null = null;
 
+            // For Proxy wallets (Type 2/3), we MUST pass signature_type in query param
+            const qp = (trading.signatureType === 2 || trading.signatureType === 3) 
+                ? `?signature_type=${trading.signatureType}` 
+                : '';
+
             try {
-                const res = await axios.post(`${CLOB_API_URL}/auth/api-key`, {}, { headers });
+                const res = await axios.post(`${CLOB_API_URL}/auth/api-key${qp}`, {}, { headers });
                 if (res.data?.apiKey && res.data?.secret && res.data?.passphrase) {
                     keys = {
                         apiKey: res.data.apiKey,
@@ -506,7 +531,7 @@ export function useEnableTrading() {
             }
 
             if (!keys) {
-                const res = await axios.get(`${CLOB_API_URL}/auth/derive-api-key`, { headers });
+                const res = await axios.get(`${CLOB_API_URL}/auth/derive-api-key${qp}`, { headers });
                 if (res.data?.apiKey && res.data?.secret && res.data?.passphrase) {
                     keys = {
                         apiKey: res.data.apiKey,
@@ -520,7 +545,8 @@ export function useEnableTrading() {
                 throw new Error('CLOB did not return API credentials.');
             }
 
-            setTradingState('ownerAddress', address);
+            // Keys are owned by the EOA (authAddress = EOA after our revert)
+            setTradingState('ownerAddress', authAddress);
             setTradingState('apiKeys', keys);
             setTradingState('isApiEnabled', true);
             await resolveAccountState(true);

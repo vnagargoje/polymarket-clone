@@ -183,6 +183,9 @@ export function useTrading() {
     const { signTypedDataAsync } = useSignTypedData();
     const publicClient = usePublicClient();
     const { trading, setTradingState } = useStore();
+    const funderAddress = (trading.signatureType === 2 || trading.signatureType === 3)
+        ? trading.proxyAddress
+        : address;
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
@@ -199,7 +202,7 @@ export function useTrading() {
             const data = await callTradeApi({
                 action: 'get-fee-rate',
                 apiKeys: trading.apiKeys,
-                address,
+                address,  // L2 POLY_ADDRESS = EOA (owner of API keys)
                 tokenId,
             });
             // CLOB /fee-rate returns { base_fee: number } in bps (per @polymarket/clob-client).
@@ -277,7 +280,7 @@ export function useTrading() {
                 await callTradeApi({
                     action: 'update-balance-allowance',
                     apiKeys: trading.apiKeys,
-                    address,
+                    address,  // L2 POLY_ADDRESS = EOA (owner of API keys)
                     sigType: sigType,
                     assetType: 'COLLATERAL',
                 }).catch((err: unknown) => {
@@ -530,12 +533,12 @@ export function useTrading() {
                 clobOrderType = 'GTC'; // Good-til-cancelled for limit orders
             }
 
-            // Build the signed order payload to post — adds taker + expiration
-            // back in for the JSON wire payload (per `orderToJsonV2`).
             const signedOrder: SignedOrder = {
                 order: serializeOrderPayload({ ...orderStruct, taker, expiration }),
                 signature,
-                owner: trading.apiKeys.apiKey, // API key UUID, not funder address
+                // Per Polymarket docs: owner MUST be the API key UUID, NOT a wallet address
+                // See: https://docs.polymarket.com/trading/deposit-wallets#place-clob-orders
+                owner: trading.apiKeys!.apiKey,
                 orderType: clobOrderType,
             };
 
@@ -550,7 +553,7 @@ export function useTrading() {
                 result = await callTradeApi({
                     action: 'post-order',
                     apiKeys: trading.apiKeys,
-                    address,
+                    address,  // L2 POLY_ADDRESS = EOA (owner of API keys)
                     signedOrder,
                 });
             } catch (postErr: any) {
@@ -565,7 +568,7 @@ export function useTrading() {
                     await callTradeApi({
                         action: 'update-balance-allowance',
                         apiKeys: trading.apiKeys,
-                        address,
+                        address: funderAddress,
                         sigType: sigType,
                         assetType: 'COLLATERAL',
                     }).catch(() => {
@@ -575,7 +578,7 @@ export function useTrading() {
                     result = await callTradeApi({
                         action: 'post-order',
                         apiKeys: trading.apiKeys,
-                        address,
+                        address,  // L2 POLY_ADDRESS = EOA (owner of API keys)
                         signedOrder,
                     });
                 } else {
@@ -679,7 +682,7 @@ export function useTrading() {
             const result = await callTradeApi({
                 action: 'cancel-order',
                 apiKeys: trading.apiKeys,
-                address,
+                address,  // L2 POLY_ADDRESS = EOA
                 orderId,
             });
             toast({ title: "Order Cancelled", description: `Order ${orderId.slice(0, 10)}... cancelled` });
@@ -696,7 +699,7 @@ export function useTrading() {
             const result = await callTradeApi({
                 action: 'cancel-all',
                 apiKeys: trading.apiKeys,
-                address,
+                address,  // L2 POLY_ADDRESS = EOA
             });
             toast({ title: "All Orders Cancelled" });
             stopHeartbeat();
@@ -716,7 +719,7 @@ export function useTrading() {
             const data = await callTradeApi({
                 action: 'get-open-orders',
                 apiKeys: trading.apiKeys,
-                address,
+                address,  // L2 POLY_ADDRESS = EOA
             });
             const orders = Array.isArray(data) ? data : (data.orders || []);
             setOpenOrders(orders);
@@ -736,7 +739,7 @@ export function useTrading() {
             const data = await callTradeApi({
                 action: 'get-trades',
                 apiKeys: trading.apiKeys,
-                address,
+                address,  // L2 POLY_ADDRESS = EOA
             });
             return Array.isArray(data) ? data : (data.trades || []);
         } catch {
@@ -755,7 +758,7 @@ export function useTrading() {
                 const data = await callTradeApi({
                     action: 'heartbeat',
                     apiKeys: trading.apiKeys,
-                    address,
+                    address,  // L2 POLY_ADDRESS = EOA
                     heartbeatId: heartbeatIdRef.current,
                 });
                 if (data.heartbeat_id) {
