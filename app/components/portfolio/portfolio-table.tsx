@@ -57,8 +57,9 @@ export function PortfolioTable({ activePositions, closedPositions, trades = [], 
     }, [data, searchQuery]);
 
     const stats = useMemo(() => {
-        const won = closedPositions.filter(p => p.status === 'WIN').length;
-        const lost = closedPositions.filter(p => p.status === 'LOSS').length;
+        // Use cashPnl to determine win/loss instead of the unreliable status field
+        const won = closedPositions.filter(p => p.cashPnl > 0).length;
+        const lost = closedPositions.filter(p => p.cashPnl < 0).length;
         return { won, lost };
     }, [closedPositions]);
 
@@ -318,9 +319,11 @@ export function PortfolioTable({ activePositions, closedPositions, trades = [], 
                                                         <div className="space-y-1">
                                                             <span className={cn(
                                                                 "inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-tighter border",
-                                                                pos.status === 'WIN' ? "bg-surge-green/10 text-surge-green border-surge-green/10" : "bg-[#1a1c22] text-[#616880] border-white/[0.05]"
+                                                                (pos.status === 'WIN' || pos.cashPnl > 0)
+                                                                    ? "bg-surge-green/10 text-surge-green border-surge-green/10" 
+                                                                    : "bg-surge-red/10 text-surge-red border-surge-red/10"
                                                             )}>
-                                                                {pos.status === 'WIN' ? 'WON' : 'LOST'}
+                                                                {(pos.status === 'WIN' || pos.cashPnl > 0) ? 'WON' : 'LOST'}
                                                             </span>
                                                             <p className="text-[10px] font-medium text-[#404557] opacity-70">
                                                                 {formatDate(pos.endDate)}
