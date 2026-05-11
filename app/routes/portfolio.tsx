@@ -76,18 +76,32 @@ export default function PortfolioPage() {
                 const lowTitle = (pos.title || '').toLowerCase();
                 const isDirectional = /up\s+or\s+down/i.test(lowTitle) || /(\d+\s*min|1\s*day|hourly|\d+\s*hour)/i.test(lowTitle);
                 const isNoSide = (pos.outcome || '').toLowerCase() === 'no' || (pos.outcome || '').toLowerCase() === 'down';
-                let effectiveCurPrice = curPrice;
-                if (!isResolved && isDirectional && isNoSide) effectiveCurPrice = 1 - curPrice;
-                else if (isResolved && isDirectional && isNoSide && apiPnl === 0) {
-                    if (curPrice < 0.5) effectiveCurPrice = 1;
-                    else effectiveCurPrice = 0;
+
+                if (isDirectional && isNoSide) {
+                    // In directional markets, prices usually refer to the "UP" outcome.
+                    // If user is "DOWN", P&L is (Entry_UP - Current_UP) * Size
+                    if (avgPrice > 0 && size > 0) {
+                        cashPnl = (avgPrice - curPrice) * size;
+                    }
+                } else {
+                    if (avgPrice > 0 && size > 0) {
+                        cashPnl = (curPrice - avgPrice) * size;
+                    }
                 }
-                if (avgPrice > 0 && size > 0) cashPnl = (effectiveCurPrice - avgPrice) * size;
             }
+
             if (!Number.isFinite(cashPnl)) cashPnl = apiPnl || 0;
+            
             let percentPnl = Number(pos.percentPnl);
             if ((!isResolved || !Number.isFinite(percentPnl) || percentPnl === 0) && avgPrice > 0 && size > 0) {
-                percentPnl = (cashPnl / (size * avgPrice)) * 100;
+                // For percent calc, we need the actual cost basis.
+                const lowTitle = (pos.title || '').toLowerCase();
+                const isDirectional = /up\s+or\s+down/i.test(lowTitle) || /(\d+\s*min|1\s*day|hourly|\d+\s*hour)/i.test(lowTitle);
+                const isNoSide = (pos.outcome || '').toLowerCase() === 'no' || (pos.outcome || '').toLowerCase() === 'down';
+                const costBasis = (isDirectional && isNoSide && avgPrice < 1) ? (1 - avgPrice) : avgPrice;
+                if (costBasis > 0) {
+                    percentPnl = (cashPnl / (size * costBasis)) * 100;
+                }
             }
             return {
                 ...pos,
