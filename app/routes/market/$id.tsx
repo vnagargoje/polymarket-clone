@@ -895,7 +895,7 @@ export default function MarketPage() {
             return {
                 ...outcome,
                 price: (livePrice !== undefined && livePrice !== null) ? livePrice : outcome.price,
-                noPrice: (livePriceNo !== undefined && livePriceNo !== null) ? livePriceNo : (outcome.noPrice || (1 - outcome.price))
+                noPrice: (livePriceNo !== undefined && livePriceNo !== null) ? livePriceNo : (outcome.noPrice || (1 - (livePrice ?? outcome.price)))
             };
         });
     }, [outcomes, livePrices]);
