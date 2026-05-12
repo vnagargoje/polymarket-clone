@@ -538,7 +538,7 @@ export function useTrading() {
                 signature,
                 // Per Polymarket docs: owner MUST be the API key UUID, NOT a wallet address
                 // See: https://docs.polymarket.com/trading/deposit-wallets#place-clob-orders
-                owner: trading.apiKeys!.apiKey,
+                owner: trading.apiKeys.apiKey,
                 orderType: clobOrderType,
             };
 
@@ -568,7 +568,7 @@ export function useTrading() {
                     await callTradeApi({
                         action: 'update-balance-allowance',
                         apiKeys: trading.apiKeys,
-                        address: funderAddress,
+                        address,
                         sigType: sigType,
                         assetType: 'COLLATERAL',
                     }).catch(() => {

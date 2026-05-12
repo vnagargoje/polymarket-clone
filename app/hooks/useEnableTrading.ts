@@ -15,13 +15,6 @@ import {
     CLOB_API_URL,
 } from '../utils/clobAuth';
 import {
-    ORDER_DOMAIN,
-    ORDER_TYPES,
-    BYTES32_ZERO,
-    POLY1271_TYPED_DATA_SIGN_TYPES,
-    POLY1271_AUTH_SIGN_TYPES,
-    buildPoly1271Signature,
-    buildPoly1271AuthSignature,
     CTF_EXCHANGE,
     NEG_RISK_CTF_EXCHANGE,
     COLLATERAL_V2,
@@ -484,17 +477,17 @@ export function useEnableTrading() {
 
         // For Proxy/Deposit wallets, the API key must be derived FOR the proxy address.
         // We sign the ClobAuth message using the owner (EOA) but the identity in the message is the Proxy.
-        const derivationAddress = (sigTypeNow === 2 || sigTypeNow === 3)
-            ? (trading.proxyAddress as Address)
-            : (address as Address);
+        // const derivationAddress = (sigTypeNow === 2 || sigTypeNow === 3)
+        //     ? (trading.proxyAddress as Address)
+        //     : (address as Address);
 
         setIsLoading(true);
         setMachineState('needs_api_key', 'enable_api', undefined, null);
         try {
             const { headers, authAddress } = await signClobAuth(
-                address as Address, 
-                signTypedDataAsync, 
-                trading.signatureType, 
+                address as Address,
+                signTypedDataAsync,
+                trading.signatureType,
                 trading.proxyAddress as Address
             );
 
@@ -508,8 +501,8 @@ export function useEnableTrading() {
             let keys: { apiKey: string; secret: string; passphrase: string } | null = null;
 
             // For Proxy wallets (Type 2/3), we MUST pass signature_type in query param
-            const qp = (trading.signatureType === 2 || trading.signatureType === 3) 
-                ? `?signature_type=${trading.signatureType}` 
+            const qp = (trading.signatureType === 2 || trading.signatureType === 3)
+                ? `?signature_type=${trading.signatureType}`
                 : '';
 
             try {
