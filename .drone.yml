@@ -24,7 +24,7 @@ steps:
     depends_on: 
       - login
     commands:
-      - "docker buildx build --platform linux/amd64 . -t registry.digitalocean.com/fux/polymarket:${DRONE_COMMIT_SHA:0:10} -t registry.digitalocean.com/fux/polymarket:latest --push"
+      - "docker buildx build --platform linux/amd64 . -t registry.digitalocean.com/blindspot/polymarket:${DRONE_COMMIT_SHA:0:10} -t registry.digitalocean.com/blindspot/polymarket:latest --push"
 
   - name: deploy-to-droplet
     depends_on: 
