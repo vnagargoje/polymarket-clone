@@ -60,6 +60,7 @@ interface AppState {
         lastError: string | null;
         lastResolvedAt: number | null;
         setupStatusMessage: string; // User-friendly message during proxy provisioning
+        hasCompletedOnboarding: boolean;
     };
     optimisticPositions: OptimisticPosition[];
     applyOptimisticTrade: (trade: { marketId: string; outcome: string; shares: number; price: number; type: 'BUY' | 'SELL'; title?: string; conditionId?: string; endDate?: string; icon?: string; eventSlug?: string }) => void;
@@ -108,6 +109,7 @@ export const useStore = create<AppState>()(
                 lastError: null,
                 lastResolvedAt: null,
                 setupStatusMessage: '',
+                hasCompletedOnboarding: false,
             },
             optimisticPositions: [],
             applyOptimisticTrade: ({ marketId, outcome, shares, price, type, title, conditionId, endDate, icon, eventSlug }) =>
@@ -205,6 +207,7 @@ export const useStore = create<AppState>()(
                         lastError: null,
                         lastResolvedAt: null,
                         setupStatusMessage: '',
+                        hasCompletedOnboarding: false,
                     },
                 }),
         }),
@@ -250,6 +253,7 @@ export const useStore = create<AppState>()(
                         lastError: t.lastError ?? null,
                         lastResolvedAt: t.lastResolvedAt ?? null,
                         setupStatusMessage: t.setupStatusMessage ?? '', // Phase 3: Proxy provisioning status messages
+                        hasCompletedOnboarding: t.hasCompletedOnboarding ?? false,
                         ...(fromVersion < 4 ? { apiKeys: null, isApiEnabled: false } : {}),
                     };
                 }

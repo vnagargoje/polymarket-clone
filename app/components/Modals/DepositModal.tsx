@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useState, useCallback, useEffect } from 'react';
 import { useAccount, useBalance, useWriteContract, usePublicClient, useWalletClient } from 'wagmi';
 import { polygon } from 'wagmi/chains';
 import { encodeFunctionData, maxUint256, parseUnits, getAddress, type Address } from 'viem';
@@ -15,7 +15,10 @@ import {
     Repeat,
     Zap,
     Wallet,
-    ChevronDown
+    ChevronDown,
+    CheckCircle2,
+    Circle,
+    ArrowRight
 } from 'lucide-react';
 
 import {
@@ -455,13 +458,57 @@ function WrapToPusdSection({
     );
 }
 
+// ─── Onboarding Stepper ──────────────────────────────────────────────────────
+interface OnboardingStepperProps {
+    currentStep: number;
+}
+
+function OnboardingStepper({ currentStep }: OnboardingStepperProps) {
+    const steps = [
+        { id: 1, label: 'Deploy' },
+        { id: 2, label: 'Deposit' },
+        { id: 3, label: 'Enable' },
+        { id: 4, label: 'Approve' }
+    ];
+
+    return (
+        <div className="flex items-center justify-between px-2 mb-8 mt-2">
+            {steps.map((step, idx) => {
+                const isDone = currentStep > step.id;
+                const isActive = currentStep === step.id;
+
+                return (
+                    <React.Fragment key={step.id}>
+                        <div className="flex flex-col items-center gap-2">
+                            <div className={`w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-bold transition-all duration-500 border-2 ${isDone ? 'bg-green-500 border-green-500 text-white' :
+                                isActive ? 'bg-blue-600 border-blue-600 text-white shadow-[0_0_20px_rgba(37,99,235,0.4)] scale-110' :
+                                    'bg-[#16171c] border-white/10 text-gray-500'
+                                }`}>
+                                {isDone ? <Check className="w-5 h-5" /> : step.id}
+                            </div>
+                            <span className={`text-[10px] font-black uppercase tracking-wider transition-colors ${isActive ? 'text-blue-500' : isDone ? 'text-green-500' : 'text-gray-600'
+                                }`}>
+                                {step.label}
+                            </span>
+                        </div>
+                        {idx < steps.length - 1 && (
+                            <div className={`flex-1 h-[2px] mb-6 mx-2 transition-all duration-1000 ${isDone ? 'bg-green-500' : 'bg-white/10'
+                                }`} />
+                        )}
+                    </React.Fragment>
+                );
+            })}
+        </div>
+    );
+}
+
 // ─── Modal ──────────────────────────────────────────────────────────────────
 
 export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     const { address: eoaAddress } = useAccount();
     const { walletAddress: tradingAddress, isProxyWallet } = useTradingWallet();
     const { trading, setTradingState } = useStore();
-    const { triggerReResolution } = useEnableTrading();
+    const { triggerReResolution, bridgeRegisterWallet, deriveApiKeys, approveTokens } = useEnableTrading();
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
     const { data: walletClient } = useWalletClient();
 
@@ -615,7 +662,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
         if (!walletClient) throw new Error('Wallet signer not ready. Please reconnect your wallet.');
         const host = typeof window !== 'undefined' ? `${window.location.origin}/api/relayer` : '/api/relayer';
         const chainId = walletClient.chain?.id || 137;
-        
+
         // Use SAFE as default initialization; the specific execution methods 
         // (like executeDepositWalletBatch) handle their own domain logic internally.
         // The 4th argument in this SDK version is BuilderConfig, which we leave undefined.
@@ -1017,25 +1064,205 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
         }
     }, [status?.status, refetchSafePusd, refetchSafeUsdc, refetchEoaPusd, refetchEoaUsdc, triggerReResolution]);
 
+
+    // Onboarding State Logic
+    const isStep1Done = trading.isProxyDeployed && !!tradingAddress;
+    const isStep2Done = isStep1Done && (safePusdValue > 0 || (safePusd?.value !== undefined && safePusd.value > 0n));
+    const isStep3Done = isStep2Done && trading.isApiEnabled;
+    const isStep4Done = isStep3Done && trading.isTokensApproved;
+
+    const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(() => {
+        return trading.hasCompletedOnboarding || (trading.isProxyDeployed && trading.isApiEnabled && trading.isTokensApproved && safePusdValue > 0);
+    });
+
+    React.useEffect(() => {
+        if (hasCompletedOnboarding && !trading.hasCompletedOnboarding) {
+            setTradingState('hasCompletedOnboarding', true);
+        }
+    }, [hasCompletedOnboarding, trading.hasCompletedOnboarding, setTradingState]);
+
+    const isFreshUser = !hasCompletedOnboarding || !trading.isProxyDeployed || !trading.isApiEnabled || !trading.isTokensApproved;
+
+    // Determine view: 'onboarding' | 'funding'
+    // If step 1 done but step 2 NOT done (needs deposit), show funding.
+    // const view = isFreshUser
+    //     ? (isStep1Done && !isStep2Done ? 'funding' : 'onboarding')
+    //     : 'funding';
+
+    // Action handlers for onboarding
+    const [isDeploying, setIsDeploying] = useState(false);
+    const [isEnabling, setIsEnabling] = useState(false);
+    const [isApproving, setIsApproving] = useState(false);
+
+    const handleDeploy = async () => {
+        setIsDeploying(true);
+        try {
+            await bridgeRegisterWallet();
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setIsDeploying(false);
+        }
+    };
+
+    const [provisioningTimeElapsed, setProvisioningTimeElapsed] = useState(0);
+    const isWaitingForProxy = trading.nextRequiredAction === 'wait_proxy' || trading.onboardingStatus === 'waiting_for_proxy';
+
+    useEffect(() => {
+        if (!isWaitingForProxy) {
+            setProvisioningTimeElapsed(0);
+            return;
+        }
+        const interval = setInterval(() => {
+            setProvisioningTimeElapsed((prev) => prev + 1);
+        }, 1000);
+        return () => clearInterval(interval);
+    }, [isWaitingForProxy]);
+
+    const handleEnable = async () => {
+        setIsEnabling(true);
+        try {
+            await deriveApiKeys();
+            await triggerReResolution();
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setIsEnabling(false);
+        }
+    };
+
+    const handleApprove = async () => {
+        setIsApproving(true);
+        try {
+            await approveTokens();
+            await triggerReResolution();
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setIsApproving(false);
+        }
+    };
+
+    const handleOnboardingComplete = () => {
+        setHasCompletedOnboarding(true);
+        onClose();
+    };
+
+    const currentStep = isStep4Done ? 5 : (isStep3Done ? 4 : (isStep2Done ? 3 : (isStep1Done ? 2 : 1)));
+
     if (!tradingAddress) return null;
-
-
 
     return (
         <Dialog open={isOpen} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[500px] bg-[#1a1b20] border-[#2D2D2D] text-white rounded-[28px] p-0 overflow-hidden shadow-[0_32px_64px_-12px_rgba(0,0,0,0.6)]">
-                <DialogHeader className="px-8 pt-8 pb-4">
+            <DialogContent className="sm:max-w-[500px] bg-[#1a1b20] border-[#2D2D2D] text-white rounded-[28px] p-0 overflow-hidden shadow-[0_32px_64px_-12px_rgba(0,0,0,0.6)] flex flex-col max-h-[85vh] my-8">
+                <DialogHeader className="px-8 pt-8 pb-2">
                     <DialogTitle className="text-[24px] font-bold text-white tracking-tight">
-                        Deposit & Withdraw
+                        {isFreshUser && !hasCompletedOnboarding ? 'Welcome to Polymarket' : 'Deposit & Withdraw'}
                     </DialogTitle>
                     <DialogDescription className="text-[14px] text-gray-400 mt-2.5 font-medium leading-relaxed opacity-90">
-                        Manage funds in your gasless trading wallet (Safe). Orders settle from your trading wallet, while deposits and withdrawals bridge to your connected wallet.
+                        {isFreshUser && !hasCompletedOnboarding
+                            ? 'Complete these quick steps to set up your gasless trading account and start trading.'
+                            : 'Manage funds in your gasless trading wallet (Safe). Orders settle from your trading wallet, while deposits and withdrawals bridge to your connected wallet.'}
                     </DialogDescription>
                 </DialogHeader>
 
-                <div className="px-8 py-2 space-y-6 max-h-[65vh] overflow-y-auto custom-scrollbar pb-6">
+                <div className="px-8 pt-4 pb-16 space-y-7 overflow-y-auto flex-1 [&::-webkit-scrollbar]:hidden [ms-overflow-style:none] [scrollbar-width:none]">
+                    {/* Stepper */}
+                    {isFreshUser && !hasCompletedOnboarding && (
+                        <OnboardingStepper currentStep={currentStep} />
+                    )}
+
+                    {/* Action Cards for Onboarding */}
+                    {isFreshUser && !hasCompletedOnboarding && (
+                        <div className="space-y-4">
+                            {currentStep === 1 && (
+                                <div className="bg-blue-600/10 border border-blue-600/30 rounded-2xl p-6 text-center space-y-4 shadow-xl">
+                                    <div className="w-14 h-14 bg-blue-600/20 rounded-full flex items-center justify-center mx-auto border border-blue-600/30">
+                                        <Wallet className="w-7 h-7 text-blue-500" />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <h4 className="text-white font-bold text-[18px]">Deploy Trading Wallet</h4>
+                                        <p className="text-gray-400 text-[13px] leading-relaxed">
+                                            {isWaitingForProxy
+                                                ? `Deploying deposit wallet (${provisioningTimeElapsed}s)... No signature required — the relayer deploys it for you.`
+                                                : 'Deploy your deposit wallet via the Polymarket relayer. No signature or gas required from your wallet.'}
+                                        </p>
+                                    </div>
+                                    <button
+                                        onClick={handleDeploy}
+                                        disabled={isDeploying}
+                                        className="w-full h-[52px] bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-2xl transition-all shadow-xl shadow-blue-900/40 active:scale-[0.98] flex items-center justify-center gap-2"
+                                    >
+                                        {isDeploying ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Deploy Wallet'}
+                                    </button>
+                                </div>
+                            )}
+
+                            {currentStep === 2 && (
+                                <div className="space-y-4">
+                                    <div className="bg-green-500/10 border border-green-500/30 rounded-2xl p-4 text-center">
+                                        <p className="text-green-400 text-[13px] font-semibold uppercase tracking-wider">
+                                            Deposit pUSD to your Trading Wallet below
+                                        </p>
+                                    </div>
+                                </div>
+                            )}
+
+                            {currentStep === 3 && (
+                                <div className="bg-blue-600/10 border border-blue-600/30 rounded-2xl p-6 text-center space-y-4 shadow-xl">
+                                    <div className="w-14 h-14 bg-blue-600/20 rounded-full flex items-center justify-center mx-auto border border-blue-600/30">
+                                        <Zap className="w-7 h-7 text-blue-500" />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <h4 className="text-white font-bold text-[18px]">Enable Trading</h4>
+                                        <p className="text-gray-400 text-[13px] leading-relaxed">Sign a message to generate your CLOB API keys (on-chain credentials for trading).</p>
+                                    </div>
+                                    <button
+                                        onClick={handleEnable}
+                                        disabled={isEnabling}
+                                        className="w-full h-[52px] bg-blue-600 hover:bg-blue-500 text-white font-black rounded-2xl transition-all shadow-xl shadow-blue-900/40 active:scale-[0.98] flex items-center justify-center gap-2"
+                                    >
+                                        {isEnabling ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Enable Trading'}
+                                    </button>
+                                </div>
+                            )}
+
+                            {currentStep === 4 && (
+                                <div className="bg-blue-600/10 border border-blue-600/30 rounded-2xl p-6 text-center space-y-4 shadow-xl">
+                                    <div className="w-14 h-14 bg-blue-600/20 rounded-full flex items-center justify-center mx-auto border border-blue-600/30">
+                                        <CheckCircle2 className="w-7 h-7 text-blue-500" />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <h4 className="text-white font-bold text-[18px]">Approve Tokens</h4>
+                                        <p className="text-gray-400 text-[13px] leading-relaxed">
+                                            {trading.signatureType === 3
+                                                ? 'Grant your deposit wallet permission to spend pUSD and outcome tokens. Sign one batch — no gas.'
+                                                : 'Grant your trading wallet permission to use pUSD and outcome tokens.'}
+                                        </p>
+                                    </div>
+                                    <button
+                                        onClick={handleApprove}
+                                        disabled={isApproving}
+                                        className="w-full h-[52px] bg-blue-600 hover:bg-blue-500 text-white font-black rounded-2xl transition-all shadow-xl shadow-blue-900/40 active:scale-[0.98] flex items-center justify-center gap-2"
+                                    >
+                                        {isApproving ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Approve Tokens'}
+                                    </button>
+                                </div>
+                            )}
+
+                            {currentStep === 5 && (
+                                <button
+                                    onClick={handleOnboardingComplete}
+                                    className="w-full h-[52px] bg-green-600 hover:bg-green-500 text-white font-bold rounded-2xl transition-all shadow-xl shadow-green-900/40 active:scale-[0.98]"
+                                >
+                                    Start Trading
+                                </button>
+                            )}
+                        </div>
+                    )}
+
                     {/* Trading Safe (proxy) */}
-                    {isProxyWallet && (
+                    {(isProxyWallet || trading.isProxyDeployed) && (
                         <WalletCard
                             label="Trading Wallet (Safe)"
                             address={tradingAddress}
@@ -1060,516 +1287,524 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                         />
                     )}
 
-                    {/* Bridge Funds (Multi-chain) */}
-
-                    <div className="bg-[#1e293b]/30 border border-[#334155]/50 rounded-2xl p-5 space-y-4 shadow-sm">
-                        <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-xl bg-[#3b82f6]/20 flex items-center justify-center shrink-0 border border-[#3b82f6]/30">
-                                    <ExternalLink className="w-4 h-4 text-[#3b82f6]" />
-                                </div>
-                                <div className="text-[14px] font-bold text-white tracking-tight">
-                                    Deposit Funds
-                                </div>
-                            </div>
-                            <div className="text-[10px] font-black uppercase tracking-[0.1em] text-[#3b82f6] bg-[#3b82f6]/10 border border-[#3b82f6]/25 rounded px-2 py-0.5 shadow-sm">
-                                Multi-Chain
-                            </div>
-                        </div>
-
-                        <p className="text-[12px] text-gray-400 leading-relaxed opacity-90 px-1">
-                            Bridge assets from Ethereum, Solana, Base, and more. All deposits are <span className="text-[#3b82f6] font-bold">automatically converted to pUSD</span> on Polygon.
-                        </p>
-
-                        {bridgeStep === 'selection' && (
-                            <div className="space-y-3 py-1">
-                                <div className="grid grid-cols-2 gap-2.5">
-                                    <div className="space-y-1.5">
-                                        <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 ml-1">Source Chain</label>
-                                        <div className="relative group">
-                                            <select
-                                                value={selectedChain}
-                                                onChange={(e) => handleChainChange(e.target.value)}
-                                                className="w-full h-[42px] bg-[#0d0e12] border border-white/10 hover:border-white/20 rounded-xl px-4 text-[13px] font-bold text-white outline-none appearance-none cursor-pointer transition-all focus:ring-1 focus:ring-blue-500/50"
-                                            >
-                                                <option value="" disabled className="bg-[#1a1c20]">{loadingAssets ? 'Loading...' : 'Select Chain'}</option>
-                                                {chains.map(c => (
-                                                    <option key={c.id} value={c.name} className="bg-[#1a1c20]">{c.name}</option>
-                                                ))}
-                                            </select>
-                                            <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-gray-600 group-hover:text-gray-400 transition-colors">
-                                                <ChevronDown className="w-3 h-3" />
-                                            </div>
+                    {/* Deposit Sections (Always for returning, or on Step 2 for new) */}
+                    {(!isFreshUser || hasCompletedOnboarding || currentStep === 2) && (
+                        <>
+                            {/* Bridge Funds (Multi-chain) */}
+                            <div className="bg-[#1e293b]/30 border border-[#334155]/50 rounded-2xl p-5 space-y-4 shadow-sm">
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2.5">
+                                        <div className="w-8 h-8 rounded-xl bg-[#3b82f6]/20 flex items-center justify-center shrink-0 border border-[#3b82f6]/30">
+                                            <ExternalLink className="w-4 h-4 text-[#3b82f6]" />
+                                        </div>
+                                        <div className="text-[14px] font-bold text-white tracking-tight">
+                                            Deposit Funds
                                         </div>
                                     </div>
-
-                                    <div className="space-y-1.5">
-                                        <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 ml-1">Token</label>
-                                        <div className="relative group">
-                                            <select
-                                                value={selectedToken?.symbol || ''}
-                                                onChange={(e) => {
-                                                    const token = availableTokens.find(t => t.symbol === e.target.value);
-                                                    if (token) setSelectedToken(token);
-                                                }}
-                                                disabled={!selectedChain}
-                                                className="w-full h-[42px] bg-[#0d0e12] border border-white/10 hover:border-white/20 rounded-xl px-4 text-[13px] font-bold text-white outline-none appearance-none cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed focus:ring-1 focus:ring-blue-500/50"
-                                            >
-                                                <option value="" disabled className="bg-[#1a1c20]">Select Token</option>
-                                                {availableTokens.map(t => (
-                                                    <option key={t.symbol} value={t.symbol} className="bg-[#1a1c20]">{t.symbol}</option>
-                                                ))}
-                                            </select>
-                                            <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-gray-600 group-hover:text-gray-400 transition-colors">
-                                                <ChevronDown className="w-3 h-3" />
-                                            </div>
-                                        </div>
+                                    <div className="text-[10px] font-black uppercase tracking-[0.1em] text-[#3b82f6] bg-[#3b82f6]/10 border border-[#3b82f6]/25 rounded px-2 py-0.5 shadow-sm">
+                                        Multi-Chain
                                     </div>
                                 </div>
 
-                                <div className="bg-[#0d0e12] border border-white/10 rounded-2xl p-4 flex flex-col gap-1 focus-within:border-white/20 transition-all">
-                                    <div className="flex justify-between items-center mb-1">
-                                        <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 ml-1">Amount</label>
-                                        {selectedToken && (
-                                            <span className="text-[10px] font-bold text-blue-500/80 uppercase">
-                                                Wallet: {selectedTokenBalance?.formatted?.slice(0, 8) || '0.00'} {selectedToken.symbol}
-                                            </span>
-                                        )}
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-[18px] font-black text-gray-600">$</span>
-                                        <input
-                                            type="number"
-                                            min="0"
-                                            step="0.01"
-                                            inputMode="decimal"
-                                            placeholder="0.00"
-                                            value={bridgeAmount}
-                                            onChange={(e) => setBridgeAmount(e.target.value)}
-                                            className="flex-1 bg-transparent outline-none text-[18px] font-black text-white py-1 placeholder:text-gray-800 w-full"
-                                        />
-                                        {selectedToken && (
-                                            <div className="bg-white/5 px-2 py-1 rounded-md border border-white/5">
-                                                <span className="text-[9px] font-black text-gray-500 uppercase">Min ${selectedToken.minCheckoutUsd}</span>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-
-                                <button
-                                    onClick={handleInitiateBridge}
-                                    disabled={!selectedChain || !selectedToken || parseFloat(bridgeAmount || '0') < (selectedToken?.minCheckoutUsd || 0) || isBridging}
-                                    className="w-full h-[52px] rounded-2xl bg-blue-600 hover:bg-blue-500 disabled:bg-blue-900/20 disabled:text-white/20 disabled:cursor-not-allowed text-white text-[15px] font-black transition-all active:scale-[0.98] flex items-center justify-center gap-2 shadow-2xl shadow-blue-900/40"
-                                >
-                                    {isBridging ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Deposit to Trading Wallet'}
-                                </button>
-
-                                <p className="text-center text-[10px] font-bold text-gray-600 px-6 leading-relaxed uppercase tracking-tighter">
-                                    Auto-converting {selectedToken?.symbol || 'assets'} to pUSD on Polygon.
+                                <p className="text-[12px] text-gray-400 leading-relaxed opacity-90 px-1">
+                                    Bridge assets from Ethereum, Solana, Base, and more. All deposits are <span className="text-[#3b82f6] font-bold">automatically converted to pUSD</span> on Polygon.
                                 </p>
-                            </div>
-                        )}
 
-
-                        {bridgeStep !== 'selection' && (
-                            <div className="space-y-6 py-2">
-                                {/* Stepper */}
-                                <div className="flex items-center justify-between px-2">
-                                    {[
-                                        { id: 'preparing', label: 'Bridge' },
-                                        { id: 'sign', label: 'Sign' },
-                                        { id: 'bridging', label: 'Wait' },
-                                        { id: 'converting', label: 'Convert' },
-                                        { id: 'completed', label: 'Done' }
-                                    ].map((s, idx, arr) => {
-                                        const stepOrder = ['selection', 'preparing', 'sign', 'bridging', 'converting', 'completed'];
-                                        const currentIdx = stepOrder.indexOf(bridgeStep);
-                                        const targetIdx = stepOrder.indexOf(s.id);
-
-                                        const isDone = currentIdx > targetIdx || bridgeStep === 'completed';
-                                        const isActive = bridgeStep === s.id;
-
-                                        return (
-                                            <React.Fragment key={s.id}>
-                                                <div className="flex flex-col items-center gap-2">
-                                                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold transition-all duration-500 ${isDone ? 'bg-green-500 text-white' :
-                                                        isActive ? 'bg-blue-500 text-white shadow-[0_0_15px_rgba(59,130,246,0.5)] animate-pulse' :
-                                                            'bg-white/10 text-gray-500'
-                                                        }`}>
-                                                        {isDone ? <Check className="w-4 h-4" /> : idx + 1}
+                                {bridgeStep === 'selection' && (
+                                    <div className="space-y-3 py-1">
+                                        <div className="grid grid-cols-2 gap-2.5">
+                                            <div className="space-y-1.5">
+                                                <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 ml-1">Source Chain</label>
+                                                <div className="relative group">
+                                                    <select
+                                                        value={selectedChain}
+                                                        onChange={(e) => handleChainChange(e.target.value)}
+                                                        className="w-full h-[42px] bg-[#0d0e12] border border-white/10 hover:border-white/20 rounded-xl px-4 text-[13px] font-bold text-white outline-none appearance-none cursor-pointer transition-all focus:ring-1 focus:ring-blue-500/50"
+                                                    >
+                                                        <option value="" disabled className="bg-[#1a1c20]">{loadingAssets ? 'Loading...' : 'Select Chain'}</option>
+                                                        {chains.map(c => (
+                                                            <option key={c.id} value={c.name} className="bg-[#1a1c20]">{c.name}</option>
+                                                        ))}
+                                                    </select>
+                                                    <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-gray-600 group-hover:text-gray-400 transition-colors">
+                                                        <ChevronDown className="w-3 h-3" />
                                                     </div>
-                                                    <span className={`text-[9px] font-black uppercase tracking-tight ${isActive ? 'text-blue-400' : isDone ? 'text-green-400' : 'text-gray-600'}`}>
-                                                        {s.label}
-                                                    </span>
                                                 </div>
-                                                {idx < arr.length - 1 && (
-                                                    <div className={`flex-1 h-[2px] mb-6 transition-all duration-1000 ${isDone ? 'bg-green-500' : 'bg-white/10'}`} />
+                                            </div>
+
+                                            <div className="space-y-1.5">
+                                                <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 ml-1">Token</label>
+                                                <div className="relative group">
+                                                    <select
+                                                        value={selectedToken?.symbol || ''}
+                                                        onChange={(e) => {
+                                                            const token = availableTokens.find(t => t.symbol === e.target.value);
+                                                            if (token) setSelectedToken(token);
+                                                        }}
+                                                        disabled={!selectedChain}
+                                                        className="w-full h-[42px] bg-[#0d0e12] border border-white/10 hover:border-white/20 rounded-xl px-4 text-[13px] font-bold text-white outline-none appearance-none cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed focus:ring-1 focus:ring-blue-500/50"
+                                                    >
+                                                        <option value="" disabled className="bg-[#1a1c20]">Select Token</option>
+                                                        {availableTokens.map(t => (
+                                                            <option key={t.symbol} value={t.symbol} className="bg-[#1a1c20]">{t.symbol}</option>
+                                                        ))}
+                                                    </select>
+                                                    <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-gray-600 group-hover:text-gray-400 transition-colors">
+                                                        <ChevronDown className="w-3 h-3" />
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="bg-[#0d0e12] border border-white/10 rounded-2xl p-4 flex flex-col gap-1 focus-within:border-white/20 transition-all">
+                                            <div className="flex justify-between items-center mb-1">
+                                                <label className="text-[10px] font-black uppercase tracking-wider text-gray-500 ml-1">Amount</label>
+                                                {selectedToken && (
+                                                    <span className="text-[10px] font-bold text-blue-500/80 uppercase">
+                                                        Wallet: {selectedTokenBalance?.formatted?.slice(0, 8) || '0.00'} {selectedToken.symbol}
+                                                    </span>
                                                 )}
-                                            </React.Fragment>
-                                        );
-                                    })}
-                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-[18px] font-black text-gray-600">$</span>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    inputMode="decimal"
+                                                    placeholder="0.00"
+                                                    value={bridgeAmount}
+                                                    onChange={(e) => setBridgeAmount(e.target.value)}
+                                                    className="flex-1 bg-transparent outline-none text-[18px] font-black text-white py-1 placeholder:text-gray-800 w-full"
+                                                />
+                                                {selectedToken && (
+                                                    <div className="bg-white/5 px-2 py-1 rounded-md border border-white/5">
+                                                        <span className="text-[9px] font-black text-gray-500 uppercase">Min ${selectedToken.minCheckoutUsd}</span>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
 
-                                {/* Active Step Content */}
-                                <div className="bg-[#0d0e12] border border-white/5 rounded-2xl p-6 text-center space-y-4">
-                                    {(bridgeStep === 'preparing' || isBridging) && (
-                                        <>
-                                            <div className="w-12 h-12 bg-blue-500/10 rounded-full flex items-center justify-center mx-auto border border-blue-500/20">
-                                                <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <h4 className="text-white font-bold text-[15px]">Initialising Bridge</h4>
-                                                <p className="text-gray-400 text-[13px] leading-relaxed">Getting your unique {selectedChain} deposit address from Polymarket...</p>
-                                            </div>
-                                        </>
-                                    )}
+                                        <button
+                                            onClick={handleInitiateBridge}
+                                            disabled={!selectedChain || !selectedToken || parseFloat(bridgeAmount || '0') < (selectedToken?.minCheckoutUsd || 0) || isBridging}
+                                            className="w-full h-[52px] rounded-2xl bg-blue-600 hover:bg-blue-500 disabled:bg-blue-900/20 disabled:text-white/20 disabled:cursor-not-allowed text-white text-[15px] font-black transition-all active:scale-[0.98] flex items-center justify-center gap-2 shadow-2xl shadow-blue-900/40"
+                                        >
+                                            {isBridging ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Deposit to Trading Wallet'}
+                                        </button>
 
-                                    {bridgeStep === 'sign' && (
-                                        <>
-                                            <div className="w-12 h-12 bg-yellow-500/10 rounded-full flex items-center justify-center mx-auto border border-yellow-500/20">
-                                                <Wallet className="w-6 h-6 text-yellow-500 animate-pulse" />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <h4 className="text-white font-bold text-[15px]">Action Required</h4>
-                                                <p className="text-gray-400 text-[13px] leading-relaxed">Please confirm the deposit of {bridgeAmount} {selectedToken?.symbol} in your wallet.</p>
-                                            </div>
-                                        </>
-                                    )}
+                                        <p className="text-center text-[10px] font-bold text-gray-600 px-6 leading-relaxed uppercase tracking-tighter">
+                                            Auto-converting {selectedToken?.symbol || 'assets'} to pUSD on Polygon.
+                                        </p>
+                                    </div>
+                                )}
 
-                                    {bridgeStep === 'bridging' && (
-                                        <>
-                                            <div className="w-12 h-12 bg-blue-500/10 rounded-full flex items-center justify-center mx-auto border border-blue-500/20">
-                                                <ArrowUpRight className="w-6 h-6 text-blue-500 animate-bounce" />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <h4 className="text-white font-bold text-[15px]">Bridging Assets</h4>
-                                                <p className="text-gray-400 text-[13px] leading-relaxed">Waiting for network confirmation. This usually takes 5-15 mins.</p>
-                                            </div>
-                                            {status?.deposits && status.deposits.length > 0 && (
-                                                <div className="bg-blue-500/5 border border-blue-500/10 rounded-xl p-3">
-                                                    <span className="text-[11px] font-bold text-blue-400 animate-pulse">Deposit of {status.deposits[0].amount} detected!</span>
+
+                                {bridgeStep !== 'selection' && (
+                                    <div className="space-y-6 py-2">
+                                        {/* Stepper */}
+                                        <div className="flex items-center justify-between px-2">
+                                            {[
+                                                { id: 'preparing', label: 'Bridge' },
+                                                { id: 'sign', label: 'Sign' },
+                                                { id: 'bridging', label: 'Wait' },
+                                                { id: 'converting', label: 'Convert' },
+                                                { id: 'completed', label: 'Done' }
+                                            ].map((s, idx, arr) => {
+                                                const stepOrder = ['selection', 'preparing', 'sign', 'bridging', 'converting', 'completed'];
+                                                const currentIdx = stepOrder.indexOf(bridgeStep);
+                                                const targetIdx = stepOrder.indexOf(s.id);
+
+                                                const isDone = currentIdx > targetIdx || bridgeStep === 'completed';
+                                                const isActive = bridgeStep === s.id;
+
+                                                return (
+                                                    <React.Fragment key={s.id}>
+                                                        <div className="flex flex-col items-center gap-2">
+                                                            <div className={`w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold transition-all duration-500 ${isDone ? 'bg-green-500 text-white' :
+                                                                isActive ? 'bg-blue-500 text-white shadow-[0_0_15px_rgba(59,130,246,0.5)] animate-pulse' :
+                                                                    'bg-white/10 text-gray-500'
+                                                                }`}>
+                                                                {isDone ? <Check className="w-4 h-4" /> : idx + 1}
+                                                            </div>
+                                                            <span className={`text-[9px] font-black uppercase tracking-tight ${isActive ? 'text-blue-400' : isDone ? 'text-green-400' : 'text-gray-600'}`}>
+                                                                {s.label}
+                                                            </span>
+                                                        </div>
+                                                        {idx < arr.length - 1 && (
+                                                            <div className={`flex-1 h-[2px] mb-6 transition-all duration-1000 ${isDone ? 'bg-green-500' : 'bg-white/10'}`} />
+                                                        )}
+                                                    </React.Fragment>
+                                                );
+                                            })}
+                                        </div>
+
+                                        {/* Active Step Content */}
+                                        <div className="bg-[#0d0e12] border border-white/5 rounded-2xl p-6 text-center space-y-4">
+                                            {(bridgeStep === 'preparing' || isBridging) && (
+                                                <>
+                                                    <div className="w-12 h-12 bg-blue-500/10 rounded-full flex items-center justify-center mx-auto border border-blue-500/20">
+                                                        <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
+                                                    </div>
+                                                    <div className="space-y-1">
+                                                        <h4 className="text-white font-bold text-[15px]">Initialising Bridge</h4>
+                                                        <p className="text-gray-400 text-[13px] leading-relaxed">Getting your unique {selectedChain} deposit address from Polymarket...</p>
+                                                    </div>
+                                                </>
+                                            )}
+
+                                            {bridgeStep === 'sign' && (
+                                                <>
+                                                    <div className="w-12 h-12 bg-yellow-500/10 rounded-full flex items-center justify-center mx-auto border border-yellow-500/20">
+                                                        <Wallet className="w-6 h-6 text-yellow-500 animate-pulse" />
+                                                    </div>
+                                                    <div className="space-y-1">
+                                                        <h4 className="text-white font-bold text-[15px]">Action Required</h4>
+                                                        <p className="text-gray-400 text-[13px] leading-relaxed">Please confirm the deposit of {bridgeAmount} {selectedToken?.symbol} in your wallet.</p>
+                                                    </div>
+                                                </>
+                                            )}
+
+                                            {bridgeStep === 'bridging' && (
+                                                <>
+                                                    <div className="w-12 h-12 bg-blue-500/10 rounded-full flex items-center justify-center mx-auto border border-blue-500/20">
+                                                        <ArrowUpRight className="w-6 h-6 text-blue-500 animate-bounce" />
+                                                    </div>
+                                                    <div className="space-y-1">
+                                                        <h4 className="text-white font-bold text-[15px]">Bridging Assets</h4>
+                                                        <p className="text-gray-400 text-[13px] leading-relaxed">Waiting for network confirmation. This usually takes 5-15 mins.</p>
+                                                    </div>
+                                                    {status?.deposits && status.deposits.length > 0 && (
+                                                        <div className="bg-blue-500/5 border border-blue-500/10 rounded-xl p-3">
+                                                            <span className="text-[11px] font-bold text-blue-400 animate-pulse">Deposit of {status.deposits[0].amount} detected!</span>
+                                                        </div>
+                                                    )}
+                                                </>
+                                            )}
+
+                                            {bridgeStep === 'converting' && (
+                                                <>
+                                                    <div className="w-12 h-12 bg-purple-500/10 rounded-full flex items-center justify-center mx-auto border border-purple-500/20">
+                                                        <Zap className="w-6 h-6 text-purple-500 animate-pulse" />
+                                                    </div>
+                                                    <div className="space-y-1">
+                                                        <h4 className="text-white font-bold text-[15px]">Converting to pUSD</h4>
+                                                        <p className="text-gray-400 text-[13px] leading-relaxed">Deposit detected! Converting your {selectedToken?.symbol} to pUSD for trading.</p>
+                                                    </div>
+                                                </>
+                                            )}
+
+                                            {bridgeStep === 'completed' && (
+                                                <div className="py-4 space-y-6 relative overflow-hidden">
+                                                    {/* Celebratory Background Elements */}
+                                                    <div className="absolute inset-0 pointer-events-none">
+                                                        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-32 h-32 bg-green-500/20 rounded-full blur-[40px] animate-pulse" />
+                                                    </div>
+
+                                                    <div className="relative">
+                                                        <div className="w-16 h-16 bg-green-500/10 rounded-2xl flex items-center justify-center mx-auto border border-green-500/20 shadow-[0_0_20px_rgba(34,197,94,0.2)] animate-bounce">
+                                                            <Check className="w-8 h-8 text-green-500" />
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="space-y-2 relative">
+                                                        <h4 className="text-[20px] font-black text-white tracking-tight">Deposit Success!</h4>
+                                                        <p className="text-gray-400 text-[13px] leading-relaxed max-w-[200px] mx-auto font-medium">
+                                                            Your funds are now ready in your <span className="text-white font-bold">Trading Wallet</span>.
+                                                        </p>
+                                                    </div>
+
+                                                    <div className="pt-2">
+                                                        <button
+                                                            onClick={() => { setBridgeStep('selection'); setBridgeAmount(''); }}
+                                                            className="w-full h-[52px] bg-green-600 hover:bg-green-500 text-white text-[15px] font-black rounded-2xl transition-all shadow-xl shadow-green-900/30 active:scale-[0.98]"
+                                                        >
+                                                            Start Trading
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             )}
-                                        </>
-                                    )}
 
-                                    {bridgeStep === 'converting' && (
-                                        <>
-                                            <div className="w-12 h-12 bg-purple-500/10 rounded-full flex items-center justify-center mx-auto border border-purple-500/20">
-                                                <Zap className="w-6 h-6 text-purple-500 animate-pulse" />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <h4 className="text-white font-bold text-[15px]">Converting to pUSD</h4>
-                                                <p className="text-gray-400 text-[13px] leading-relaxed">Deposit detected! Converting your {selectedToken?.symbol} to pUSD for trading.</p>
-                                            </div>
-                                        </>
-                                    )}
-
-                                    {bridgeStep === 'completed' && (
-                                        <div className="py-4 space-y-6 relative overflow-hidden">
-                                            {/* Celebratory Background Elements */}
-                                            <div className="absolute inset-0 pointer-events-none">
-                                                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-32 h-32 bg-green-500/20 rounded-full blur-[40px] animate-pulse" />
-                                            </div>
-
-                                            <div className="relative">
-                                                <div className="w-16 h-16 bg-green-500/10 rounded-2xl flex items-center justify-center mx-auto border border-green-500/20 shadow-[0_0_20px_rgba(34,197,94,0.2)] animate-bounce">
-                                                    <Check className="w-8 h-8 text-green-500" />
+                                            {bridgeStep === 'deposit' && (
+                                                <div className="space-y-4 text-left">
+                                                    <div className="flex items-center justify-between">
+                                                        <div className="text-[11px] font-black uppercase text-gray-500 tracking-wider">Manual Deposit Address</div>
+                                                        <button onClick={resetBridge} className="text-[10px] text-[#3b82f6] hover:underline font-bold">Change</button>
+                                                    </div>
+                                                    <div className="bg-white/5 border border-white/10 rounded-xl p-4 space-y-3">
+                                                        <div className="text-[13px] font-mono text-blue-400 break-all select-all bg-black/40 p-3 rounded-lg border border-white/5">
+                                                            {getChainAddress()}
+                                                        </div>
+                                                        <button
+                                                            onClick={() => handleCopy(getChainAddress() || '', 'bridge-addr')}
+                                                            className="w-full h-[40px] bg-white/5 hover:bg-white/10 text-white text-[12px] font-bold rounded-lg transition-all border border-white/10 flex items-center justify-center gap-2"
+                                                        >
+                                                            {copiedKey === 'bridge-addr' ? <Check className="w-3 h-3 text-green-500" /> : <Copy className="w-3 h-3" />}
+                                                            {copiedKey === 'bridge-addr' ? 'Copied!' : 'Copy Address'}
+                                                        </button>
+                                                    </div>
+                                                    <p className="text-[11px] text-yellow-500/80 font-bold leading-relaxed bg-yellow-500/5 p-3 rounded-xl border border-yellow-500/10">
+                                                        Send only {selectedToken?.symbol} via {selectedChain} network.
+                                                    </p>
                                                 </div>
-                                            </div>
+                                            )}
 
-                                            <div className="space-y-2 relative">
-                                                <h4 className="text-[20px] font-black text-white tracking-tight">Deposit Success!</h4>
-                                                <p className="text-gray-400 text-[13px] leading-relaxed max-w-[200px] mx-auto font-medium">
-                                                    Your funds are now ready in your <span className="text-white font-bold">Trading Wallet</span>.
-                                                </p>
-                                            </div>
-
-                                            <div className="pt-2">
-                                                <button
-                                                    onClick={() => { setBridgeStep('selection'); setBridgeAmount(''); }}
-                                                    className="w-full h-[52px] bg-green-600 hover:bg-green-500 text-white text-[15px] font-black rounded-2xl transition-all shadow-xl shadow-green-900/30 active:scale-[0.98]"
-                                                >
-                                                    Start Trading
-                                                </button>
-                                            </div>
+                                            {bridgeStep === 'failed' && (
+                                                <>
+                                                    <div className="w-12 h-12 bg-red-500/10 rounded-full flex items-center justify-center mx-auto border border-red-500/20">
+                                                        <AlertTriangle className="w-6 h-6 text-red-500" />
+                                                    </div>
+                                                    <div className="space-y-1">
+                                                        <h4 className="text-white font-bold text-[15px]">Something went wrong</h4>
+                                                        <p className="text-red-400/80 text-[13px] leading-relaxed">The deposit process was interrupted. Please try again.</p>
+                                                    </div>
+                                                    <button
+                                                        onClick={() => setBridgeStep('selection')}
+                                                        className="w-full h-[44px] bg-red-600 hover:bg-red-500 text-white text-[13px] font-black rounded-xl transition-all shadow-lg shadow-red-900/20"
+                                                    >
+                                                        Try Again
+                                                    </button>
+                                                </>
+                                            )}
                                         </div>
-                                    )}
 
-                                    {bridgeStep === 'deposit' && (
-                                        <div className="space-y-4 text-left">
-                                            <div className="flex items-center justify-between">
-                                                <div className="text-[11px] font-black uppercase text-gray-500 tracking-wider">Manual Deposit Address</div>
-                                                <button onClick={resetBridge} className="text-[10px] text-[#3b82f6] hover:underline font-bold">Change</button>
-                                            </div>
-                                            <div className="bg-white/5 border border-white/10 rounded-xl p-4 space-y-3">
-                                                <div className="text-[13px] font-mono text-blue-400 break-all select-all bg-black/40 p-3 rounded-lg border border-white/5">
-                                                    {getChainAddress()}
-                                                </div>
-                                                <button
-                                                    onClick={() => handleCopy(getChainAddress() || '', 'bridge-addr')}
-                                                    className="w-full h-[40px] bg-white/5 hover:bg-white/10 text-white text-[12px] font-bold rounded-lg transition-all border border-white/10 flex items-center justify-center gap-2"
-                                                >
-                                                    {copiedKey === 'bridge-addr' ? <Check className="w-3 h-3 text-green-500" /> : <Copy className="w-3 h-3" />}
-                                                    {copiedKey === 'bridge-addr' ? 'Copied!' : 'Copy Address'}
-                                                </button>
-                                            </div>
-                                            <p className="text-[11px] text-yellow-500/80 font-bold leading-relaxed bg-yellow-500/5 p-3 rounded-xl border border-yellow-500/10">
-                                                Send only {selectedToken?.symbol} via {selectedChain} network.
-                                            </p>
-                                        </div>
-                                    )}
-
-                                    {bridgeStep === 'failed' && (
-                                        <>
-                                            <div className="w-12 h-12 bg-red-500/10 rounded-full flex items-center justify-center mx-auto border border-red-500/20">
-                                                <AlertTriangle className="w-6 h-6 text-red-500" />
-                                            </div>
-                                            <div className="space-y-1">
-                                                <h4 className="text-white font-bold text-[15px]">Something went wrong</h4>
-                                                <p className="text-red-400/80 text-[13px] leading-relaxed">The deposit process was interrupted. Please try again.</p>
-                                            </div>
+                                        {!['completed', 'failed', 'deposit'].includes(bridgeStep) && (
                                             <button
                                                 onClick={() => setBridgeStep('selection')}
-                                                className="w-full h-[44px] bg-red-600 hover:bg-red-500 text-white text-[13px] font-black rounded-xl transition-all shadow-lg shadow-red-900/20"
+                                                className="w-full text-gray-600 text-[11px] font-black uppercase tracking-widest hover:text-white transition-colors"
                                             >
-                                                Try Again
+                                                Cancel Transaction
                                             </button>
-                                        </>
-                                    )}
-                                </div>
-
-                                {!['completed', 'failed', 'deposit'].includes(bridgeStep) && (
-                                    <button
-                                        onClick={() => setBridgeStep('selection')}
-                                        className="w-full text-gray-600 text-[11px] font-black uppercase tracking-widest hover:text-white transition-colors"
-                                    >
-                                        Cancel Transaction
-                                    </button>
+                                        )}
+                                    </div>
                                 )}
+
                             </div>
-                        )}
 
-                    </div>
+                            {/* Move pUSD to Trading Wallet row (Legacy/Direct) */}
+                            {showTransferRow && (!isFreshUser || hasCompletedOnboarding) && (
+                                <div className="bg-[#0094FF]/8 border border-[#0094FF]/25 rounded-2xl p-5 space-y-4 shadow-sm transition-all hover:bg-[#0094FF]/10">
 
-                    {/* Move pUSD to Trading Wallet row (Legacy/Direct) */}
-                    {showTransferRow && (
-                        <div className="bg-[#0094FF]/8 border border-[#0094FF]/25 rounded-2xl p-5 space-y-4 shadow-sm transition-all hover:bg-[#0094FF]/10">
-
-                            <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-xl bg-[#0094FF]/20 flex items-center justify-center shrink-0 border border-[#0094FF]/30">
-                                    <ArrowDownToLine className="w-4 h-4 text-[#0094FF]" />
-                                </div>
-                                <div className="text-[14px] font-bold text-white tracking-tight">
-                                    Move pUSD to Trading Wallet
-                                </div>
-                            </div>
-                            <p className="text-[12px] text-gray-400 leading-relaxed opacity-90">
-                                Transfer pUSD from your connected wallet to your trading Safe. You'll need a small amount of MATIC in your connected wallet to pay gas.
-                            </p>
-                            <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
-                                <div className="flex-1 flex items-center gap-3 bg-[#0d0e12] border border-white/10 rounded-xl px-4 focus-within:border-[#0094FF]/50 transition-colors h-[46px]">
-                                    <span className="text-[15px] font-bold text-gray-500">$</span>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        inputMode="decimal"
-                                        placeholder="0.00"
-                                        value={transferAmount}
-                                        onChange={(e) => setTransferAmount(e.target.value)}
-                                        className="flex-1 bg-transparent outline-none text-[15px] font-bold text-white py-2 placeholder:text-gray-600 w-full"
-                                        disabled={isTransferring}
-                                    />
-                                    <button
-                                        onClick={setMax}
-                                        disabled={!hasPusdToTransfer || isTransferring}
-                                        className="text-[11px] font-black uppercase tracking-wider text-[#0094FF] hover:text-[#33a8ff] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                                    >
-                                        Max
-                                    </button>
-                                </div>
-                                <button
-                                    onClick={handleTransfer}
-                                    disabled={!canTransfer}
-                                    className="px-6 rounded-xl bg-[#0094FF] hover:bg-[#0080EA] disabled:bg-[#0094FF]/40 disabled:text-white/40 disabled:cursor-not-allowed text-white text-[14px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 sm:min-w-[120px] h-[46px] justify-center shadow-lg shadow-blue-900/20"
-                                >
-                                    {isTransferring ? (
-                                        <>
-                                            <Loader2 className="w-4 h-4 animate-spin" />
-                                            Sending…
-                                        </>
-                                    ) : (
-                                        'Deposit'
+                                    <div className="flex items-center gap-2.5">
+                                        <div className="w-8 h-8 rounded-xl bg-[#0094FF]/20 flex items-center justify-center shrink-0 border border-[#0094FF]/30">
+                                            <ArrowDownToLine className="w-4 h-4 text-[#0094FF]" />
+                                        </div>
+                                        <div className="text-[14px] font-bold text-white tracking-tight">
+                                            Move pUSD to Trading Wallet
+                                        </div>
+                                    </div>
+                                    <p className="text-[12px] text-gray-400 leading-relaxed opacity-90">
+                                        Transfer pUSD from your connected wallet to your trading Safe. You'll need a small amount of MATIC in your connected wallet to pay gas.
+                                    </p>
+                                    <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
+                                        <div className="flex-1 flex items-center gap-3 bg-[#0d0e12] border border-white/10 rounded-xl px-4 focus-within:border-[#0094FF]/50 transition-colors h-[46px]">
+                                            <span className="text-[15px] font-bold text-gray-500">$</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="0.01"
+                                                inputMode="decimal"
+                                                placeholder="0.00"
+                                                value={transferAmount}
+                                                onChange={(e) => setTransferAmount(e.target.value)}
+                                                className="flex-1 bg-transparent outline-none text-[15px] font-bold text-white py-2 placeholder:text-gray-600 w-full"
+                                                disabled={isTransferring}
+                                            />
+                                            <button
+                                                onClick={setMax}
+                                                disabled={!hasPusdToTransfer || isTransferring}
+                                                className="text-[11px] font-black uppercase tracking-wider text-[#0094FF] hover:text-[#33a8ff] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                            >
+                                                Max
+                                            </button>
+                                        </div>
+                                        <button
+                                            onClick={handleTransfer}
+                                            disabled={!canTransfer}
+                                            className="px-6 rounded-xl bg-[#0094FF] hover:bg-[#0080EA] disabled:bg-[#0094FF]/40 disabled:text-white/40 disabled:cursor-not-allowed text-white text-[14px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 sm:min-w-[120px] h-[46px] justify-center shadow-lg shadow-blue-900/20"
+                                        >
+                                            {isTransferring ? (
+                                                <>
+                                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                                    Sending…
+                                                </>
+                                            ) : (
+                                                'Deposit'
+                                            )}
+                                        </button>
+                                    </div>
+                                    <div className="text-[11px] text-gray-500 flex items-center gap-1.5 px-0.5">
+                                        <div className="w-1 h-1 rounded-full bg-gray-600" />
+                                        Available in connected wallet: <span className="text-gray-400 font-medium ml-0.5">${fmtUsd(eoaPusd?.formatted)} pUSD</span>
+                                    </div>
+                                    {!hasEnoughMatic && eoaPusdValue > 0 && (
+                                        <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[12px] leading-relaxed">
+                                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                            <span>Your connected wallet has no MATIC for gas. Bridge a small amount of MATIC to Polygon to pay the transfer fee (~$0.001).</span>
+                                        </div>
                                     )}
-                                </button>
-                            </div>
-                            <div className="text-[11px] text-gray-500 flex items-center gap-1.5 px-0.5">
-                                <div className="w-1 h-1 rounded-full bg-gray-600" />
-                                Available in connected wallet: <span className="text-gray-400 font-medium ml-0.5">${fmtUsd(eoaPusd?.formatted)} pUSD</span>
-                            </div>
-                            {!hasEnoughMatic && eoaPusdValue > 0 && (
-                                <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[12px] leading-relaxed">
-                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                                    <span>Your connected wallet has no MATIC for gas. Bridge a small amount of MATIC to Polygon to pay the transfer fee (~$0.001).</span>
                                 </div>
                             )}
-                        </div>
-                    )}
 
-                    {/* Withdraw-from-hosted-wallet row */}
-                    {showWithdrawRow && (
-                        <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-5 space-y-4 shadow-sm transition-all hover:bg-white/[0.05]">
-                            <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0 border border-white/10">
-                                    <ArrowUpFromLine className="w-4 h-4 text-gray-300" />
+                            {/* Withdraw-from-hosted-wallet row */}
+                            {showWithdrawRow && (!isFreshUser || hasCompletedOnboarding) && (
+                                <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-5 space-y-4 shadow-sm transition-all hover:bg-white/[0.05]">
+                                    <div className="flex items-center gap-2.5">
+                                        <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0 border border-white/10">
+                                            <ArrowUpFromLine className="w-4 h-4 text-gray-300" />
+                                        </div>
+                                        <div className="text-[14px] font-bold text-white tracking-tight">
+                                            Withdraw to Connected Wallet
+                                        </div>
+                                        <div className="ml-auto text-[10px] font-black uppercase tracking-[0.1em] text-[#22C55E] bg-[#22C55E]/10 border border-[#22C55E]/25 rounded px-2 py-0.5 shadow-sm">
+                                            Gasless
+                                        </div>
+                                    </div>
+                                    <p className="text-[12px] text-gray-400 leading-relaxed opacity-90">
+                                        Move funds from your trading Safe back to your connected wallet. Claim payouts are often in pUSD.
+                                    </p>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            onClick={() => setWithdrawToken('pusd')}
+                                            disabled={isWithdrawing}
+                                            className={`h-7 px-3 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-all ${withdrawToken === 'pusd'
+                                                ? 'bg-[#9333EA]/20 border-[#9333EA]/40 text-[#D8B4FE] shadow-[0_0_12px_rgba(147,51,234,0.1)]'
+                                                : 'bg-white/5 border-white/10 text-gray-300 hover:text-white hover:bg-white/10'
+                                                }`}
+                                        >
+                                            pUSD
+                                        </button>
+                                        <button
+                                            onClick={() => setWithdrawToken('usdc')}
+                                            disabled={isWithdrawing}
+                                            className={`h-7 px-3 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-all ${withdrawToken === 'usdc'
+                                                ? 'bg-[#16A34A]/20 border-[#16A34A]/40 text-[#86EFAC] shadow-[0_0_12px_rgba(22,163,74,0.1)]'
+                                                : 'bg-white/5 border-white/10 text-gray-300 hover:text-white hover:bg-white/10'
+                                                }`}
+                                        >
+                                            USDC.e
+                                        </button>
+                                    </div>
+                                    <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
+                                        <div className="flex-1 flex items-center gap-3 bg-[#0d0e12] border border-white/10 rounded-xl px-4 focus-within:border-white/20 transition-colors h-[46px]">
+                                            <span className="text-[15px] font-bold text-gray-500">$</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="0.01"
+                                                inputMode="decimal"
+                                                placeholder="0.00"
+                                                value={withdrawAmount}
+                                                onChange={(e) => setWithdrawAmount(e.target.value)}
+                                                className="flex-1 bg-transparent outline-none text-[15px] font-bold text-white py-2 placeholder:text-gray-600 w-full"
+                                                disabled={isWithdrawing}
+                                            />
+                                            <button
+                                                onClick={setWithdrawMax}
+                                                disabled={selectedSafeBalance <= 0.01 || isWithdrawing}
+                                                className="text-[11px] font-black uppercase tracking-wider text-gray-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                            >
+                                                Max
+                                            </button>
+                                        </div>
+                                        <button
+                                            onClick={handleWithdraw}
+                                            disabled={!canWithdraw}
+                                            className="px-6 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:bg-[#22C55E]/30 disabled:text-white/40 disabled:cursor-not-allowed text-white text-[14px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 sm:min-w-[120px] h-[46px] justify-center shadow-lg shadow-green-900/20"
+                                        >
+                                            {isWithdrawing ? (
+                                                <>
+                                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                                    {withdrawStatus ?? 'Sending…'}
+                                                </>
+                                            ) : (
+                                                'Withdraw'
+                                            )}
+                                        </button>
+                                    </div>
+                                    <div className="text-[11px] text-gray-500 flex items-center gap-1.5 px-0.5">
+                                        <div className="w-1 h-1 rounded-full bg-gray-600" />
+                                        Available in trading wallet: <span className="text-gray-400 font-medium ml-0.5">${fmtUsd(selectedSafeFormatted)} {withdrawTokenLabel}</span>
+                                    </div>
                                 </div>
-                                <div className="text-[14px] font-bold text-white tracking-tight">
-                                    Withdraw to Connected Wallet
+                            )}
+
+                            {/* USDC.e → pUSD (V2 collateral) — Polymarket CollateralOnramp 1:1 wrap */}
+                            {showTransferRow && eoaAddress && tradingAddress && (!isFreshUser || hasCompletedOnboarding) && (
+                                <WrapToPusdSection
+                                    eoaAddress={eoaAddress as Address}
+                                    recipientAddress={tradingAddress}
+                                    recipientLabel="trading wallet"
+                                    title="Convert USDC.e → pUSD (Trading Wallet)"
+                                    isOpen={isOpen}
+                                    onSuccess={() => {
+                                        refetchEoaUsdc();
+                                        refetchSafeUsdc();
+                                        refetchSafePusd();
+                                        refetchEoaPusd();
+                                        setTimeout(() => triggerReResolution().catch(() => { }), 2000);
+                                    }}
+                                />
+                            )}
+
+                            {/* USDC.e → pUSD (Connected wallet) — Polymarket CollateralOnramp 1:1 wrap */}
+                            {eoaAddress && (!isFreshUser || hasCompletedOnboarding) && (
+                                <WrapToPusdSection
+                                    eoaAddress={eoaAddress as Address}
+                                    recipientAddress={eoaAddress as Address}
+                                    recipientLabel="connected wallet"
+                                    title="Convert USDC.e → pUSD (Connected Wallet)"
+                                    isOpen={isOpen}
+                                    onSuccess={() => {
+                                        refetchEoaUsdc();
+                                        refetchEoaPusd();
+                                        refetchSafeUsdc();
+                                        refetchSafePusd();
+                                    }}
+                                />
+                            )}
+
+                            {/* Warning */}
+                            {(!isFreshUser || hasCompletedOnboarding) && (
+                                <div className="flex items-start gap-3.5 p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20">
+                                    <AlertTriangle className="w-4.5 h-4.5 text-amber-500 shrink-0 mt-0.5" />
+                                    <div className="text-[12px] text-amber-200/80 leading-relaxed">
+                                        <span className="font-bold text-amber-400 block mb-0.5">Asset Compatibility</span>
+                                        Polymarket V2 trades settle in <span className="font-bold">pUSD</span> on Polygon. You can move pUSD directly, or convert USDC.e to pUSD with Polymarket's official collateral onramp above.
+                                    </div>
                                 </div>
-                                <div className="ml-auto text-[10px] font-black uppercase tracking-[0.1em] text-[#22C55E] bg-[#22C55E]/10 border border-[#22C55E]/25 rounded px-2 py-0.5 shadow-sm">
-                                    Gasless
-                                </div>
-                            </div>
-                            <p className="text-[12px] text-gray-400 leading-relaxed opacity-90">
-                                Move funds from your trading Safe back to your connected wallet. Claim payouts are often in pUSD.
-                            </p>
-                            <div className="flex items-center gap-2">
-                                <button
-                                    onClick={() => setWithdrawToken('pusd')}
-                                    disabled={isWithdrawing}
-                                    className={`h-7 px-3 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-all ${withdrawToken === 'pusd'
-                                        ? 'bg-[#9333EA]/20 border-[#9333EA]/40 text-[#D8B4FE] shadow-[0_0_12px_rgba(147,51,234,0.1)]'
-                                        : 'bg-white/5 border-white/10 text-gray-300 hover:text-white hover:bg-white/10'
-                                        }`}
-                                >
-                                    pUSD
-                                </button>
-                                <button
-                                    onClick={() => setWithdrawToken('usdc')}
-                                    disabled={isWithdrawing}
-                                    className={`h-7 px-3 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-all ${withdrawToken === 'usdc'
-                                        ? 'bg-[#16A34A]/20 border-[#16A34A]/40 text-[#86EFAC] shadow-[0_0_12px_rgba(22,163,74,0.1)]'
-                                        : 'bg-white/5 border-white/10 text-gray-300 hover:text-white hover:bg-white/10'
-                                        }`}
-                                >
-                                    USDC.e
-                                </button>
-                            </div>
-                            <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
-                                <div className="flex-1 flex items-center gap-3 bg-[#0d0e12] border border-white/10 rounded-xl px-4 focus-within:border-white/20 transition-colors h-[46px]">
-                                    <span className="text-[15px] font-bold text-gray-500">$</span>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        inputMode="decimal"
-                                        placeholder="0.00"
-                                        value={withdrawAmount}
-                                        onChange={(e) => setWithdrawAmount(e.target.value)}
-                                        className="flex-1 bg-transparent outline-none text-[15px] font-bold text-white py-2 placeholder:text-gray-600 w-full"
-                                        disabled={isWithdrawing}
-                                    />
-                                    <button
-                                        onClick={setWithdrawMax}
-                                        disabled={selectedSafeBalance <= 0.01 || isWithdrawing}
-                                        className="text-[11px] font-black uppercase tracking-wider text-gray-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            )}
+
+                            {/* Helpful links */}
+                            {(!isFreshUser || hasCompletedOnboarding) && (
+                                <div className="space-y-2 pt-1">
+                                    <a
+                                        href={`https://polygonscan.com/address/${tradingAddress}`}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="flex items-center justify-between text-[13px] text-gray-400 hover:text-white transition-colors"
                                     >
-                                        Max
-                                    </button>
-                                </div>
-                                <button
-                                    onClick={handleWithdraw}
-                                    disabled={!canWithdraw}
-                                    className="px-6 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:bg-[#22C55E]/30 disabled:text-white/40 disabled:cursor-not-allowed text-white text-[14px] font-bold transition-all active:scale-[0.98] flex items-center gap-2 sm:min-w-[120px] h-[46px] justify-center shadow-lg shadow-green-900/20"
-                                >
-                                    {isWithdrawing ? (
-                                        <>
-                                            <Loader2 className="w-4 h-4 animate-spin" />
-                                            {withdrawStatus ?? 'Sending…'}
-                                        </>
-                                    ) : (
-                                        'Withdraw'
+                                        <span>View Trading Wallet on Polygonscan</span>
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                    </a>
+                                    {eoaAddress && (
+                                        <a
+                                            href={`https://polygonscan.com/address/${eoaAddress}`}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="flex items-center justify-between text-[13px] text-gray-400 hover:text-white transition-colors"
+                                        >
+                                            <span>View Connected Wallet on Polygonscan</span>
+                                            <ExternalLink className="w-3.5 h-3.5" />
+                                        </a>
                                     )}
-                                </button>
-                            </div>
-                            <div className="text-[11px] text-gray-500 flex items-center gap-1.5 px-0.5">
-                                <div className="w-1 h-1 rounded-full bg-gray-600" />
-                                Available in trading wallet: <span className="text-gray-400 font-medium ml-0.5">${fmtUsd(selectedSafeFormatted)} {withdrawTokenLabel}</span>
-                            </div>
-                        </div>
+                                </div>
+                            )}
+                        </>
                     )}
-
-                    {/* USDC.e → pUSD (V2 collateral) — Polymarket CollateralOnramp 1:1 wrap */}
-                    {showTransferRow && eoaAddress && tradingAddress && (
-                        <WrapToPusdSection
-                            eoaAddress={eoaAddress as Address}
-                            recipientAddress={tradingAddress}
-                            recipientLabel="trading wallet"
-                            title="Convert USDC.e → pUSD (Trading Wallet)"
-                            isOpen={isOpen}
-                            onSuccess={() => {
-                                refetchEoaUsdc();
-                                refetchSafeUsdc();
-                                refetchSafePusd();
-                                refetchEoaPusd();
-                                setTimeout(() => triggerReResolution().catch(() => { }), 2000);
-                            }}
-                        />
-                    )}
-
-                    {/* USDC.e → pUSD (Connected wallet) — Polymarket CollateralOnramp 1:1 wrap */}
-                    {eoaAddress && (
-                        <WrapToPusdSection
-                            eoaAddress={eoaAddress as Address}
-                            recipientAddress={eoaAddress as Address}
-                            recipientLabel="connected wallet"
-                            title="Convert USDC.e → pUSD (Connected Wallet)"
-                            isOpen={isOpen}
-                            onSuccess={() => {
-                                refetchEoaUsdc();
-                                refetchEoaPusd();
-                                refetchSafeUsdc();
-                                refetchSafePusd();
-                            }}
-                        />
-                    )}
-
-                    {/* Warning */}
-                    <div className="flex items-start gap-3.5 p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20">
-                        <AlertTriangle className="w-4.5 h-4.5 text-amber-500 shrink-0 mt-0.5" />
-                        <div className="text-[12px] text-amber-200/80 leading-relaxed">
-                            <span className="font-bold text-amber-400 block mb-0.5">Asset Compatibility</span>
-                            Polymarket V2 trades settle in <span className="font-bold">pUSD</span> on Polygon. You can move pUSD directly, or convert USDC.e to pUSD with Polymarket's official collateral onramp above.
-                        </div>
-                    </div>
-
-                    {/* Helpful links */}
-                    <div className="space-y-2 pt-1">
-                        <a
-                            href={`https://polygonscan.com/address/${tradingAddress}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="flex items-center justify-between text-[13px] text-gray-400 hover:text-white transition-colors"
-                        >
-                            <span>View Trading Wallet on Polygonscan</span>
-                            <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                        {eoaAddress && (
-                            <a
-                                href={`https://polygonscan.com/address/${eoaAddress}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="flex items-center justify-between text-[13px] text-gray-400 hover:text-white transition-colors"
-                            >
-                                <span>View Connected Wallet on Polygonscan</span>
-                                <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                        )}
-                    </div>
                 </div>
 
-                <div className="px-8 pb-8 pt-4 border-t border-white/5 bg-[#16171c]/50">
+                <div className="px-8 pb-10 pt-6 border-t border-white/5 bg-[#16171c]/50">
                     <p className="text-[12px] text-gray-500 leading-relaxed italic">
                         Withdrawals from your Trading Wallet are <span className="text-gray-400 font-bold">gasless</span> — Polymarket's relayer pays the gas. Depositing pUSD to the trading wallet requires a small amount of MATIC in your connected wallet.
                     </p>
