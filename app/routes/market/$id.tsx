@@ -20,7 +20,7 @@ import { OrderBook } from '~/components/market/order-book';
 import { useRealTimePrices } from '~/hooks/use-real-time-prices';
 import { useStore } from '~/stores/useStore';
 import { useTrading } from '~/hooks/use-trading';
-import { EnableTradingModal } from '~/components/Modals/EnableTradingModal';
+import { DepositModal } from '~/components/Modals/DepositModal';
 import { TermsModal } from '~/components/Modals/TermsModal';
 import { toast } from '~/hooks/use-toast';
 import { CommentSection } from '~/components/market/comment-section';
@@ -193,7 +193,7 @@ export default function MarketPage() {
     const [orderType, setOrderType] = useState<'Limit' | 'Market'>('Market');
     const [showOrderTypeMenu, setShowOrderTypeMenu] = useState(false);
     const [marketAmount, setMarketAmount] = useState<string>('');
-    const [isEnableTradingModalOpen, setIsEnableTradingModalOpen] = useState(false);
+    const [isDepositModalOpen, setIsDepositModalOpen] = useState(false);
     const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
     const [sellPercentage, setSellPercentage] = useState<number>(0);
     const [isExpirationEnabled, setIsExpirationEnabled] = useState(false);
@@ -736,7 +736,7 @@ export default function MarketPage() {
             lower.includes('re-run trading setup') ||
             lower.includes('complete trading setup')
         ) {
-            setIsEnableTradingModalOpen(true);
+            setIsDepositModalOpen(true);
         }
     };
 
@@ -767,7 +767,14 @@ export default function MarketPage() {
             'enable_api',
             'approve_tokens',
         ].includes(trading.nextRequiredAction)) {
-            setIsEnableTradingModalOpen(true);
+            setIsDepositModalOpen(true);
+            return;
+        }
+
+        // Gate 4: Insufficient Balance or Empty Wallet (Buy Flow)
+        const isInsufficientBalance = tradeType === 'BUY' && ((trading.balance || 0) < buyPayableNow.totalUsd || (trading.balance || 0) <= 0);
+        if (isInsufficientBalance) {
+            setIsDepositModalOpen(true);
             return;
         }
 
@@ -1119,8 +1126,8 @@ export default function MarketPage() {
     const priceValue = parseFloat(limitPrice) || displayPrice || 0;
 
     // Calculations
-    const totalCost = shareCount * priceValue;
-    const maxPayout = shareCount * 1;
+    // const totalCost = shareCount * priceValue;
+    // const maxPayout = shareCount * 1;
 
     if (isMarketLoading) {
         return <MarketPageSkeleton />;
@@ -2560,7 +2567,7 @@ export default function MarketPage() {
                                             )}
                                         >
                                             {
-                                                isSubmitting ? 'Signing...' : tradeType === 'BUY' ? (
+                                                isSubmitting ? 'Signing...' : (tradeType === 'BUY' && ((trading.balance || 0) < buyPayableNow.totalUsd || (trading.balance || 0) <= 0)) ? 'Deposit' : tradeType === 'BUY' ? (
                                                     orderType === 'Market'
                                                         ? `Buy ${outcomeLabels[side]} · $${buyPayableNow.totalUsd.toFixed(2)} incl fees`
                                                         : `Place Limit ${outcomeLabels[side]} · $${buyPayableNow.totalUsd.toFixed(2)} incl fees`
@@ -2687,14 +2694,14 @@ export default function MarketPage() {
                     onAccept={() => {
                         setIsTermsModalOpen(false);
                         if (!trading.isProxyDeployed || !trading.isApiEnabled || !trading.isTokensApproved) {
-                            setIsEnableTradingModalOpen(true);
+                            setIsDepositModalOpen(true);
                         }
                     }}
                 />
 
-                <EnableTradingModal
-                    isOpen={isEnableTradingModalOpen}
-                    onClose={() => setIsEnableTradingModalOpen(false)}
+                <DepositModal
+                    isOpen={isDepositModalOpen}
+                    onClose={() => setIsDepositModalOpen(false)}
                 />
             </main >
         </div >
