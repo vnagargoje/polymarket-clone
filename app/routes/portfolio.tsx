@@ -1,19 +1,19 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAccount } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { useSearchParams } from 'react-router';
 import { PortfolioStats } from '~/components/portfolio/portfolio-stats';
 import { PortfolioTable } from '~/components/portfolio/portfolio-table';
-import { getPublicProfile, getPositions, getClosedPositions, getUserTrades, truncateMiddle, cn, formatCurrency, formatDate, type UserTrade } from '~/utils/utils';
+import { getPublicProfile, getPositions, getClosedPositions, getUserTrades, truncateMiddle, cn, type UserTrade } from '~/utils/utils';
 import { Button } from '~/components/ui/button';
 import { Wallet, ShieldCheck, Calendar, ExternalLink, Loader2, Search } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useTradingWallet } from '~/hooks/use-trading-wallet';
-import { useClaimRewards } from '~/hooks/use-claim-rewards';
 import { useToast } from '~/hooks/use-toast';
+import { useRealTimePrices } from '~/hooks/use-real-time-prices';
 
 export default function PortfolioPage() {
-    const { address: connectedAddress, isConnected } = useAccount();
+    const { address: connectedAddress } = useAccount();
     const { walletAddress: tradingWalletAddress } = useTradingWallet();
     const [searchParams, setSearchParams] = useSearchParams();
     const { openConnectModal } = useConnectModal();
@@ -31,11 +31,10 @@ export default function PortfolioPage() {
 
     const [loading, setLoading] = useState(true);
     const [profile, setProfile] = useState<any>(null);
-    const [activePositions, setActivePositions] = useState<any[]>([]);
-    const [closedPositions, setClosedPositions] = useState<any[]>([]);
-    const [trades, setTrades] = useState<UserTrade[]>([]);
+    const [activeRaw, setActiveRaw] = useState<any[]>([]);
+    const [closedRaw, setClosedRaw] = useState<any[]>([]);
+    const [tradesRaw, setTradesRaw] = useState<UserTrade[]>([]);
     const [searchInput, setSearchInput] = useState('');
-    const [isSyncingClaim, setIsSyncingClaim] = useState(false);
     const [locallyClaimedConditions, setLocallyClaimedConditions] = useState<Set<string>>(new Set());
 
     // Hydrate claimed wins from localStorage on mount
@@ -53,11 +52,10 @@ export default function PortfolioPage() {
         }
     }, []);
 
-    const { claim, isClaiming } = useClaimRewards();
     const { toast } = useToast();
 
     // Move normalization logic to component level so it can be reused in polling
-    const normalizeAllData = useCallback((activeRaw: any[], closedRaw: any[], tradesRaw: any[], localWins: Set<string> = new Set()) => {
+    const normalizeAllData = useCallback((activeRaw: any[], closedRaw: any[], tradesRaw: any[], localWins: Set<string> = new Set(), livePrices: Record<string, number> = {}) => {
         const tradeMap: Record<string, { size: number, totalPaid: number, outcome: string, title: string, endDate: any, isRedeemed: boolean, conditionId: string }> = {};
         (tradesRaw || []).forEach((t: any) => {
             const key = t.conditionId || t.slug || t.title;
@@ -83,55 +81,44 @@ export default function PortfolioPage() {
         const normalize = (pos: any) => {
             const key = pos.conditionId || pos.slug || pos.title;
             const tradeInfo = key ? tradeMap[key] : null;
+
             const rawSize = pos.size || pos.originalSize || pos.initialSize || pos.amount || tradeInfo?.size || 0;
             const size = Number(rawSize) || 0;
             const rawAvgPrice = pos.avgPrice || pos.entryPrice || (tradeInfo && tradeInfo.size > 0 ? (tradeInfo.totalPaid / tradeInfo.size) : 0);
             const avgPrice = Number(rawAvgPrice) || 0;
-            const rawCurPrice = Number(pos.curPrice ?? pos.currentPrice);
+
+            // PRIORITY: Use live websocket price if available, otherwise fallback to API curPrice.
+            const livePrice = livePrices[pos.clobTokenId] ?? livePrices[pos.asset] ?? livePrices[pos.tokenId];
+            const rawCurPrice = Number(livePrice ?? pos.curPrice ?? pos.currentPrice);
             const curPrice = Number.isFinite(rawCurPrice) ? rawCurPrice : 0;
 
+            const invested = size * avgPrice;
+            const currentVal = size * curPrice;
             const isResolved = curPrice <= 0.01 || curPrice >= 0.99;
-            const isNoSide = (pos.outcome || '').toLowerCase() === 'no' || (pos.outcome || '').toLowerCase() === 'down';
-            const lowTitle = (pos.title || '').toLowerCase();
-            const isDirectional = /up\s+or\s+down/i.test(lowTitle) || /(\d+\s*min|1\s*day|hourly|\d+\s*hour)/i.test(lowTitle);
 
-            // Calculation logic
             let cashPnl = 0;
             let status = pos.status || 'OPEN';
 
-            // Special case: If we know it was redeemed from history, it's a WIN regardless of what the positions API says
+            // Copying exact logic from your-positions.tsx
             if (tradeInfo?.isRedeemed) {
-                const totalReturn = size; // Payout is $1 per share
-                const totalCost = tradeInfo.totalPaid;
-                cashPnl = totalReturn - totalCost;
+                // If redeemed, payout is size * 1
+                cashPnl = size - tradeInfo.totalPaid;
                 status = 'WIN';
-            } else if (isResolved || pos.cashPnl !== undefined) {
-                // If the API provides a resolved P&L, use it as baseline
-                cashPnl = Number(pos.cashPnl ?? pos.realizedPnl ?? 0);
-                if (cashPnl === 0 && isResolved && size > 0) {
-                    // Fallback calc if API says 0 but it's resolved
-                    const settlementPrice = curPrice > 0.5 ? 1 : 0;
-                    if (isDirectional && isNoSide) {
-                        // For DOWN, settlement 0 is a win (price didn't go up)
-                        cashPnl = (settlementPrice === 0) ? (size - (size * avgPrice)) : -(size * avgPrice);
-                    } else {
-                        cashPnl = (settlementPrice === 1) ? (size - (size * avgPrice)) : -(size * avgPrice);
-                    }
-                }
+            } else if (isResolved && pos.cashPnl !== undefined && pos.cashPnl !== 0) {
+                // Only fall back to API cashPnl when market is resolved and cashPnl is non-zero
+                cashPnl = Number(pos.cashPnl);
             } else {
                 // ACTIVE trade: ALWAYS use live price-based calculation for visual accuracy
-                if (isDirectional && isNoSide) {
-                    cashPnl = (avgPrice - curPrice) * size;
-                } else {
-                    cashPnl = (curPrice - avgPrice) * size;
-                }
+                cashPnl = currentVal - invested;
             }
 
-            let percentPnl = Number(pos.percentPnl);
-            const costBasis = (isDirectional && isNoSide && avgPrice < 1) ? (1 - avgPrice) : avgPrice;
-            if (avgPrice > 0 && size > 0) {
-                percentPnl = (cashPnl / (size * (costBasis || 1))) * 100;
-            }
+            const percentPnl = invested > 0 ? (cashPnl / invested) * 100 : 0;
+
+            // Only mark as redeemable if it's explicitly claimable OR (resolved and won)
+            const isWin = status === 'WIN' || cashPnl > 0;
+            const explicitRedeemable = Boolean(pos.redeemable || pos.claimable || Number(pos.redeemableAmount) > 0);
+            const redeemable = isWin && explicitRedeemable;
+            const redeemableAmount = redeemable ? Number(pos.redeemableAmount ?? pos.currentValue ?? 0) : 0;
 
             // DATE FIX: Extract from title to prevent "May 11" errors for "May 12" intervals.
             let endDate = pos.endDate || '';
@@ -139,7 +126,6 @@ export default function PortfolioPage() {
             if (titleStr) {
                 const dateMatch = titleStr.match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d+/i);
                 if (dateMatch) {
-                    // Force mid-day UTC to ensure timezone shifts don't push it back to the previous day
                     const tDate = new Date(`${dateMatch[0]}, ${new Date().getFullYear()} 12:00:00 UTC`);
                     const originalDate = new Date(endDate);
                     if (!isNaN(tDate.getTime()) && (isNaN(originalDate.getTime()) || tDate > originalDate)) {
@@ -152,8 +138,9 @@ export default function PortfolioPage() {
                 ...pos,
                 cashPnl,
                 percentPnl: Number.isFinite(percentPnl) ? percentPnl : 0,
-                redeemableAmount: Number(pos.redeemableAmount ?? pos.currentValue ?? 0),
-                redeemable: Boolean(pos.redeemable || pos.claimable || Number(pos.redeemableAmount) > 0 || Number(pos.currentValue) > 0),
+                redeemableAmount,
+                redeemable,
+                isResolved,
                 status: status === 'OPEN' ? (cashPnl > 0.005 ? 'WIN' : cashPnl < -0.005 ? 'LOSS' : 'OPEN') : status,
                 size,
                 avgPrice,
@@ -168,8 +155,7 @@ export default function PortfolioPage() {
         let nClosed = (closedRaw || []).map(normalize);
 
         nActive.forEach(p => {
-            const isResolved = p.curPrice <= 0.01 || p.curPrice >= 0.99;
-            if (isResolved) {
+            if (p.isResolved || p.status === 'RESOLVED' || p.status === 'CLOSED') {
                 const alreadyInClosed = nClosed.some(c => (c.conditionId || c.slug || c.title) === (p.conditionId || p.slug || p.title));
                 if (!alreadyInClosed) nClosed.push({ ...p, status: p.cashPnl > 0 ? 'WIN' : 'LOSS' });
             }
@@ -217,25 +203,9 @@ export default function PortfolioPage() {
                     getUserTrades(address, { limit: 200 }),
                 ]);
 
-                const { active: nActive, closed: nClosed } = normalizeAllData(active || [], closed || [], userTrades || [], locallyClaimedConditions);
-
-                // Filter active list: hide resolved positions unless they have a claimable payout
-                const filteredActive = nActive.filter(p => {
-                    const isResolved = p.curPrice <= 0.01 || p.curPrice >= 0.99;
-                    if (!isResolved) return true;
-
-                    // If resolved, only keep it if it's a win AND hasn't been claimed yet
-                    // (Redeemable means there's money to pick up)
-                    const isWin = p.cashPnl > 0 || p.status === 'WIN';
-                    const isRedeemable = p.redeemable && p.redeemableAmount > 0;
-                    const notClaimedLocally = !locallyClaimedConditions.has(String(p.conditionId || '').toLowerCase());
-
-                    return isWin && isRedeemable && notClaimedLocally;
-                });
-
-                setActivePositions(filteredActive);
-                setClosedPositions(nClosed);
-                setTrades(userTrades || []);
+                setActiveRaw(active || []);
+                setClosedRaw(closed || []);
+                setTradesRaw(userTrades || []);
                 setProfile(prof);
             } catch (error) {
                 console.error("Error fetching portfolio data:", error);
@@ -245,7 +215,48 @@ export default function PortfolioPage() {
         };
 
         fetchData();
-    }, [address, normalizeAllData]);
+    }, [address]);
+
+    // Live Prices Subscription
+    const tokenIds = useMemo(() => {
+        const ids = new Set<string>();
+        activeRaw.forEach(p => {
+            const tid = p.clobTokenId || p.asset || p.tokenId;
+            if (tid) ids.add(tid);
+        });
+        return Array.from(ids);
+    }, [activeRaw]);
+
+    const livePrices = useRealTimePrices(tokenIds);
+
+    // Final Normalized Data with Live Overrides
+    const { activePositions, closedPositions } = useMemo(() => {
+        const { active: nActive, closed: nClosed } = normalizeAllData(
+            activeRaw,
+            closedRaw,
+            tradesRaw,
+            locallyClaimedConditions,
+            livePrices
+        );
+
+        // Filter active list: hide resolved positions unless they have a claimable payout
+        const filteredActive = nActive.filter(p => {
+            const isResolved = p.isResolved || p.status === 'RESOLVED' || p.status === 'CLOSED';
+            if (!isResolved) return true;
+
+            // If resolved, only keep it if it's a win AND it is still redeemable
+            const isWin = p.cashPnl > 0 || p.status === 'WIN';
+            const isRedeemable = p.redeemable && p.redeemableAmount > 0;
+            const notClaimedLocally = !locallyClaimedConditions.has(String(p.conditionId || '').toLowerCase());
+
+            return isWin && isRedeemable && notClaimedLocally;
+        });
+
+        return {
+            activePositions: filteredActive,
+            closedPositions: nClosed
+        };
+    }, [activeRaw, closedRaw, tradesRaw, locallyClaimedConditions, livePrices, normalizeAllData]);
 
 
     const handleSearch = (e: React.FormEvent) => {
@@ -326,182 +337,6 @@ export default function PortfolioPage() {
     const avgWinnings = wins > 0 ? closedPositions.filter(pos => (Number(pos.cashPnl) || 0) > 0).reduce((acc, pos) => acc + Number(pos.cashPnl), 0) / wins : 0;
     const percentPnL = totalInvested > 0 ? (unrealizedPnL / totalInvested) * 100 : 0;
 
-    // Check for redeemable rewards
-    const redeemableValue = activePositions
-        .filter(p => p.redeemable && !locallyClaimedConditions.has(String(p.conditionId || '').toLowerCase()))
-        .reduce((acc, p) => acc + Number(p.redeemableAmount ?? p.currentValue ?? 0), 0);
-    const hasRewards = redeemableValue > 0;
-    const redeemablePositions = activePositions
-        .filter(p => p.redeemable && !locallyClaimedConditions.has(String(p.conditionId || '').toLowerCase()))
-        .map(p => ({
-            conditionId: p.conditionId,
-            outcomeIndex: Number(p.outcomeIndex) || 0,
-            size: Number(p.size) || 0,
-            negativeRisk: !!p.negativeRisk,
-        }));
-
-    const handleClaim = async () => {
-        if (!hasRewards || isClaiming || isSyncingClaim) return;
-        try {
-            const result = await claim(redeemablePositions, { autoWithdrawToEoa: true });
-            const payoutDetected = !!result && (
-                BigInt(result.detectedPayout.pusd || '0') > 0n ||
-                BigInt(result.detectedPayout.usdce || '0') > 0n
-            );
-
-            if (result?.txHashes?.length) {
-                setLocallyClaimedConditions((prev) => {
-                    const next = new Set(prev);
-                    const savedWins = JSON.parse(localStorage.getItem('pm_claimed_wins') || '[]');
-                    for (const p of redeemablePositions) {
-                        const cid = String(p.conditionId || '').toLowerCase();
-                        next.add(cid);
-                        if (!savedWins.includes(cid)) savedWins.push(cid);
-                    }
-                    localStorage.setItem('pm_claimed_wins', JSON.stringify(savedWins));
-                    return next;
-                });
-            }
-
-            toast({
-                title: 'Rewards claimed',
-                description: result?.withdrawTxHashes?.length
-                    ? `${result.txHashes.length} claim tx + ${result.withdrawTxHashes.length} payout tx submitted to your connected wallet.`
-                    : result?.autoWithdrawError && result?.txHashes?.length
-                        ? `${result.txHashes.length} claim tx confirmed, but auto-transfer failed. Use Withdraw in Deposit dialog.`
-                        : result?.txHashes?.length
-                            ? payoutDetected
-                                ? `${result.txHashes.length} claim tx submitted. Payout detected but transfer not yet submitted; retry Claim once.`
-                                : `${result.txHashes.length} claim tx submitted. No immediate payout delta detected.`
-                            : 'Redemption complete',
-            });
-
-            // Indexers can lag for a few seconds after confirmation. Keep the
-            // button in a syncing state and poll until rewards clear.
-            setIsSyncingClaim(true);
-            if (address) {
-                for (let i = 0; i < 6; i++) {
-                    const [active, closed] = await Promise.all([
-                        getPositions(address),
-                        getClosedPositions(address),
-                    ]);
-
-                    const { active: nActive, closed: nClosed } = normalizeAllData(active || [], closed || [], trades, locallyClaimedConditions);
-                    const filteredActive = nActive.filter(p => {
-                        const isResolved = p.curPrice <= 0.01 || p.curPrice >= 0.99;
-                        if (!isResolved) return true;
-                        const isWin = p.cashPnl > 0 || p.status === 'WIN';
-                        const isRedeemable = p.redeemable && p.redeemableAmount > 0;
-                        const notClaimedLocally = !locallyClaimedConditions.has(String(p.conditionId || '').toLowerCase());
-                        return isWin && isRedeemable && notClaimedLocally;
-                    });
-
-                    setActivePositions(filteredActive);
-                    setClosedPositions(nClosed);
-
-                    const remaining = filteredActive
-                        .filter((p: any) => p.redeemable)
-                        .reduce((acc: number, p: any) => acc + Number(p.size), 0);
-                    if (remaining <= 0) break;
-                    await new Promise((resolve) => setTimeout(resolve, 2000));
-                }
-            }
-        } catch (e: unknown) {
-            const msg = e instanceof Error ? e.message : String(e);
-            toast({
-                title: 'Claim failed',
-                description: msg.length > 140 ? msg.slice(0, 140) + '…' : msg,
-                variant: 'destructive',
-            });
-        } finally {
-            setIsSyncingClaim(false);
-        }
-    };
-
-    const handleClaimPosition = async (position: {
-        conditionId: string;
-        outcomeIndex: number;
-        size: number;
-        negativeRisk?: boolean;
-    }) => {
-        if (!position || isClaiming || isSyncingClaim) return;
-
-        try {
-            const result = await claim([position], { autoWithdrawToEoa: true });
-            const payoutDetected = !!result && (
-                BigInt(result.detectedPayout.pusd || '0') > 0n ||
-                BigInt(result.detectedPayout.usdce || '0') > 0n
-            );
-
-            if (result?.txHashes?.length) {
-                setLocallyClaimedConditions((prev) => {
-                    const next = new Set(prev);
-                    const cid = String(position.conditionId || '').toLowerCase();
-                    next.add(cid);
-
-                    const savedWins = JSON.parse(localStorage.getItem('pm_claimed_wins') || '[]');
-                    if (!savedWins.includes(cid)) {
-                        savedWins.push(cid);
-                        localStorage.setItem('pm_claimed_wins', JSON.stringify(savedWins));
-                    }
-
-                    return next;
-                });
-            }
-
-            toast({
-                title: 'Reward claimed',
-                description: result?.withdrawTxHashes?.length
-                    ? `${result.txHashes.length} claim tx + ${result.withdrawTxHashes.length} payout tx submitted to your connected wallet.`
-                    : result?.autoWithdrawError && result?.txHashes?.length
-                        ? `${result.txHashes.length} claim tx confirmed, but auto-transfer failed. Use Withdraw in Deposit dialog.`
-                        : result?.txHashes?.length
-                            ? payoutDetected
-                                ? `${result.txHashes.length} claim tx submitted. Payout detected but transfer not yet submitted; retry Claim once.`
-                                : `${result.txHashes.length} claim tx submitted. No immediate payout delta detected.`
-                            : 'Redemption complete',
-            });
-
-            setIsSyncingClaim(true);
-            if (address) {
-                for (let i = 0; i < 6; i++) {
-                    const [active, closed] = await Promise.all([
-                        getPositions(address),
-                        getClosedPositions(address),
-                    ]);
-
-                    const { active: nActive, closed: nClosed } = normalizeAllData(active || [], closed || [], trades, locallyClaimedConditions);
-                    const filteredActive = nActive.filter(p => {
-                        const isResolved = p.curPrice <= 0.01 || p.curPrice >= 0.99;
-                        if (!isResolved) return true;
-                        const isWin = p.cashPnl > 0 || p.status === 'WIN';
-                        const isRedeemable = p.redeemable && p.redeemableAmount > 0;
-                        const notClaimedLocally = !locallyClaimedConditions.has(String(p.conditionId || '').toLowerCase());
-                        return isWin && isRedeemable && notClaimedLocally;
-                    });
-
-                    setActivePositions(filteredActive);
-                    setClosedPositions(nClosed);
-
-                    const remaining = filteredActive
-                        .filter((p: any) => p.redeemable)
-                        .reduce((acc: number, p: any) => acc + Number(p.size), 0);
-                    if (remaining <= 0) break;
-                    await new Promise((resolve) => setTimeout(resolve, 2000));
-                }
-            }
-        } catch (e: unknown) {
-            const msg = e instanceof Error ? e.message : String(e);
-            toast({
-                title: 'Claim failed',
-                description: msg.length > 140 ? msg.slice(0, 140) + '…' : msg,
-                variant: 'destructive',
-            });
-        } finally {
-            setIsSyncingClaim(false);
-        }
-    };
-
     return (
         <div className="container max-w-screen-xl mx-auto py-8 px-4 md:px-6 lg:px-8">
             {/* Profile Header */}
@@ -560,20 +395,6 @@ export default function PortfolioPage() {
                             <Button variant="outline" className="flex-1 md:flex-none border-border/50 rounded-xl font-bold h-11 px-6 hover:bg-white/5 transition-all">
                                 Edit Profile
                             </Button>
-                            <Button
-                                disabled={!hasRewards || isClaiming || isSyncingClaim}
-                                onClick={handleClaim}
-                                className={cn(
-                                    "flex-1 md:flex-none rounded-xl font-bold h-11 px-8 transition-all active:scale-95",
-                                    hasRewards ? "bg-surge-purple hover:bg-surge-purple/90 text-white shadow-lg shadow-surge-purple/20" : "bg-muted/20 text-muted-foreground border border-border/50"
-                                )}
-                            >
-                                {isClaiming ? (
-                                    <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Claiming…</span>
-                                ) : isSyncingClaim ? (
-                                    <span className="flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Syncing…</span>
-                                ) : hasRewards ? 'Claim Rewards' : 'No Rewards'}
-                            </Button>
                         </>
                     ) : (
                         <Button
@@ -610,9 +431,7 @@ export default function PortfolioPage() {
                 <PortfolioTable
                     activePositions={activePositions}
                     closedPositions={closedPositions}
-                    trades={trades}
-                    onClaimPosition={handleClaimPosition}
-                    isClaiming={isClaiming || isSyncingClaim}
+                    trades={tradesRaw}
                 />
             </section>
         </div>
