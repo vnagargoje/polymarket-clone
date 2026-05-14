@@ -924,22 +924,9 @@ export default function MarketPage() {
                     : sortedList[0];
 
                 setSelectedOutcomeId(defaultOutcome.id);
-
-                // Get actual price for the selected side
-                const p = side === 'YES'
-                    ? (outcomesWithLivePrices?.find(o => {
-                        const name = (o.name || '').toLowerCase();
-                        return name === 'yes' || name === 'up';
-                    })?.price || defaultOutcome.price || 0)
-                    : (outcomesWithLivePrices?.find(o => {
-                        const name = (o.name || '').toLowerCase();
-                        return name === 'no' || name === 'down';
-                    })?.price || (1 - (defaultOutcome.price || 0)));
-
-                setLimitPrice(p.toFixed(3));
             }
             else {
-                // Update limit price when outcome or side changes
+                // Update selected outcome when side changes (for binary)
                 const current = outcomesWithLivePrices.find(o => o.id === selectedOutcomeId);
                 if (current) {
                     const isBinary = outcomes?.length === 2 && !!outcomes?.find(o => {
@@ -953,13 +940,9 @@ export default function MarketPage() {
                         }) || current)
                         : current;
 
-                    const p = side === 'YES'
-                        ? (target.price || 0)
-                        : (outcomesWithLivePrices?.find(o => {
-                            const name = (o.name || '').toLowerCase();
-                            return name === 'no' || name === 'down';
-                        })?.price || (1 - (target.price || 0)));
-                    setLimitPrice(p.toFixed(3));
+                    if (target.id !== selectedOutcomeId) {
+                        setSelectedOutcomeId(target.id);
+                    }
                 }
             }
         }
@@ -2138,13 +2121,15 @@ export default function MarketPage() {
                                                             >
                                                                 <Minus size={20} strokeWidth={2.5} />
                                                             </button>
-                                                            <div className="flex items-baseline gap-1">
+                                                            <div className="flex items-baseline gap-1 cursor-text" onClick={(e) => (e.currentTarget.querySelector('input') as HTMLInputElement)?.focus()}>
                                                                 <input
                                                                     type="text"
-                                                                    value={(parseFloat(limitPrice || '0') * 100).toFixed(0)}
+                                                                    placeholder="0"
+                                                                    value={limitPrice ? (parseFloat(limitPrice) * 100).toFixed(0) : ''}
+                                                                    onFocus={(e) => e.target.select()}
                                                                     onChange={(e) => {
                                                                         const val = e.target.value.replace(/[^0-9]/g, '');
-                                                                        if (val) setLimitPrice((parseFloat(val) / 100).toFixed(2));
+                                                                        setLimitPrice(val ? (parseFloat(val) / 100).toFixed(2) : '');
                                                                     }}
                                                                     className="bg-transparent border-none outline-none text-[24px] font-semibold text-white w-16 text-center p-0 leading-none tracking-tight"
                                                                 />
@@ -2333,13 +2318,15 @@ export default function MarketPage() {
                                                             >
                                                                 <Minus size={18} />
                                                             </button>
-                                                            <div className="flex items-baseline gap-1">
+                                                            <div className="flex items-baseline gap-1 cursor-text" onClick={(e) => (e.currentTarget.querySelector('input') as HTMLInputElement)?.focus()}>
                                                                 <input
                                                                     type="text"
-                                                                    value={(parseFloat(limitPrice || '0') * 100).toFixed(0)}
+                                                                    placeholder="0"
+                                                                    value={limitPrice ? (parseFloat(limitPrice) * 100).toFixed(0) : ''}
+                                                                    onFocus={(e) => e.target.select()}
                                                                     onChange={(e) => {
                                                                         const val = e.target.value.replace(/[^0-9]/g, '');
-                                                                        if (val) setLimitPrice((parseFloat(val) / 100).toFixed(3));
+                                                                        setLimitPrice(val ? (parseFloat(val) / 100).toFixed(3) : '');
                                                                     }}
                                                                     className="bg-transparent border-none outline-none text-[24px] font-semibold text-white w-12 text-center p-0 tracking-tight"
                                                                 />
