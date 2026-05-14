@@ -32,16 +32,9 @@ interface PortfolioTableProps {
     activePositions: Position[];
     closedPositions: Position[];
     trades?: UserTrade[];
-    onClaimPosition?: (position: {
-        conditionId: string;
-        outcomeIndex: number;
-        size: number;
-        negativeRisk?: boolean;
-    }) => void;
-    isClaiming?: boolean;
 }
 
-export function PortfolioTable({ activePositions, closedPositions, trades = [], onClaimPosition, isClaiming }: PortfolioTableProps) {
+export function PortfolioTable({ activePositions, closedPositions, trades = [] }: PortfolioTableProps) {
     const [activeTab, setActiveTab] = useState<'active' | 'history' | 'trades'>('active');
     const [searchQuery, setSearchQuery] = useState('');
     const [currentPage, setCurrentPage] = useState(1);
@@ -258,19 +251,10 @@ export function PortfolioTable({ activePositions, closedPositions, trades = [], 
                                                         {pos.redeemable ? (
                                                             <Button
                                                                 size="sm"
-                                                                disabled={!pos.redeemable || isClaiming}
-                                                                onClick={() => onClaimPosition?.({
-                                                                    conditionId: pos.conditionId,
-                                                                    outcomeIndex: Number(pos.outcomeIndex) || 0,
-                                                                    size: Number(pos.size) || 0,
-                                                                    negativeRisk: pos.negativeRisk,
-                                                                })}
-                                                                className={cn(
-                                                                    "text-[10px] font-black px-4 h-8 rounded-lg shadow-lg transition-all active:scale-[0.98]",
-                                                                    isClaiming ? "bg-muted/20 text-muted-foreground border border-border/50" : "bg-surge-purple hover:bg-surge-purple/90 text-white shadow-surge-purple/20"
-                                                                )}
+                                                                disabled
+                                                                className="text-[10px] font-black px-4 h-8 rounded-lg shadow-lg transition-all bg-surge-purple/20 text-surge-purple border border-surge-purple/30"
                                                             >
-                                                                {isClaiming ? 'Claiming…' : `Claim ${formatCurrency(pos.redeemableAmount ?? pos.currentValue ?? 0)}`}
+                                                                Auto-Redeeming...
                                                             </Button>
                                                         ) : (
                                                             <Link to={`/event/${pos.eventSlug || pos.conditionId}`}>
@@ -320,7 +304,7 @@ export function PortfolioTable({ activePositions, closedPositions, trades = [], 
                                                             <span className={cn(
                                                                 "inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-tighter border",
                                                                 (pos.status === 'WIN' || pos.cashPnl > 0)
-                                                                    ? "bg-surge-green/10 text-surge-green border-surge-green/10" 
+                                                                    ? "bg-surge-green/10 text-surge-green border-surge-green/10"
                                                                     : "bg-surge-red/10 text-surge-red border-surge-red/10"
                                                             )}>
                                                                 {(pos.status === 'WIN' || pos.cashPnl > 0) ? 'WON' : 'LOST'}
