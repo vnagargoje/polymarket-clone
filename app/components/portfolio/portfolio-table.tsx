@@ -141,7 +141,7 @@ export function PortfolioTable({ activePositions, closedPositions, trades = [] }
                                             <th className="py-4 px-7 text-[10px] font-semibold text-[#616880] uppercase tracking-[0.1em] w-[12%]">Price</th>
                                             <th className="py-4 px-7 text-[10px] font-semibold text-[#616880] uppercase tracking-[0.1em] w-[12%]">Size</th>
                                             <th className="py-4 px-7 text-[10px] font-semibold text-[#616880] uppercase tracking-[0.1em] w-[12%]">P&L</th>
-                                            <th className="py-4 px-7 text-[10px] font-semibold text-[#616880] uppercase tracking-[0.1em] text-right w-[12%]">Action</th>
+
                                         </>
                                     ) : (
                                         <>
@@ -247,23 +247,7 @@ export function PortfolioTable({ activePositions, closedPositions, trades = [] }
                                                             </p>
                                                         </div>
                                                     </td>
-                                                    <td className="py-6 px-7 text-right">
-                                                        {pos.redeemable ? (
-                                                            <Button
-                                                                size="sm"
-                                                                disabled
-                                                                className="text-[10px] font-black px-4 h-8 rounded-lg shadow-lg transition-all bg-surge-purple/20 text-surge-purple border border-surge-purple/30"
-                                                            >
-                                                                Auto-Redeeming...
-                                                            </Button>
-                                                        ) : (
-                                                            <Link to={`/event/${pos.eventSlug || pos.conditionId}`}>
-                                                                <Button variant="ghost" size="sm" className="bg-[#1a1c22] border border-white/[0.05] hover:bg-white/[0.08] text-[10px] font-black px-4 h-8 rounded-lg transition-all">
-                                                                    Manage
-                                                                </Button>
-                                                            </Link>
-                                                        )}
-                                                    </td>
+
                                                 </>
                                             ) : (
                                                 <>
