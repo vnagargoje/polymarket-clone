@@ -28,6 +28,7 @@ export interface Market {
     acceptingOrders?: boolean;
     seriesSlug?: string;
     updatedAt?: string;
+    createdAt?: string;
     eventSlug?: string;
     polymarketSymbol?: string;
     negRisk?: boolean;
