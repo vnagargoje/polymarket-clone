@@ -594,6 +594,7 @@ export function useTrading() {
             };
 
             if (tradeResult.success) {
+                setTradingState('hasCompletedOnboarding', true);
                 toast({
                     title: "Order Placed",
                     description: `${tradeType} ${side} — ${tradeResult.status === 'matched' ? 'Matched!' : tradeResult.status === 'live' ? 'Resting on book' : tradeResult.status || 'Submitted'}`,
