@@ -34,6 +34,7 @@ import { toast } from '~/hooks/use-toast';
 import { useStore } from '~/stores/useStore';
 import { useSupportedAssets, useBridgeDeposit, useBridgeStatus } from '~/hooks/use-bridge';
 import type { BridgeAsset, BridgeToken, BridgeFlowStep } from '~/types';
+import { isOnboardingRequired } from '~/services/trading/guards';
 
 
 // USDC.e (bridged) on Polygon — what the CLOB actually uses
@@ -882,21 +883,13 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
     // Onboarding State Logic
     const isStep1Done = trading.isProxyDeployed && !!tradingAddress;
-    const isStep2Done = isStep1Done && (safePusdValue > 0 || (safePusd?.value !== undefined && safePusd.value > 0n));
-    const isStep3Done = isStep2Done && trading.isApiEnabled;
-    const isStep4Done = isStep3Done && trading.isTokensApproved;
+    // Step 2 (Deposit) is considered "done" if balance > 0 OR they've completed onboarding before.
+    // This prevents returning users from getting stuck on Step 2 in the UI if they have 0 balance.
+    const isStep2Done = isStep1Done && (trading.hasCompletedOnboarding || safePusdValue > 0 || (safePusd?.value !== undefined && safePusd.value > 0n));
+    const isStep3Done = isStep2Done && (trading.isApiEnabled && !!trading.apiKeys);
+    const isStep4Done = isStep3Done && (trading.isTokensApproved || trading.isApprovalsReady);
 
-    const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(() => {
-        return trading.hasCompletedOnboarding || (trading.isProxyDeployed && trading.isApiEnabled && trading.isTokensApproved && safePusdValue > 0);
-    });
-
-    React.useEffect(() => {
-        if (hasCompletedOnboarding && !trading.hasCompletedOnboarding) {
-            setTradingState('hasCompletedOnboarding', true);
-        }
-    }, [hasCompletedOnboarding, trading.hasCompletedOnboarding, setTradingState]);
-
-    const isFreshUser = !hasCompletedOnboarding || !trading.isProxyDeployed || !trading.isApiEnabled || !trading.isTokensApproved;
+    const isFreshUser = isOnboardingRequired(trading, eoaAddress || null);
 
     // Determine view: 'onboarding' | 'funding'
     // If step 1 done but step 2 NOT done (needs deposit), show funding.
@@ -959,7 +952,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
     };
 
     const handleOnboardingComplete = () => {
-        setHasCompletedOnboarding(true);
+        setTradingState('hasCompletedOnboarding', true);
         onClose();
     };
 
@@ -972,10 +965,10 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
             <DialogContent className="sm:max-w-[500px] bg-[#1a1b20] border-[#2D2D2D] text-white rounded-[28px] p-0 overflow-hidden shadow-[0_32px_64px_-12px_rgba(0,0,0,0.6)] flex flex-col max-h-[85vh] my-8">
                 <DialogHeader className="px-8 pt-8 pb-2">
                     <DialogTitle className="text-[24px] font-bold text-white tracking-tight">
-                        {isFreshUser && !hasCompletedOnboarding ? 'Welcome to Polymarket' : 'Deposit & Withdraw'}
+                        {isFreshUser ? 'Welcome to Polymarket' : 'Deposit & Withdraw'}
                     </DialogTitle>
                     <DialogDescription className="text-[14px] text-gray-400 mt-2.5 font-medium leading-relaxed opacity-90">
-                        {isFreshUser && !hasCompletedOnboarding
+                        {isFreshUser
                             ? 'Complete these quick steps to set up your gasless trading account and start trading.'
                             : 'Manage funds in your gasless trading wallet (Safe). Orders settle from your trading wallet, while deposits and withdrawals bridge to your connected wallet.'}
                     </DialogDescription>
@@ -983,12 +976,12 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
                 <div className="px-8 pt-4 pb-16 space-y-7 overflow-y-auto flex-1 [&::-webkit-scrollbar]:hidden [ms-overflow-style:none] [scrollbar-width:none]">
                     {/* Stepper */}
-                    {isFreshUser && !hasCompletedOnboarding && (
+                    {isFreshUser && (
                         <OnboardingStepper currentStep={currentStep} />
                     )}
 
                     {/* Action Cards for Onboarding */}
-                    {isFreshUser && !hasCompletedOnboarding && (
+                    {isFreshUser && (
                         <div className="space-y-4">
                             {currentStep === 1 && (
                                 <div className="bg-blue-600/10 border border-blue-600/30 rounded-2xl p-6 text-center space-y-4 shadow-xl">
@@ -1103,7 +1096,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                     )}
 
                     {/* Deposit Sections (Always for returning, or on Step 2 for new) */}
-                    {(!isFreshUser || hasCompletedOnboarding || currentStep === 2) && (
+                    {(!isFreshUser || currentStep === 2) && (
                         <>
                             {/* Bridge Funds (Multi-chain) */}
                             <div className="bg-[#1e293b]/30 border border-[#334155]/50 rounded-2xl p-5 space-y-4 shadow-sm">
@@ -1399,7 +1392,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
 
                             {/* Withdraw-from-hosted-wallet row */}
-                            {showWithdrawRow && (!isFreshUser || hasCompletedOnboarding) && (
+                            {showWithdrawRow && !isFreshUser && (
                                 <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-5 space-y-4 shadow-sm transition-all hover:bg-white/[0.05]">
                                     <div className="flex items-center gap-2.5">
                                         <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center shrink-0 border border-white/10">
@@ -1484,7 +1477,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
 
                             {/* Warning */}
-                            {(!isFreshUser || hasCompletedOnboarding) && (
+                            {!isFreshUser && (
                                 <div className="flex items-start gap-3.5 p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20">
                                     <AlertTriangle className="w-4.5 h-4.5 text-amber-500 shrink-0 mt-0.5" />
                                     <div className="text-[12px] text-amber-200/80 leading-relaxed">
@@ -1495,7 +1488,7 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                             )}
 
                             {/* Helpful links */}
-                            {(!isFreshUser || hasCompletedOnboarding) && (
+                            {!isFreshUser && (
                                 <div className="space-y-2 pt-1">
                                     <a
                                         href={`https://polygonscan.com/address/${tradingAddress}`}
