@@ -1,4 +1,5 @@
 import type { LoaderFunctionArgs } from "react-router";
+import { polymarketFetch } from "../_shared/polymarket-fetch";
 
 /**
  * Proxy for Polymarket's crypto-price API (Chainlink oracle data).
@@ -41,7 +42,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
         if (!variant) {
             // No variant — single call
-            const response = await fetch(plainUrl.toString(), {
+            const response = await polymarketFetch(plainUrl.toString(), {
                 headers: fetchHeaders,
                 signal: AbortSignal.timeout(10_000),
             });
@@ -63,31 +64,32 @@ export async function loader({ request }: LoaderFunctionArgs) {
         variantUrl.searchParams.set("eventStartTime", eventStartTime);
         variantUrl.searchParams.set("variant", variant);
 
+        const fetchWithRetry = async (url: string) => {
+            for (let i = 0; i < 3; i++) {
+                try {
+                    const res = await polymarketFetch(url, { headers: fetchHeaders, signal: AbortSignal.timeout(10_000) });
+                    if (res.ok) return res;
+                } catch (e) {
+                    if (i === 2) throw e;
+                    await new Promise(r => setTimeout(r, 500 * (i + 1)));
+                }
+            }
+            return null;
+        };
+
         const [plainRes, variantRes] = await Promise.all([
-            fetch(plainUrl.toString(), {
-                headers: fetchHeaders,
-                signal: AbortSignal.timeout(10_000),
-            }),
-            fetch(variantUrl.toString(), {
-                headers: fetchHeaders,
-                signal: AbortSignal.timeout(10_000),
-            }),
+            fetchWithRetry(plainUrl.toString()),
+            fetchWithRetry(variantUrl.toString()),
         ]);
 
-        if (!variantRes.ok && !plainRes.ok) {
-            return Response.json(
-                { error: `Polymarket API error: ${variantRes.status}` },
-                { status: variantRes.status },
-            );
-        }
-
-        const plainData = plainRes.ok ? await plainRes.json() : {};
-        const variantData = variantRes.ok ? await variantRes.json() : {};
+        const plainData = plainRes ? await plainRes.json() : {};
+        const variantData = variantRes ? await variantRes.json() : {};
 
         // Merge: openPrice from variant (correct Chainlink window price),
         //        closePrice from plain (live current price)
+        // CRITICAL: If variant is requested, we MUST NOT fall back to plainData.openPrice (which is 24h open).
         const merged = {
-            openPrice: variantData.openPrice ?? plainData.openPrice,
+            openPrice: variant ? variantData.openPrice : (variantData.openPrice ?? plainData.openPrice),
             closePrice: plainData.closePrice ?? variantData.closePrice,
             timestamp: plainData.timestamp ?? variantData.timestamp,
             completed: variantData.completed ?? plainData.completed ?? false,
