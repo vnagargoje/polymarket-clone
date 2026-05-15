@@ -335,6 +335,7 @@ export function useEnableTrading() {
                 }
 
                 setMachineState('ready', 'none', accountClass, null);
+                setTradingState('hasCompletedOnboarding', true);
                 return {
                     status: 'ready' as TradingOnboardingStatus,
                     next: 'none' as TradingNextAction,
