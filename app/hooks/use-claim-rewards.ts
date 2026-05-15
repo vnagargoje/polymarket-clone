@@ -71,9 +71,9 @@ export function useClaimRewards() {
             if (!address || !publicClient) throw new Error('Wallet not connected');
             if (positions.length === 0) return null;
 
-            if (trading.signatureType === 2) {
+            if (trading.signatureType === 2 || trading.signatureType === 3) {
                 throw new Error(
-                    'Hosted wallet claim/withdraw is not executed in-app. Complete this action on polymarket.com.',
+                    'Proxy wallet claim/withdraw is not executed in-app. Please claim your winnings on polymarket.com.',
                 );
             }
 
