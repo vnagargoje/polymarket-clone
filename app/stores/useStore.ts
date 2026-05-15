@@ -18,7 +18,7 @@ export interface OptimisticPosition {
     eventSlug?: string;
 }
 
-interface AppState {
+export interface AppState {
     filter: {
         category: string | null;
         search: string;
