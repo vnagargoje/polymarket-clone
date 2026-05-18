@@ -180,6 +180,36 @@ function estimateBuyFeeUsd(makerUsd: number, price: number, feeRateBps: number):
     return feeMicros / 1e6;
 }
 
+export function getStableOutcomeBySide(outcomes: any[], side: 'YES' | 'NO') {
+    if (!outcomes || !outcomes.length) return undefined;
+    
+    // 1. Exact match
+    let match = outcomes.find(o => {
+        const n = (o.name || '').toLowerCase();
+        if (side === 'YES') return n === 'yes' || n === 'up';
+        if (side === 'NO') return n === 'no' || n === 'down';
+        return false;
+    });
+    if (match) return match;
+
+    // 2. Partial match (whole word boundaries to prevent 'up' matching 'Group')
+    match = outcomes.find(o => {
+        const n = (o.name || '').toLowerCase();
+        if (side === 'YES') return /\b(yes|up)\b/.test(n);
+        if (side === 'NO') return /\b(no|down)\b/.test(n);
+        return false;
+    });
+    if (match) return match;
+
+    // 3. Stable ID-based fallback (prevents flipping if API reorders)
+    const sorted = [...outcomes].sort((a, b) => {
+        const keyA = String(a.id || a.clobTokenId || a.name || 'A');
+        const keyB = String(b.id || b.clobTokenId || b.name || 'B');
+        return keyA.localeCompare(keyB);
+    });
+    return side === 'YES' ? sorted[0] : (sorted[1] || sorted[0]);
+}
+
 export default function MarketPage() {
     const { id, slug } = useParams<{ id?: string; slug?: string }>();
     const marketId = (slug || id) as string;
@@ -216,13 +246,8 @@ export default function MarketPage() {
     const handleSelectSide = (nextSide: 'YES' | 'NO') => {
         setSide(nextSide);
         if (outcomesWithLivePrices?.length && nextSide) {
-            // More robust outcome matching: check for Yes/No, Up/Down, or use index fallback (0=YES, 1=NO)
-            const sideOutcome = outcomesWithLivePrices.find(o => {
-                const name = (o.name || '').toLowerCase();
-                if (nextSide === 'YES') return name === 'yes' || name === 'up';
-                if (nextSide === 'NO') return name === 'no' || name === 'down';
-                return false;
-            }) || (nextSide === 'YES' ? outcomesWithLivePrices[0] : outcomesWithLivePrices[1]);
+            // More robust outcome matching using stable ID logic
+            const sideOutcome = getStableOutcomeBySide(outcomesWithLivePrices, nextSide);
 
             if (sideOutcome) {
                 setSelectedOutcomeId(sideOutcome.id);
@@ -788,14 +813,8 @@ export default function MarketPage() {
     const { legendYesPrice, legendNoPrice } = useMemo(() => {
         if (!outcomes || outcomes.length < 2) return {};
         // Robust check for Yes/Up and No/Down
-        const yes = outcomes.find(o => {
-            const name = (o.name || '').toLowerCase();
-            return name === 'yes' || name === 'up';
-        });
-        const no = outcomes.find(o => {
-            const name = (o.name || '').toLowerCase();
-            return name === 'no' || name === 'down';
-        });
+        const yes = getStableOutcomeBySide(outcomes, 'YES');
+        const no = getStableOutcomeBySide(outcomes, 'NO');
         if (yes && no) {
             return {
                 legendYesPrice: yes.price ? yes.price * 100 : undefined,
@@ -1005,10 +1024,15 @@ export default function MarketPage() {
                 ? (livePrices as any)[outcome.clobTokenIdNo]
                 : undefined;
 
+            const basePrice = (livePrice !== undefined && livePrice !== null) ? livePrice : outcome.price;
+            const baseNoPrice = (livePriceNo !== undefined && livePriceNo !== null) 
+                ? livePriceNo 
+                : (outcome.noPrice !== undefined && outcome.noPrice !== null ? outcome.noPrice : (1 - basePrice));
+
             return {
                 ...outcome,
-                price: (livePrice !== undefined && livePrice !== null) ? livePrice : outcome.price,
-                noPrice: (livePriceNo !== undefined && livePriceNo !== null) ? livePriceNo : (outcome.noPrice || (1 - (livePrice ?? outcome.price)))
+                price: basePrice,
+                noPrice: baseNoPrice
             };
         });
     }, [outcomes, livePrices]);
@@ -1040,10 +1064,7 @@ export default function MarketPage() {
                         return name === 'yes' || name === 'up';
                     });
                     const target = isBinary
-                        ? (outcomesWithLivePrices.find(o => {
-                            const name = (o.name || '').toLowerCase();
-                            return name === 'yes' || name === 'up';
-                        }) || current)
+                        ? (getStableOutcomeBySide(outcomesWithLivePrices, side) || current)
                         : current;
 
                     if (target.id !== selectedOutcomeId) {
@@ -1069,7 +1090,7 @@ export default function MarketPage() {
         const active = selectedOutcomeId
             ? outcomesWithLivePrices.find(o => o.id === selectedOutcomeId)
             : (isBin
-                ? outcomesWithLivePrices.find(o => o.name === 'Yes')
+                ? getStableOutcomeBySide(outcomesWithLivePrices, 'YES')
                 : outcomesWithLivePrices.find(o => o.id === selectedOutcomeId)
             ) || outcomesWithLivePrices[0];
 
@@ -1109,7 +1130,7 @@ export default function MarketPage() {
     const activeOutcome = selectedOutcomeId
         ? outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId)
         : isBinaryMain
-            ? outcomesWithLivePrices?.find((o: any) => o.name === 'Yes') || outcomesWithLivePrices?.[0]
+            ? getStableOutcomeBySide(outcomesWithLivePrices || [], 'YES') || outcomesWithLivePrices?.[0]
             : outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId) || outcomesWithLivePrices?.[0];
     const activeTokenId = activeOutcome?.clobTokenId;
 
@@ -1151,14 +1172,8 @@ export default function MarketPage() {
         };
     }, [activeTokenId, trading.apiKeys, address]);
 
-    const yesOutcome = outcomesWithLivePrices?.find((o: any) => {
-        const name = (o.name || '').toLowerCase();
-        return name === 'yes' || name === 'up';
-    });
-    const noOutcome = outcomesWithLivePrices?.find((o: any) => {
-        const name = (o.name || '').toLowerCase();
-        return name === 'no' || name === 'down';
-    });
+    const yesOutcome = getStableOutcomeBySide(outcomesWithLivePrices || [], 'YES') || outcomesWithLivePrices?.[0];
+    const noOutcome = getStableOutcomeBySide(outcomesWithLivePrices || [], 'NO') || outcomesWithLivePrices?.[1];
 
     // Use actual prices from outcomes if they exist, otherwise fallback to complement
     const yesPrice = yesOutcome?.price ?? (side === 'YES' ? activeOutcome?.price : (1 - (activeOutcome?.price || 0.5)));

@@ -77,6 +77,8 @@ class ClobMarketSocketManager {
     private tokenListeners = new Map<number, TokenListener>();
     private tokenListenersByTokenId = new Map<string, Set<number>>();
     private latestPrices = new Map<string, number>();
+    private latestBids = new Map<string, number>();
+    private latestAsks = new Map<string, number>();
     private subscribedTokenIds = new Set<string>();
     private pendingAssetIds = new Set<string>();
     private isConnected = false;
@@ -338,31 +340,103 @@ class ClobMarketSocketManager {
 
         switch (payload.event_type) {
             case 'price_change': {
-                // CLOB `price_change` emits one entry per level of the book that
-                // moved, where `price` is the *level* of the added/removed order
-                // (could be anywhere in the book), while `best_bid` / `best_ask`
-                // are the new top-of-book AFTER the change. Using `price` would
-                // bounce the displayed market price around to random levels
-                // (e.g. a 5¢ resting order on a 99¢ market flashing the price
-                // to 5¢), so always prefer the midpoint of the new top of book.
                 const priceChanges = Array.isArray(payload.price_changes) ? payload.price_changes : [];
                 for (const priceChange of priceChanges) {
-                    const nextPrice = getMidpoint(priceChange.best_bid, priceChange.best_ask)
-                        ?? parseNumericPrice(priceChange.price);
-                    this.updatePrice(priceChange.asset_id, nextPrice);
+                    const assetId = priceChange.asset_id;
+                    if (typeof assetId !== 'string') continue;
+
+                    const newBid = parseNumericPrice(priceChange.best_bid);
+                    const newAsk = parseNumericPrice(priceChange.best_ask);
+
+                    // Ignore 0 and 1 which indicate an empty book side (prevents 0.50 snaps)
+                    if (newBid !== null && newBid > 0) this.latestBids.set(assetId, newBid);
+                    if (newAsk !== null && newAsk < 1) this.latestAsks.set(assetId, newAsk);
+
+                    const bid = this.latestBids.get(assetId);
+                    const ask = this.latestAsks.get(assetId);
+
+                    let nextPrice = null;
+                    if (bid !== undefined && ask !== undefined) {
+                        // If spread is > 20 cents, it's a momentary liquidity vacuum sweep (bots at 0.01 / 0.99).
+                        // Freeze on the last valid price to prevent 0.50 flashing.
+                        if (ask - bid > 0.20 && this.latestPrices.has(assetId)) {
+                            nextPrice = this.latestPrices.get(assetId)!;
+                        } else {
+                            nextPrice = (bid + ask) / 2;
+                        }
+                    }
+                    else if (ask !== undefined) nextPrice = ask;
+                    else if (bid !== undefined) nextPrice = bid;
+
+                    if (nextPrice !== null) {
+                        this.updatePrice(assetId, nextPrice);
+                    }
                 }
                 break;
             }
             case 'last_trade_price':
-                this.updatePrice(payload.asset_id, parseNumericPrice(payload.price));
+                // IGNORE: Using last_trade_price causes the UI to violently zig-zag between 
+                // the book midpoint and the bid/ask price whenever a trade occurs.
+                // this.updatePrice(payload.asset_id, parseNumericPrice(payload.price));
                 break;
-            case 'best_bid_ask':
-                this.updatePrice(payload.asset_id, getMidpoint(payload.best_bid, payload.best_ask));
+            case 'best_bid_ask': {
+                const assetId = payload.asset_id;
+                if (typeof assetId !== 'string') break;
+
+                const newBid = parseNumericPrice(payload.best_bid);
+                const newAsk = parseNumericPrice(payload.best_ask);
+
+                // Ignore 0 and 1 which indicate an empty book side (prevents 0.50 snaps)
+                if (newBid !== null && newBid > 0) this.latestBids.set(assetId, newBid);
+                if (newAsk !== null && newAsk < 1) this.latestAsks.set(assetId, newAsk);
+
+                const bid = this.latestBids.get(assetId);
+                const ask = this.latestAsks.get(assetId);
+
+                let nextPrice = null;
+                if (bid !== undefined && ask !== undefined) {
+                    if (ask - bid > 0.20 && this.latestPrices.has(assetId)) {
+                        nextPrice = this.latestPrices.get(assetId)!;
+                    } else {
+                        nextPrice = (bid + ask) / 2;
+                    }
+                }
+                else if (ask !== undefined) nextPrice = ask;
+                else if (bid !== undefined) nextPrice = bid;
+
+                if (nextPrice !== null) {
+                    this.updatePrice(assetId, nextPrice);
+                }
                 break;
+            }
             case 'book': {
-                const bestAsk = Array.isArray(payload.asks) ? payload.asks[0]?.price : undefined;
-                const bestBid = Array.isArray(payload.bids) ? payload.bids[0]?.price : undefined;
-                this.updatePrice(payload.asset_id, getMidpoint(bestBid, bestAsk));
+                const assetId = payload.asset_id;
+                if (typeof assetId !== 'string') break;
+
+                const bestAsk = Array.isArray(payload.asks) ? parseNumericPrice(payload.asks[0]?.price) : null;
+                const bestBid = Array.isArray(payload.bids) ? parseNumericPrice(payload.bids[0]?.price) : null;
+
+                // Ignore 0 and 1 which indicate an empty book side (prevents 0.50 snaps)
+                if (bestBid !== null && bestBid > 0) this.latestBids.set(assetId, bestBid);
+                if (bestAsk !== null && bestAsk < 1) this.latestAsks.set(assetId, bestAsk);
+
+                const bid = this.latestBids.get(assetId);
+                const ask = this.latestAsks.get(assetId);
+
+                let nextPrice = null;
+                if (bid !== undefined && ask !== undefined) {
+                    if (ask - bid > 0.20 && this.latestPrices.has(assetId)) {
+                        nextPrice = this.latestPrices.get(assetId)!;
+                    } else {
+                        nextPrice = (bid + ask) / 2;
+                    }
+                }
+                else if (ask !== undefined) nextPrice = ask;
+                else if (bid !== undefined) nextPrice = bid;
+
+                if (nextPrice !== null) {
+                    this.updatePrice(assetId, nextPrice);
+                }
                 break;
             }
             default:
