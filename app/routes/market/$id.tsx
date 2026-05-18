@@ -666,10 +666,22 @@ export default function MarketPage() {
         refetchIntervalInBackground: false,
     });
 
+    const historyStartTimeISO = useMemo(() => {
+        if (!eventStartTimeISO) return '';
+        const eventStartMs = new Date(eventStartTimeISO).getTime();
+        const nowMs = Date.now();
+        // If the event starts in the future, fetch history from the recent past so the chart isn't empty
+        if (eventStartMs > nowMs) {
+            // For a 5-minute interval, 30 minutes of history is a good amount
+            return new Date(nowMs - 30 * 60 * 1000).toISOString();
+        }
+        return eventStartTimeISO;
+    }, [eventStartTimeISO]);
+
     const { data: priceHistory, isLoading: isPriceHistoryLoading } = useCryptoPriceHistoryQuery({
         variables: {
             symbol: polymarketSymbol,
-            eventStartTime: eventStartTimeISO,
+            eventStartTime: historyStartTimeISO,
             eventEndTime: eventEndTimeISO || undefined,
         },
         enabled: isRecurring && !!polymarketSymbol && !!eventStartTimeISO,
