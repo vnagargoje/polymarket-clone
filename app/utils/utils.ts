@@ -195,3 +195,54 @@ export async function getUserTrades(
         return [];
     }
 }
+
+export interface LocalTrade {
+    marketId: string;
+    tokenId: string;
+    outcome: string;
+    side: 'BUY' | 'SELL';
+    executedPrice: number;
+    executedShares: number;
+    totalCost: number;
+    orderId: string;
+    title?: string;
+    icon?: string;
+    timestamp?: number;
+    asset?: string;
+    size?: string;
+    price?: string;
+    usdcSize?: string;
+    conditionId?: string;
+    slug?: string;
+}
+
+export function saveLocalTrade(trade: Omit<LocalTrade, 'timestamp'>) {
+    if (typeof window === 'undefined') return;
+    try {
+        const trades = getLocalTrades();
+        const newTrade: LocalTrade = {
+            ...trade,
+            timestamp: Date.now(),
+            asset: trade.tokenId,
+            size: String(trade.executedShares),
+            price: String(trade.executedPrice),
+            usdcSize: String(trade.totalCost),
+            conditionId: trade.marketId,
+            outcome: trade.outcome,
+        };
+        trades.push(newTrade);
+        localStorage.setItem('local_trades', JSON.stringify(trades));
+    } catch (e) {
+        console.error('Failed to save local trade', e);
+    }
+}
+
+export function getLocalTrades(): LocalTrade[] {
+    if (typeof window === 'undefined') return [];
+    try {
+        const data = localStorage.getItem('local_trades');
+        return data ? JSON.parse(data) : [];
+    } catch (e) {
+        return [];
+    }
+}

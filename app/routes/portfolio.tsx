@@ -34,6 +34,7 @@ export default function PortfolioPage() {
     const [activeRaw, setActiveRaw] = useState<any[]>([]);
     const [closedRaw, setClosedRaw] = useState<any[]>([]);
     const [tradesRaw, setTradesRaw] = useState<UserTrade[]>([]);
+    const [activityRaw, setActivityRaw] = useState<any[]>([]);
     const [searchInput, setSearchInput] = useState('');
     const [locallyClaimedConditions, setLocallyClaimedConditions] = useState<Set<string>>(new Set());
 
@@ -55,8 +56,15 @@ export default function PortfolioPage() {
     const { toast } = useToast();
 
     // Move normalization logic to component level so it can be reused in polling
-    const normalizeAllData = useCallback((activeRaw: any[], closedRaw: any[], tradesRaw: any[], localWins: Set<string> = new Set(), livePrices: Record<string, number> = {}) => {
-        const tradeMap: Record<string, { size: number, totalPaid: number, outcome: string, title: string, endDate: any, isRedeemed: boolean, conditionId: string }> = {};
+    const normalizeAllData = useCallback((
+        activeRaw: any[],
+        closedRaw: any[],
+        tradesRaw: any[],
+        localWins: Set<string> = new Set(),
+        livePrices: Record<string, number> = {},
+        activityRaw: any[] = []
+    ) => {
+        const tradeMap: Record<string, { size: number, totalPaid: number, outcome: string, title: string, endDate: any, isRedeemed: boolean, isLossRedeemed?: boolean, conditionId: string }> = {};
         (tradesRaw || []).forEach((t: any) => {
             const key = t.conditionId || t.slug || t.title;
             const cid = String(t.conditionId || '').toLowerCase();
@@ -75,6 +83,33 @@ export default function PortfolioPage() {
             } else if (t.side === 'SELL') {
                 tradeMap[key].size -= Number(t.size);
                 tradeMap[key].totalPaid -= Number(t.usdcSize);
+            }
+        });
+
+        // Also incorporate raw on-chain activity redemptions to instantly match real-time blockchain claims
+        (activityRaw || []).forEach((act: any) => {
+            const cid = String(act.conditionId || '').toLowerCase();
+            if (act.type === 'REDEEM' || act.isRedemption) {
+                const redeemedAmount = Number(act.size || act.usdcSize || 0);
+                if (redeemedAmount > 0) {
+                    Object.keys(tradeMap).forEach(key => {
+                        if (tradeMap[key].conditionId === cid || key.toLowerCase() === cid) {
+                            tradeMap[key].isRedeemed = true;
+                            tradeMap[key].isLossRedeemed = false;
+                        }
+                    });
+                } else {
+                    // It is a verified LOSS redemption (worthless token burn)
+                    // Only flag as loss if we haven't already marked it as redeemed/win
+                    Object.keys(tradeMap).forEach(key => {
+                        if (tradeMap[key].conditionId === cid || key.toLowerCase() === cid) {
+                            if (!tradeMap[key].isRedeemed) {
+                                tradeMap[key].isRedeemed = false;
+                                tradeMap[key].isLossRedeemed = true;
+                            }
+                        }
+                    });
+                }
             }
         });
 
@@ -100,7 +135,7 @@ export default function PortfolioPage() {
             let status = pos.status || 'OPEN';
 
             // Copying exact logic from your-positions.tsx
-            if (tradeInfo?.isRedeemed) {
+            if (tradeInfo?.isRedeemed && !tradeInfo?.isLossRedeemed) {
                 // If redeemed, payout is size * 1
                 cashPnl = size - tradeInfo.totalPaid;
                 status = 'WIN';
@@ -169,7 +204,7 @@ export default function PortfolioPage() {
                 // Determine if it was likely a win or loss
                 let status = 'LOSS';
                 let cashPnl = -(info.totalPaid);
-                if (info.isRedeemed) {
+                if (info.isRedeemed && !info.isLossRedeemed) {
                     status = 'WIN';
                     cashPnl = info.size - info.totalPaid;
                 }
@@ -196,16 +231,18 @@ export default function PortfolioPage() {
         const fetchData = async () => {
             setLoading(true);
             try {
-                const [prof, active, closed, userTrades] = await Promise.all([
+                const [prof, active, closed, userTrades, activity] = await Promise.all([
                     getPublicProfile(address),
                     getPositions(address),
                     getClosedPositions(address),
                     getUserTrades(address, { limit: 200 }),
+                    fetch(`/api/data/activity?user=${address}&limit=200`).then(r => r.ok ? r.json() : []).catch(() => []),
                 ]);
 
                 setActiveRaw(active || []);
                 setClosedRaw(closed || []);
                 setTradesRaw(userTrades || []);
+                setActivityRaw(activity || []);
                 setProfile(prof);
             } catch (error) {
                 console.error("Error fetching portfolio data:", error);
@@ -236,7 +273,8 @@ export default function PortfolioPage() {
             closedRaw,
             tradesRaw,
             locallyClaimedConditions,
-            livePrices
+            livePrices,
+            activityRaw
         );
 
         // Filter active list: hide resolved positions unless they have a claimable payout
@@ -256,7 +294,7 @@ export default function PortfolioPage() {
             activePositions: filteredActive,
             closedPositions: nClosed
         };
-    }, [activeRaw, closedRaw, tradesRaw, locallyClaimedConditions, livePrices, normalizeAllData]);
+    }, [activeRaw, closedRaw, tradesRaw, locallyClaimedConditions, livePrices, activityRaw, normalizeAllData]);
 
 
     const handleSearch = (e: React.FormEvent) => {

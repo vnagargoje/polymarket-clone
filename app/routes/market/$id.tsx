@@ -12,7 +12,7 @@ import { Card } from '~/components/ui/card';
 import { MarketPageSkeleton } from '~/components/skeleton/market-page-skeleton';
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert';
 import { AlertCircle, TrendingUp, ChevronDown, Info, Activity as ActivityIcon, ChevronLeft, Minus, Plus } from 'lucide-react';
-import { cn, formatCurrency, formatPercent, formatET, formatCent, getRoundedPair } from '~/utils/utils';
+import { cn, formatCurrency, formatPercent, formatET, formatCent, getRoundedPair, getUserTrades, saveLocalTrade, getLocalTrades, type UserTrade } from '~/utils/utils';
 import { AnimatePresence, motion } from 'framer-motion';
 import { MultiOutcomeChart, OUTCOME_COLORS } from '~/components/market/multi-outcome-chart';
 import type { OutcomeSeries, ChartInterval } from '~/components/market/multi-outcome-chart';
@@ -180,6 +180,36 @@ function estimateBuyFeeUsd(makerUsd: number, price: number, feeRateBps: number):
     return feeMicros / 1e6;
 }
 
+export function getStableOutcomeBySide(outcomes: any[], side: 'YES' | 'NO') {
+    if (!outcomes || !outcomes.length) return undefined;
+
+    // 1. Exact match
+    let match = outcomes.find(o => {
+        const n = (o.name || '').toLowerCase();
+        if (side === 'YES') return n === 'yes' || n === 'up';
+        if (side === 'NO') return n === 'no' || n === 'down';
+        return false;
+    });
+    if (match) return match;
+
+    // 2. Partial match (whole word boundaries to prevent 'up' matching 'Group')
+    match = outcomes.find(o => {
+        const n = (o.name || '').toLowerCase();
+        if (side === 'YES') return /\b(yes|up)\b/.test(n);
+        if (side === 'NO') return /\b(no|down)\b/.test(n);
+        return false;
+    });
+    if (match) return match;
+
+    // 3. Stable ID-based fallback (prevents flipping if API reorders)
+    const sorted = [...outcomes].sort((a, b) => {
+        const keyA = String(a.id || a.clobTokenId || a.name || 'A');
+        const keyB = String(b.id || b.clobTokenId || b.name || 'B');
+        return keyA.localeCompare(keyB);
+    });
+    return side === 'YES' ? sorted[0] : (sorted[1] || sorted[0]);
+}
+
 export default function MarketPage() {
     const { id, slug } = useParams<{ id?: string; slug?: string }>();
     const marketId = (slug || id) as string;
@@ -216,13 +246,8 @@ export default function MarketPage() {
     const handleSelectSide = (nextSide: 'YES' | 'NO') => {
         setSide(nextSide);
         if (outcomesWithLivePrices?.length && nextSide) {
-            // More robust outcome matching: check for Yes/No, Up/Down, or use index fallback (0=YES, 1=NO)
-            const sideOutcome = outcomesWithLivePrices.find(o => {
-                const name = (o.name || '').toLowerCase();
-                if (nextSide === 'YES') return name === 'yes' || name === 'up';
-                if (nextSide === 'NO') return name === 'no' || name === 'down';
-                return false;
-            }) || (nextSide === 'YES' ? outcomesWithLivePrices[0] : outcomesWithLivePrices[1]);
+            // More robust outcome matching using stable ID logic
+            const sideOutcome = getStableOutcomeBySide(outcomesWithLivePrices, nextSide);
 
             if (sideOutcome) {
                 setSelectedOutcomeId(sideOutcome.id);
@@ -266,33 +291,53 @@ export default function MarketPage() {
         data: positions,
         isLoading: isPositionsLoading,
         refetch: refetchPositions,
-    } = usePositionsQuery({
-        variables: positionsAddress!,
-        enabled: !!positionsAddress,
+    } = useQuery({
+        queryKey: ['marketPositions', positionsAddress, market?.id],
+        queryFn: async () => {
+            if (!positionsAddress || !market) return [];
+            try {
+                // 1. Resolve the single, exact active condition ID
+                const outcomes = market.outcomes || [];
+                const firstOutcome = outcomes[0];
+                const activeCondId = firstOutcome?.conditionId || market.conditionId?.split(',')[0];
+
+                if (!activeCondId) return [];
+
+                // 2. Fetch from the exact custom endpoint requested by the user
+                const response = await fetch(
+                    `/api/data/positions?user=${positionsAddress}&sizeThreshold=.1&market=${activeCondId}&limit=200`
+                );
+                if (!response.ok) return [];
+                const data = await response.json();
+                return data;
+            } catch (e) {
+                console.error("Failed to fetch positions from API", e);
+                return [];
+            }
+        },
+        enabled: !!positionsAddress && !!market,
+        refetchInterval: 5000, // Refresh every 5s to catch live updates instantly!
     });
 
-    const activePosition = useMemo(() => {
-        if (!positions || !market) return null;
-        return positions.find((p: any) => {
-            const outcomeMatch = p.outcome?.toUpperCase() === side;
-            if (!outcomeMatch) return false;
-            // Match by any of marketId, conditionId, or eventId
-            return (
-                p.marketId === marketId ||
-                (market.conditionId && p.conditionId && p.conditionId.toLowerCase() === market.conditionId.toLowerCase()) ||
-                (market.id && p.marketId === market.id)
-            );
-        });
-    }, [positions, marketId, market, side]);
+    const {
+        data: userTrades,
+        isLoading: isTradesLoading,
+        refetch: refetchTrades,
+    } = useQuery({
+        queryKey: ['userTrades', address, marketId],
+        queryFn: () => getUserTrades(address!, { limit: 200 }),
+        enabled: !!address,
+        refetchInterval: 5000, // Sync every 5 seconds to catch live fills instantly!
+    });
 
-    const allMarketPositions = useMemo(() => {
-        if (!positions || !market) return [];
-        return positions.filter((p: any) =>
-            p.marketId === marketId ||
-            (market.conditionId && p.conditionId && p.conditionId.toLowerCase() === market.conditionId.toLowerCase()) ||
-            (market.id && p.marketId === market.id)
-        );
-    }, [positions, marketId, market]);
+    const { clearOptimisticPositions } = useStore();
+
+    // Auto-clear optimistic positions when the query successfully refreshes or loads new data
+    useEffect(() => {
+        if (positions && !isPositionsLoading) {
+            clearOptimisticPositions(marketId);
+        }
+    }, [positions, isPositionsLoading, marketId, clearOptimisticPositions]);
 
     // ── 1. Core Asset & Type Detection ──
     const assetInfo = useMemo(() => {
@@ -585,6 +630,7 @@ export default function MarketPage() {
                     asset: m.asset || parseAssetLabel(m.title),
                     upPercent: Math.round(upPrice * 100),
                 };
+
             })
             .slice(0, 6);
     }, [isRecurring, market, allRecurringQuery.data, recurringAssetSearch, selectedRecurringDuration]);
@@ -660,16 +706,28 @@ export default function MarketPage() {
         // So a slow reconciler is sufficient.
         // Keep refetching until oracle completion, even if market window has closed.
         // Use faster 5s polling when window has ended to catch resolution quickly.
-        refetchInterval: isRecurring ? 
-            (recurringWindow && recurringWindow.endMs < Date.now() ? 10000 : 15000) : 
+        refetchInterval: isRecurring ?
+            (recurringWindow && recurringWindow.endMs < Date.now() ? 10000 : 15000) :
             undefined,
         refetchIntervalInBackground: false,
     });
 
+    const historyStartTimeISO = useMemo(() => {
+        if (!eventStartTimeISO) return '';
+        const eventStartMs = new Date(eventStartTimeISO).getTime();
+        const nowMs = Date.now();
+        // If the event starts in the future, fetch history from the recent past so the chart isn't empty
+        if (eventStartMs > nowMs) {
+            // For a 5-minute interval, 30 minutes of history is a good amount
+            return new Date(nowMs - 30 * 60 * 1000).toISOString();
+        }
+        return eventStartTimeISO;
+    }, [eventStartTimeISO]);
+
     const { data: priceHistory, isLoading: isPriceHistoryLoading } = useCryptoPriceHistoryQuery({
         variables: {
             symbol: polymarketSymbol,
-            eventStartTime: eventStartTimeISO,
+            eventStartTime: historyStartTimeISO,
             eventEndTime: eventEndTimeISO || undefined,
         },
         enabled: isRecurring && !!polymarketSymbol && !!eventStartTimeISO,
@@ -701,11 +759,17 @@ export default function MarketPage() {
 
     // Sticky resolution state to prevent UI flickering during background refetches
     const [isResolved, setIsResolved] = useState(false);
-    
+
     // Reset states when marketId changes to prevent old results leaking into live markets
     useEffect(() => {
         setIsResolved(false);
         setStickyResolvedOutcome(null);
+        setShares('');
+        setMarketAmount('');
+        setLimitPrice('');
+        setSellPercentage(0);
+        setSellStep('input');
+        setTradeType('BUY');
     }, [marketId]);
 
     useEffect(() => {
@@ -776,14 +840,8 @@ export default function MarketPage() {
     const { legendYesPrice, legendNoPrice } = useMemo(() => {
         if (!outcomes || outcomes.length < 2) return {};
         // Robust check for Yes/Up and No/Down
-        const yes = outcomes.find(o => {
-            const name = (o.name || '').toLowerCase();
-            return name === 'yes' || name === 'up';
-        });
-        const no = outcomes.find(o => {
-            const name = (o.name || '').toLowerCase();
-            return name === 'no' || name === 'down';
-        });
+        const yes = getStableOutcomeBySide(outcomes, 'YES');
+        const no = getStableOutcomeBySide(outcomes, 'NO');
         if (yes && no) {
             return {
                 legendYesPrice: yes.price ? yes.price * 100 : undefined,
@@ -868,8 +926,8 @@ export default function MarketPage() {
             return;
         }
 
-        const targetOutcome = isBinaryMain 
-            ? (side === 'YES' ? yesOutcome : noOutcome) 
+        const targetOutcome = isBinaryMain
+            ? (side === 'YES' ? yesOutcome : noOutcome)
             : activeOutcome;
         const tokenId = targetOutcome?.clobTokenId;
 
@@ -907,15 +965,43 @@ export default function MarketPage() {
                     });
 
                     if (result.success) {
+                        const execPrice = parseFloat(limitPrice || '0') || displayPrice;
+
+                        // Save execution data instantly to local storage
+                        saveLocalTrade({
+                            marketId: market?.conditionId || marketId,
+                            tokenId,
+                            outcome: side,
+                            side: 'SELL',
+                            executedPrice: execPrice,
+                            executedShares: sellShares,
+                            totalCost: sellShares * execPrice,
+                            orderId: result.orderID || "",
+                            title: market?.title,
+                            icon: market?.image,
+                        });
+
+
+
                         applyOptimisticTrade({
                             marketId,
                             outcome: side,
                             shares: sellShares,
-                            price: parseFloat(limitPrice || '0') || displayPrice,
+                            price: execPrice,
                             type: 'SELL',
                         });
                         setSellStep('success');
-                        setTimeout(() => queryClient.invalidateQueries({ queryKey: ['positions'] }), 3000);
+                        // Instant refresh of trades and positions
+                        refetchTrades();
+                        refetchPositions();
+                        queryClient.invalidateQueries({ queryKey: ['userTrades'] });
+                        queryClient.invalidateQueries({ queryKey: ['positions'] });
+                        setTimeout(() => {
+                            refetchTrades();
+                            refetchPositions();
+                            queryClient.invalidateQueries({ queryKey: ['userTrades'] });
+                            queryClient.invalidateQueries({ queryKey: ['positions'] });
+                        }, 3000);
                     }
                 } catch (err) {
                     // Error toast is already shown by useTrading
@@ -928,7 +1014,7 @@ export default function MarketPage() {
         // ── BUY flow ──────────────────────────────────────────────────────────
 
         const buyShares = orderType === 'Market'
-            ? parseFloat((parseFloat(marketAmount || '0') / (displayPrice || 1)).toFixed(0))
+            ? parseFloat((parseFloat(marketAmount || '0') / (displayPrice || 1)).toFixed(4))
             : parseFloat(shares || '0');
 
         if (!buyShares || buyShares <= 0) {
@@ -955,19 +1041,46 @@ export default function MarketPage() {
             });
 
             if (result.success) {
+                const execPrice = orderType === 'Market' ? displayPrice : (parseFloat(limitPrice || '0') || displayPrice);
+
+                // Save execution data instantly to local storage
+                saveLocalTrade({
+                    marketId: market?.conditionId || marketId,
+                    tokenId,
+                    outcome: side,
+                    side: 'BUY',
+                    executedPrice: execPrice,
+                    executedShares: buyShares,
+                    totalCost: buyShares * execPrice,
+                    orderId: result.orderID || "",
+                    title: market?.title,
+                    icon: market?.image,
+                });
+
+
+
                 applyOptimisticTrade({
                     marketId,
                     outcome: side,
                     shares: buyShares,
-                    price: orderType === 'Market' ? displayPrice : (parseFloat(limitPrice || '0') || displayPrice),
+                    price: execPrice,
                     type: 'BUY',
                     title: market?.title,
                     conditionId: marketId,
                     endDate: market?.endDate,
                     icon: market?.image,
                 });
-                // Refetch positions from API in the background after 3s
-                setTimeout(() => queryClient.invalidateQueries({ queryKey: ['positions'] }), 3000);
+                // Instant refresh of trades and positions
+                refetchTrades();
+                refetchPositions();
+                queryClient.invalidateQueries({ queryKey: ['userTrades'] });
+                queryClient.invalidateQueries({ queryKey: ['positions'] });
+                setTimeout(() => {
+                    refetchTrades();
+                    refetchPositions();
+                    queryClient.invalidateQueries({ queryKey: ['userTrades'] });
+                    queryClient.invalidateQueries({ queryKey: ['positions'] });
+                }, 3000);
             }
         } catch (err) {
             // Error toast is already shown by useTrading
@@ -993,10 +1106,15 @@ export default function MarketPage() {
                 ? (livePrices as any)[outcome.clobTokenIdNo]
                 : undefined;
 
+            const basePrice = (livePrice !== undefined && livePrice !== null) ? livePrice : outcome.price;
+            const baseNoPrice = (livePriceNo !== undefined && livePriceNo !== null)
+                ? livePriceNo
+                : (outcome.noPrice !== undefined && outcome.noPrice !== null ? outcome.noPrice : (1 - basePrice));
+
             return {
                 ...outcome,
-                price: (livePrice !== undefined && livePrice !== null) ? livePrice : outcome.price,
-                noPrice: (livePriceNo !== undefined && livePriceNo !== null) ? livePriceNo : (outcome.noPrice || (1 - (livePrice ?? outcome.price)))
+                price: basePrice,
+                noPrice: baseNoPrice
             };
         });
     }, [outcomes, livePrices]);
@@ -1028,10 +1146,7 @@ export default function MarketPage() {
                         return name === 'yes' || name === 'up';
                     });
                     const target = isBinary
-                        ? (outcomesWithLivePrices.find(o => {
-                            const name = (o.name || '').toLowerCase();
-                            return name === 'yes' || name === 'up';
-                        }) || current)
+                        ? (getStableOutcomeBySide(outcomesWithLivePrices, side) || current)
                         : current;
 
                     if (target.id !== selectedOutcomeId) {
@@ -1057,7 +1172,7 @@ export default function MarketPage() {
         const active = selectedOutcomeId
             ? outcomesWithLivePrices.find(o => o.id === selectedOutcomeId)
             : (isBin
-                ? outcomesWithLivePrices.find(o => o.name === 'Yes')
+                ? getStableOutcomeBySide(outcomesWithLivePrices, 'YES')
                 : outcomesWithLivePrices.find(o => o.id === selectedOutcomeId)
             ) || outcomesWithLivePrices[0];
 
@@ -1097,7 +1212,7 @@ export default function MarketPage() {
     const activeOutcome = selectedOutcomeId
         ? outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId)
         : isBinaryMain
-            ? outcomesWithLivePrices?.find((o: any) => o.name === 'Yes') || outcomesWithLivePrices?.[0]
+            ? getStableOutcomeBySide(outcomesWithLivePrices || [], 'YES') || outcomesWithLivePrices?.[0]
             : outcomesWithLivePrices?.find((o: any) => o.id === selectedOutcomeId) || outcomesWithLivePrices?.[0];
     const activeTokenId = activeOutcome?.clobTokenId;
 
@@ -1139,18 +1254,82 @@ export default function MarketPage() {
         };
     }, [activeTokenId, trading.apiKeys, address]);
 
-    const yesOutcome = outcomesWithLivePrices?.find((o: any) => {
-        const name = (o.name || '').toLowerCase();
-        return name === 'yes' || name === 'up';
-    });
-    const noOutcome = outcomesWithLivePrices?.find((o: any) => {
-        const name = (o.name || '').toLowerCase();
-        return name === 'no' || name === 'down';
-    });
+    const yesOutcome = getStableOutcomeBySide(outcomesWithLivePrices || [], 'YES') || outcomesWithLivePrices?.[0];
+    const noOutcome = getStableOutcomeBySide(outcomesWithLivePrices || [], 'NO') || outcomesWithLivePrices?.[1];
 
     // Use actual prices from outcomes if they exist, otherwise fallback to complement
     const yesPrice = yesOutcome?.price ?? (side === 'YES' ? activeOutcome?.price : (1 - (activeOutcome?.price || 0.5)));
     const noPrice = noOutcome?.price ?? (side === 'NO' ? activeOutcome?.price : (1 - (activeOutcome?.price || 0.5)));
+
+    // Unified Position Engine: reads positions directly from the Polymarket API (via usePositionsQuery) for exact consistency
+    const calculatedPositions = useMemo(() => {
+        if (!market || !yesOutcome || !noOutcome || !positions) return [];
+
+        const yesTokenId = yesOutcome.clobTokenId;
+        const noTokenId = noOutcome.clobTokenId;
+
+        // Filter positions for this market
+        const marketPositions = positions.filter((p: any) => {
+            const pConditionId = p.conditionId ? String(p.conditionId).toLowerCase() : null;
+            const activeCondId = yesOutcome?.conditionId || market.conditionId?.split(',')[0];
+            const mConditionId = activeCondId ? String(activeCondId).toLowerCase() : null;
+            const pTokenId = p.clobTokenId || p.asset || p.tokenId;
+
+            const isSameCondition = pConditionId && mConditionId && pConditionId === mConditionId;
+            const isSameToken = pTokenId && (pTokenId === yesTokenId || pTokenId === noTokenId);
+
+            return isSameCondition || isSameToken;
+        });
+
+        return marketPositions.map((pos: any) => {
+            const size = parseFloat(pos.size || pos.shares || '0');
+            const avgPrice = parseFloat(pos.avgPrice || '0');
+            const pOutcome = (pos.outcome || '').toUpperCase();
+
+            // Check if it matches the YES outcome
+            const isYes = pOutcome === 'YES' || pOutcome === 'UP' || pOutcome === 'LONG' || pos.clobTokenId === yesTokenId;
+
+            const currentPrice = isYes ? yesPrice : noPrice;
+            const invested = pos.invested || (size * avgPrice);
+            const currentValue = size * currentPrice;
+            const pnl = pos.totalPnl || pos.cashPnl || (currentValue - invested);
+            const pct = invested > 0 ? (pnl / invested) * 100 : 0;
+
+            const outcomeName = isYes
+                ? (yesOutcome.name || 'UP')
+                : (noOutcome.name || 'DOWN');
+
+            return {
+                marketId,
+                conditionId: market.conditionId,
+                outcome: outcomeName.toUpperCase(),
+                shares: size,
+                size: String(size),
+                avgPrice,
+                invested,
+                currentPrice,
+                currentValue,
+                pnl,
+                cashPnl: pnl,
+                pct,
+                clobTokenId: pos.clobTokenId || (isYes ? yesTokenId : noTokenId),
+            };
+        });
+    }, [positions, market, yesOutcome, noOutcome, yesPrice, noPrice, marketId]);
+
+    const activePosition = useMemo(() => {
+        if (!calculatedPositions) return null;
+        return calculatedPositions.find((p: any) => {
+            const outcome = p.outcome.toUpperCase();
+            const isYesSide = outcome === 'YES' || outcome === 'UP';
+            const isNoSide = outcome === 'NO' || outcome === 'DOWN';
+            return side === 'YES' ? isYesSide : isNoSide;
+        }) || null;
+    }, [calculatedPositions, side]);
+
+    const allMarketPositions = useMemo(() => {
+        return calculatedPositions || [];
+    }, [calculatedPositions]);
 
     // Rounded pair for recurring markets to ensure they sum to 100
     const [roundedYes, roundedNo] = useMemo(() => {
@@ -1203,8 +1382,28 @@ export default function MarketPage() {
     const priceValue = parseFloat(limitPrice) || displayPrice || 0;
 
     // Calculations
-    // const totalCost = shareCount * priceValue;
-    // const maxPayout = shareCount * 1;
+    // Automatically populate shares with active position size when switching to SELL tab,
+    // changing outcome sides, or switching markets. Since this ONLY depends on
+    // [tradeType, side, marketId], it is 100% stable and will never clear/wipe
+    // inputs during live price updates or user typing!
+    useEffect(() => {
+        if (tradeType === 'SELL') {
+            if (activePosition) {
+                // If there's an active position, set shares to its exact size
+                setShares(activePosition.shares.toString());
+                if (displayPrice > 0) {
+                    setMarketAmount((activePosition.shares * displayPrice).toFixed(2));
+                } else {
+                    setMarketAmount('0.00');
+                }
+                setSellPercentage(100);
+            } else {
+                setShares('');
+                setMarketAmount('');
+                setSellPercentage(0);
+            }
+        }
+    }, [tradeType, side, marketId]);
 
     if (isMarketLoading) {
         return <MarketPageSkeleton />;
@@ -1721,7 +1920,7 @@ export default function MarketPage() {
 
                         {/* Your Positions */}
                         <YourPositions
-                            positions={positions || []}
+                            positions={calculatedPositions || []}
                             optimisticPositions={optimisticPositions}
                             marketId={marketId}
                             conditionId={market?.conditionId}
@@ -1761,7 +1960,11 @@ export default function MarketPage() {
                                                             "pb-2 text-[15px] font-bold transition-all transition-colors duration-200 relative",
                                                             tradeType === 'BUY' ? "text-[#C084FC]" : "text-[#71717A] hover:text-white"
                                                         )}
-                                                        onClick={() => setTradeType('BUY')}
+                                                        onClick={() => {
+                                                            setTradeType('BUY');
+                                                            setShares('');
+                                                            setMarketAmount('');
+                                                        }}
                                                     >
                                                         Buy
                                                         {tradeType === 'BUY' && (
@@ -2172,7 +2375,7 @@ export default function MarketPage() {
                                                                         const val = e.target.value.replace(/[^0-9.]/g, '');
                                                                         setMarketAmount(val);
                                                                         if (displayPrice > 0) {
-                                                                            const s = (parseFloat(val || '0') / displayPrice).toFixed(0);
+                                                                            const s = (parseFloat(val || '0') / displayPrice).toFixed(2);
                                                                             setShares(s);
                                                                         }
                                                                     }}
@@ -2183,7 +2386,7 @@ export default function MarketPage() {
                                                                     const max = trading.balance?.toString() || '0';
                                                                     setMarketAmount(max);
                                                                     if (displayPrice > 0) {
-                                                                        setShares((parseFloat(max) / displayPrice).toFixed(0));
+                                                                        setShares((parseFloat(max) / displayPrice).toFixed(2));
                                                                     }
                                                                 }}
                                                                 className="text-[12px] font-bold text-[#A855F7] uppercase tracking-widest hover:text-[#C084FC] transition-colors ml-4"
@@ -2199,7 +2402,7 @@ export default function MarketPage() {
                                                                     onClick={() => {
                                                                         setMarketAmount(val);
                                                                         if (displayPrice > 0) {
-                                                                            setShares((parseFloat(val) / displayPrice).toFixed(0));
+                                                                            setShares((parseFloat(val) / displayPrice).toFixed(2));
                                                                         }
                                                                     }}
                                                                     className="py-2.5 bg-[#1A1A1E] border border-[#262d3f] rounded-lg text-[13px] font-bold text-[#A1A1AA] hover:text-white hover:bg-[#202025] hover:border-[#3F3F46] transition-all shadow-sm"
@@ -2376,7 +2579,7 @@ export default function MarketPage() {
                                                         placeholder="0"
                                                         value={shares}
                                                         onChange={(e) => {
-                                                            const val = e.target.value.replace(/[^0-9]/g, '');
+                                                            const val = e.target.value.replace(/[^0-9.]/g, '');
                                                             setShares(val);
                                                             setSellPercentage(0);
                                                             setMarketAmount((parseFloat(val || '0') * displayPrice).toFixed(2));
@@ -2391,7 +2594,7 @@ export default function MarketPage() {
                                                             onClick={() => {
                                                                 setSellPercentage(pct);
                                                                 if (activePosition) {
-                                                                    const s = (parseFloat(activePosition.size) * (pct / 100)).toFixed(0);
+                                                                    const s = (parseFloat(activePosition.size) * (pct / 100)).toFixed(2);
                                                                     setShares(s);
                                                                     setMarketAmount((parseFloat(s) * displayPrice).toFixed(2));
                                                                 }

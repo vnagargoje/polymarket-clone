@@ -8,6 +8,8 @@ interface PositionRow {
     avgPrice: number;
     currentPrice: number;
     cashPnl?: number;
+    invested?: number;
+    currentValue?: number;
 }
 
 interface YourPositionsProps {
@@ -112,12 +114,15 @@ export function YourPositions({
             .map((p: any) => {
                 const outcome = (p.outcome || '').toUpperCase();
                 const isYesSide = outcome === 'YES' || outcome === 'UP';
+                // If it is from custom engine, it might already have invested/currentValue
                 return {
-                    outcome,
-                    shares: parseFloat(p.size || '0'),
+                    outcome: isYesSide ? 'YES' : 'NO',
+                    shares: parseFloat(p.size || p.shares || '0'),
                     avgPrice: parseFloat(p.avgPrice || '0'),
                     currentPrice: isYesSide ? yesPrice : noPrice,
-                    cashPnl: parseFloat(p.cashPnl || '0'),
+                    cashPnl: parseFloat(p.cashPnl || p.pnl || '0'),
+                    invested: p.invested,
+                    currentValue: p.currentValue,
                 };
             })
             .filter(p => p.shares > 0);
@@ -128,7 +133,7 @@ export function YourPositions({
                 const outcome = p.outcome.toUpperCase();
                 const isYesSide = outcome === 'YES' || outcome === 'UP';
                 return {
-                    outcome,
+                    outcome: isYesSide ? 'YES' : 'NO',
                     shares: p.size,
                     avgPrice: p.avgPrice,
                     currentPrice: isYesSide ? yesPrice : noPrice,
@@ -140,7 +145,12 @@ export function YourPositions({
         for (const opt of optPos) {
             const idx = merged.findIndex(p => p.outcome === opt.outcome);
             if (idx >= 0) {
-                merged[idx] = { ...merged[idx], shares: opt.shares, avgPrice: opt.avgPrice };
+                // If there's already a position computed from the robust local/server trade database,
+                // we preserve it as it has the exact filled prices and shares.
+                // We only copy currentPrice if not already present.
+                if (merged[idx].currentPrice === undefined || merged[idx].currentPrice === 0) {
+                    merged[idx].currentPrice = opt.currentPrice;
+                }
             } else {
                 merged.push(opt);
             }
@@ -164,8 +174,8 @@ export function YourPositions({
     const { totalInvested, totalCurrentValue, totalUnrealizedPnl } = (() => {
         let invested = 0, currentValue = 0;
         for (const p of mergedPositions) {
-            invested += p.shares * p.avgPrice;
-            currentValue += p.shares * p.currentPrice;
+            invested += p.invested !== undefined ? p.invested : (p.shares * p.avgPrice);
+            currentValue += p.currentValue !== undefined ? p.currentValue : (p.shares * p.currentPrice);
         }
         return { totalInvested: invested, totalCurrentValue: currentValue, totalUnrealizedPnl: currentValue - invested };
     })();
@@ -211,8 +221,8 @@ export function YourPositions({
                     <tbody className="divide-y divide-white/[0.03]">
                         <AnimatePresence initial={false}>
                             {mergedPositions.map((pos) => {
-                                const invested = pos.shares * pos.avgPrice;
-                                const currentVal = pos.shares * pos.currentPrice;
+                                const invested = pos.invested !== undefined ? pos.invested : (pos.shares * pos.avgPrice);
+                                const currentVal = pos.currentValue !== undefined ? pos.currentValue : (pos.shares * pos.currentPrice);
                                 // Always use live price-based P&L so the color (green/red) matches
                                 // the current market movement. cashPnl from the API is a snapshot
                                 // that can be stale and contradict the live price.
@@ -292,7 +302,7 @@ export function YourPositions({
                     {mergedPositions.map(p => (
                         <button
                             key={p.outcome}
-                            onClick={() => onSell(p.outcome as 'YES' | 'NO')}
+                            onClick={() => onSell(p.outcome === 'YES' || p.outcome === 'UP' ? 'YES' : 'NO')}
                             className={cn(
                                 "text-[11px] font-bold px-3 py-1.5 rounded-lg border transition-all",
                                 p.outcome === 'YES'

@@ -576,7 +576,71 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
     const setMax = () => {
         if (eoaPusd?.formatted) {
-            setTransferAmount(parseFloat(eoaPusd.formatted).toFixed(2));
+            const val = parseFloat(eoaPusd.formatted);
+            const floored = Math.max(0, Math.floor(val * 100) / 100 - 0.0001);
+            setTransferAmount(floored > 0 ? floored.toFixed(2) : '0');
+        }
+    };
+
+    const setBridgeMax = async () => {
+        if (selectedTokenBalance) {
+            const decimals = selectedTokenBalance.decimals || 6;
+            const val = parseFloat(selectedTokenBalance.formatted);
+            
+            // Strictly floor the formatted value to the token's decimals to prevent rounding up.
+            const factor = Math.pow(10, Math.min(decimals, 6)); 
+            let floored = Math.floor(val * factor) / factor;
+            
+            // Identify if this is the native gas token of the selected chain
+            const isPolygonMatic = selectedChain.toLowerCase().includes('polygon') && selectedToken?.symbol === 'MATIC';
+            const isEthGas = (
+                selectedChain.toLowerCase().includes('ethereum') || 
+                selectedChain.toLowerCase().includes('base') || 
+                selectedChain.toLowerCase().includes('arbitrum') || 
+                selectedChain.toLowerCase().includes('optimism')
+            ) && selectedToken?.symbol === 'ETH';
+
+            if ((isPolygonMatic || isEthGas) && publicClient) {
+                try {
+                    // Fetch dynamic gas price from network
+                    const gasPrice = await publicClient.getGasPrice();
+                    const gasLimit = 65000n; // Standard ERC20 transfer gas limit
+                    // Calculate total gas cost
+                    const gasCostWei = gasLimit * gasPrice;
+                    // Convert to float (since native tokens have 18 decimals)
+                    const gasCost = Number(gasCostWei) / 1e18;
+                    
+                    // Add a 20% safety buffer to the dynamic gas cost to ensure tx success under high congestion
+                    const safeGasCost = gasCost * 1.2; 
+                    
+                    if (floored > safeGasCost) {
+                        floored = floored - safeGasCost;
+                        toast({
+                            title: 'Dynamic Gas Kept',
+                            description: `Kept ${safeGasCost.toFixed(5)} ${selectedToken.symbol} in your wallet for network transaction fees (calculated dynamically).`,
+                        });
+                    } else {
+                        floored = 0;
+                        toast({
+                            title: 'Insufficient Funds',
+                            description: `You need at least ${safeGasCost.toFixed(5)} ${selectedToken.symbol} to cover dynamic gas fees.`,
+                            variant: 'destructive',
+                        });
+                    }
+                } catch (gasErr) {
+                    // Fallback to safe static values if RPC call fails
+                    const fallbackBuffer = isPolygonMatic ? 0.05 : 0.002;
+                    floored = Math.max(0, floored - fallbackBuffer);
+                }
+            } else {
+                // It's a non-gas token (like USDC, pUSD, etc.)
+                // Subtract a microscopic 0.00001 to prevent any precision overflow/rounding up issues in viem/parseUnits
+                floored = Math.max(0, floored - 0.00001);
+            }
+
+            // Format the floored number safely
+            const displayDecimals = Math.min(decimals, 6);
+            setBridgeAmount(floored > 0 ? floored.toFixed(displayDecimals) : '0');
         }
     };
 
@@ -647,7 +711,9 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
     const setWithdrawMax = () => {
         if (selectedSafeFormatted) {
-            setWithdrawAmount(parseFloat(selectedSafeFormatted).toFixed(2));
+            const val = parseFloat(selectedSafeFormatted);
+            const floored = Math.max(0, Math.floor(val * 100) / 100 - 0.0001);
+            setWithdrawAmount(floored > 0 ? floored.toFixed(2) : '0');
         }
     };
 
@@ -1185,6 +1251,16 @@ export function DepositModal({ isOpen, onClose }: DepositModalProps) {
                                                     onChange={(e) => setBridgeAmount(e.target.value)}
                                                     className="flex-1 bg-transparent outline-none text-[18px] font-black text-white py-1 placeholder:text-gray-800 w-full"
                                                 />
+                                                {selectedToken && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={setBridgeMax}
+                                                        disabled={!selectedTokenBalance?.formatted || parseFloat(selectedTokenBalance.formatted) <= 0.01}
+                                                        className="text-[11px] font-black uppercase tracking-wider text-gray-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-1"
+                                                    >
+                                                        Max
+                                                    </button>
+                                                )}
                                                 {selectedToken && (
                                                     <div className="bg-white/5 px-2 py-1 rounded-md border border-white/5">
                                                         <span className="text-[9px] font-black text-gray-500 uppercase">Min ${selectedToken.minCheckoutUsd}</span>

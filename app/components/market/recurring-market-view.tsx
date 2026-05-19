@@ -158,13 +158,14 @@ export function RecurringMarketView({
     const lastTickRef = useRef<{ time: number; price: number } | null>(null);
     const tickDirtyRef = useRef(false);
 
-    // Reset buffer when the slot window changes
+    // Reset buffer when the asset changes, but preserve across interval windows
+    // for seamless continuity.
     useEffect(() => {
         wsTicksRef.current = [];
         lastTickRef.current = null;
         tickDirtyRef.current = false;
         setWsTicks([]);
-    }, [windowStartMs, windowEndMs]);
+    }, [assetInfo?.symbol]);
 
     // Ingest every live price into the ref (sync, no render).
     useEffect(() => {
@@ -174,9 +175,9 @@ export function RecurringMarketView({
         const last = lastTickRef.current;
         if (last && last.time === nowSec && last.price === liveWsPrice) return;
 
-        const startSec = windowStartMs ? Math.floor(windowStartMs / 1000) : 0;
+        // Allow streaming for future intervals (removed nowSec < startSec)
         const endSec = windowEndMs ? Math.floor(windowEndMs / 1000) : Infinity;
-        if (nowSec < startSec || nowSec > endSec) return;
+        if (nowSec > endSec) return;
 
         const tick = { time: nowSec, price: liveWsPrice };
         lastTickRef.current = tick;
@@ -219,6 +220,19 @@ export function RecurringMarketView({
             // No WS data yet — fall back to history + single live point if available
             if (liveWsPrice !== null && liveWsPrice !== undefined) {
                 const nowSec = Math.floor(Date.now() / 1000);
+                
+                // Fallback: If absolutely no history, create a synthetic past point
+                // so the chart isn't empty/single-dot
+                if (historyPoints.length === 0) {
+                    historyPoints.push({
+                        time: nowSec - 60,
+                        open: liveWsPrice,
+                        high: liveWsPrice,
+                        low: liveWsPrice,
+                        close: liveWsPrice,
+                    });
+                }
+                
                 historyPoints.push({
                     time: nowSec,
                     open: liveWsPrice,
@@ -243,7 +257,18 @@ export function RecurringMarketView({
             close: t.price,
         }));
 
-        return [...filteredHistory, ...wsPoints];
+        const combined = [...filteredHistory, ...wsPoints];
+        
+        // Fallback for empty history with very few live ticks (prevents single dot rendering)
+        if (combined.length === 1) {
+            const single = combined[0];
+            return [
+                { ...single, time: single.time - 60 },
+                single
+            ];
+        }
+
+        return combined;
     }, [priceHistory, wsTicks, liveWsPrice]);
 
     // Header time window label

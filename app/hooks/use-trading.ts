@@ -277,12 +277,16 @@ export function useTrading() {
             // refresh its internal balance cache before every order. Without this call it
             // rejects orders with "balance: 0" even when the wallet is funded.
             if ((sigType === 2 || sigType === 3) && trading.apiKeys) {
+                const assetType = params.tradeType === 'SELL' ? 'CONDITIONAL' : 'COLLATERAL';
+                const tokenId = params.tradeType === 'SELL' ? params.tokenId : undefined;
+
                 await callTradeApi({
                     action: 'update-balance-allowance',
                     apiKeys: trading.apiKeys,
                     address,  // L2 POLY_ADDRESS = EOA (owner of API keys)
                     sigType: sigType,
-                    assetType: 'COLLATERAL',
+                    assetType,
+                    tokenId,
                 }).catch((err: unknown) => {
                     console.warn('[placeOrder] CLOB balance refresh failed (non-fatal):', err);
                 });
@@ -314,7 +318,7 @@ export function useTrading() {
                     effectiveSize = marketAmount / effectivePrice; // Approximate shares from dollar amount
                 } else {
                     effectivePrice = 0.01; // Worst-case slippage protection
-                    effectiveSize = marketAmount; // SELL by share count
+                    effectiveSize = shares; // SELL by share count
                 }
             }
 
@@ -565,12 +569,16 @@ export function useTrading() {
                     postMsg.includes('balance or allowance');
 
                 if ((sigType === 2 || sigType === 3) && isStaleBalanceLike) {
+                    const assetType = params.tradeType === 'SELL' ? 'CONDITIONAL' : 'COLLATERAL';
+                    const tokenId = params.tradeType === 'SELL' ? params.tokenId : undefined;
+
                     await callTradeApi({
                         action: 'update-balance-allowance',
                         apiKeys: trading.apiKeys,
                         address,
                         sigType: sigType,
-                        assetType: 'COLLATERAL',
+                        assetType,
+                        tokenId,
                     }).catch(() => {
                         // Best-effort refresh only.
                     });
