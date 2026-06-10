@@ -1,59 +1,157 @@
 # System Architecture
 
-## Project Overview
-This application is a high-performance **Prediction Market Platform** built on the Polygon blockchain. It allows users to trade on the outcome of real-world events (like "Who will win the election?") using USDC.
+This document provides a deep dive into the high-performance system architecture of the prediction market platform. The platform interfaces with the **Polygon blockchain** and **Polymarket's Central Limit Order Book (CLOB) V2** to allow users to trade outcomes using `pUSD` (Polymarket USD).
 
 ---
 
-## The Tech Stack (The "Toolkit")
-We use a modern, performance-first technology stack:
+## 1. The Technology Stack
 
-- **Framework**: **React Router v7** (The "Engine"). It handles Server-Side Rendering (SSR) for fast loading and SEO.
-- **Styles**: **Tailwind CSS v4** (The "Paint"). Used for a sleek, glassmorphism dark-mode aesthetic.
-- **Blockchain**: **Wagmi & Viem** (The "Vault"). Securely handles wallet connections and blockchain signatures.
-- **State Management**: 
-    - **Zustand**: Handles "Short-term Memory" (like search history and sidebar state).
-    - **React Query Kit**: Handles "Server Data" (caching market details and prices). It provides an optimized way to create type-safe, reusable hooks for the entire app.
-- **Validation**: **Zod** (The "Gatekeeper"). Ensures all data from external APIs is accurate and safe.
-
----
-
-## Layered Architecture (The "Building Blocks")
-
-The application is organized into several clear layers to keep the code clean and maintainable:
-
-### 1. The Foundation (Providers)
-Located in `app/providers/`. These wrap the entire app to provide global services like Themes, Database connections, and Web3 security.
-
-### 2. The Communication Hub (Services & API Routes)
-- **Services** (`app/services/`): The "Radio" tools the frontend uses to ask for data.
-- **API Routes** (`app/routes/api/`): The "Control Center" that securely talks to big external databases (Polymarket, Binance) and handles the "Heavy Lifting."
-
-### 3. The Logical Engine (Hooks & Stores)
-- **Hooks** (`app/hooks/`): Reusable logic pieces.
-    - **Query Hooks** (`app/hooks/queries/`): The dedicated engine for fetching and caching data (Markets, Orders, Comments) using React Query Kit.
-- **Stores** (`app/stores/`): Central memory that persists data across page refreshes.
-
-### 4. The Visual Layer (Components)
-Located in `app/components/`. Organized by feature:
-- **UI**: Basic building blocks (Buttons, Inputs).
-- **Market**: Complex trading tools (Charts, Orderbooks).
-- **Auth**: Onboarding flow for new users.
+- **Framework**: **React Router v7** handling Server-Side Rendering (SSR) to optimize page load speeds, SEO metadata, and data loading performance.
+- **Styling**: **Tailwind CSS** with a custom design system configured for a dark glassmorphism aesthetic.
+- **Blockchain Interface**: **Wagmi & Viem** for Web3 provider abstraction, smart contract interactions, and EIP-712 structured data signing.
+- **State Management**:
+  - **Zustand**: Handles persistent state (such as user credentials, proxy wallets, search history, and sidebar states) using localStorage persistence.
+  - **React Query Kit**: A wrapper for TanStack Query, offering typed queries and mutations for caching, automatic polling, and background data syncing.
+- **HTTP client**: **xior** for robust, timeout-configured, interceptor-enabled HTTP client actions.
+- **Data Validation**: **Zod** to validate external payloads before committing them to the state.
 
 ---
 
-## Data Flow (How information moves)
+## 2. Layered Architecture
 
-1. **User Request**: A user visits a market page.
-2. **Routing**: `app/routes.ts` maps the URL to a page file.
-3. **Fetching**: The page uses a **Query Hook** (e.g., `useMarketsQuery`) or a **Real-time Hook** (e.g., `useRealTimePrices`) to get data.
-4. **Proxying**: The hooks use our **Services** to talk to **API Routes**, which proxy the request to the blockchain to avoid CORS or regional blocking.
-5. **Rendering**: The data is validated by **Zod**, saved in **React Query Kit**'s cache, and displayed using our **Components**.
+The application is strictly modularized to isolate side effects and maintain a clean separation of concerns:
+
+```
+┌────────────────────────────────────────────────────────┐
+│                   Visual Component Layer               │
+│         (app/components/ - Market, UI, Portfolio)      │
+└───────────────────────────┬────────────────────────────┘
+                            │ Reads & triggers actions
+                            ▼
+┌────────────────────────────────────────────────────────┐
+│                   Logical Hook Layer                   │
+│         (app/hooks/ - useTrading, useEnableTrading)    │
+└───────────────────────────┬────────────────────────────┘
+                            │ Calls query / API services
+                            ▼
+┌────────────────────────────────────────────────────────┐
+│                  Global State Managers                 │
+│         (Zustand stores, Query Cache, Providers)       │
+└───────────────────────────┬────────────────────────────┘
+                            │ Synchronizes on-chain / API
+                            ▼
+┌────────────────────────────────────────────────────────┐
+│              Services & Backend API Routes             │
+│            (app/services/ & app/routes/api/)           │
+└────────────────────────────────────────────────────────┘
+```
+
+1. **Provider Layer (`app/providers/`)**: Injects critical, global contexts (Web3 wallet states, React Query client caches, and CSS themes).
+2. **Dynamic Server API proxies (`app/routes/api/`)**: Server-side proxies that solve CORS issues, generate cryptographically secure L2 HMAC-SHA256 headers, and route blockchain RPC queries through secure nodes.
+3. **Logic Services (`app/services/` & `app/hooks/`)**: Wrappers for data fetching (`app/services/api/`), real-time socket connections (`clobMarketSocket`), order construction, and wallet setup state machines.
+4. **Zustand State (`app/stores/`)**: Holds short-term states and wallet-linking records with schema migrations (v1 to v5).
+5. **UI Component Layer (`app/components/`)**: Features atomic styling blocks and dynamic cards mapped directly to matching datasets.
 
 ---
 
-## Key Design Principles
-- **Mirroring**: Documentation structure matches the code structure exactly.
-- **Security First**: All blockchain transactions are signed via user proxies for safety.
-- **Performance**: Heavy data calculations happen on the server to keep the browser light and fast.
-- **Dual-Accuracy Pricing**: The system explicitly tracks both "YES" and "NO" prices from the blockchain to ensure 100% accuracy in the trading UI.
+## 3. Data Flow Diagrams
+
+Here are the visual representations of key data flows across the system:
+
+### A. Core Request Flow: Frontend → Service → API → CLOB
+```
+┌───────────────┐      useMarketsQuery()      ┌───────────────┐
+│   Frontend    ├────────────────────────────>│  Api Service  │
+│   Component   │<────────────────────────────┤ (markets.ts)  │
+└───────────────┘       React Query Cache     └───────┬───────┘
+                                                      │
+                                                      │ xior HTTP Get
+                                                      ▼
+┌───────────────┐      polymarketFetch()      ┌───────────────┐
+│  Polymarket   │<────────────────────────────┤  API Proxy    │
+│   Gamma API   │────────────────────────────>│ (/api/markets)│
+└───────────────┘      JSON Payload response  └───────────────┘
+```
+
+### B. Wallet Registration: Wallet → Proxy Wallet → Relayer
+```
+┌───────────────┐    1. checkProxyAddress()   ┌───────────────┐
+│  Connected    ├────────────────────────────>│ Zustand Store │
+│  Wallet (EOA) │<────────────────────────────┤ (useStore.ts) │
+└───────┬───────┘    No proxy found: register └───────────────┘
+        │
+        │ 2. signTypedDataAsync()
+        ▼
+┌───────────────┐  3. executeDepositWalletBatch() ┌───────────┐
+│   Deposit     ├────────────────────────────────>│ Relayer   │
+│ Wallet Proxy  │<────────────────────────────────┤ Service   │
+└───────────────┘    4. Wallet deployed on Polygon └───────────┘
+```
+
+### C. Live Updates: Market → Outcome → Trading Panel
+```
+┌────────────────────────────────────────────────────────┐
+│                  clobMarketSocket                      │
+│ (wss://ws-subscriptions-clob.polymarket.com/ws/market) │
+└───────────────────────────┬────────────────────────────┘
+                            │ 1. Establishes sub with asset IDs
+                            ▼
+┌────────────────────────────────────────────────────────┐
+│             Price Throttler (FLUSH_THROTTLE)           │
+│   - Round to nearest 4 decimals (quantize)             │
+│   - Buffer up updates using requestAnimationFrame      │
+│   - Flush changes to listeners every 350ms             │
+└───────────────────────────┬────────────────────────────┘
+                            │ 2. Emits midpoint price
+                            ▼
+┌───────────────────────┐   │   ┌────────────────────────┐
+│  Continuous Header    │<──┴──>│  Trading Panel Slip    │
+│  (Calculates Spread)  │       │ (Recalculates Buy/Sell)│
+└───────────────────────┘       └────────────────────────┘
+```
+
+### D. Order Placement & On-Chain Settlement
+```
+┌───────────────┐      1. signTypedData()     ┌───────────────┐
+│  User Wallet  ├────────────────────────────>│  useTrading   │
+│  (EOA Signer) │<────────────────────────────┤ (signing.ts)  │
+└───────────────┘      EIP-712 Signature hash └───────┬───────┘
+                                                      │
+                                                      │ 2. POST Order Payload
+                                                      ▼
+┌───────────────┐      4. Matches order       ┌───────────────┐
+│  Polymarket   │<────────────────────────────┤   API Route   │
+│   CLOB API    │────────────────────────────>│  (/api/trade) │
+└───────┬───────┘    L2 HMAC Signed Headers   └───────────────┘
+        │
+        │ 5. Settles Trade On-Chain
+        ▼
+┌─────────────────────────────────────────────┐
+│             Polygon Blockchain              │
+│       - CTF Exchange v2 Contract            │
+│       - Deducts pUSD / transfers shares     │
+└─────────────────────────────────────────────┘
+```
+
+### E. Portfolio Sync Flow
+```
+┌───────────────┐    1. poll balance every 10s   ┌────────────┐
+│  useWalletSync├──────────────────────────────>│ useBalance │
+└───────┬───────┘                               └─────┬──────┘
+        │                                             │
+        │ 2. Syncs pUSD formatted amount              │ Fetches
+        ▼                                             ▼
+┌───────────────┐  3. fetch positions         ┌──────────────┐
+│ Zustand Store │<────────────────────────────┤ /api/data/*  │
+│ (State.USDC)  │                             │ (Positions)  │
+└───────────────┘                             └──────────────┘
+```
+
+---
+
+## 4. Key Design Principles
+
+1. **Deterministic State Resolution**: Wallet changes trigger an immediate state machine sweep to recalculate approvals, proxy wallets, and balance indicators.
+2. **CORS Safe Routing**: All communication with Polymarket APIs (`gamma-api`, `data-api`, `clob`) and Binance is routed through server-side handlers to shield secrets, inject headers, and resolve CORS blocks.
+3. **Optimistic Updates**: Immediate visual rendering of positions during trades, syncing in the background as the on-chain settlement confirms, offering an instant feedback loop.
+4. **Anti-Flicker WebSockets**: Heavy websocket throttling guarantees that high-frequency book changes are batched, preventing UI lag and layout shifts.

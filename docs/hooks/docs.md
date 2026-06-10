@@ -1,56 +1,64 @@
-# Hooks Documentation
+# Hooks Documentation — `app/hooks/`
 
-## app/hooks
-- **Description**: This directory contains specialized "Hooks" (custom React functions) that handle real-time data flow, user authentication, and system notifications. They keep the user interface synchronized with the blockchain and backend APIs.
-- **Subfolders**: [queries](file:///c:/Projects/polymarket/polymarket-web/docs/hooks/queries/docs.md)
-- **Files**:
-  - **useEnableTrading.ts**
-    - **Purpose**: A "Security & Permissions" engine that prepares a user's wallet for trading on Polymarket.
-    - **Key Logic**: 
-        1. **Proxy Wallet**: Checks if the user has a special trading address (proxy) and creates one if missing.
-        2. **API Keys**: Generates secure session keys so the user doesn't have to sign every single trade individually.
-        3. **Token Approval**: Grants permission for the app to move a specific amount of USDC for trades.
-    - **Code Snippet**:
-      ```typescript
-      // EIP-712 Signing for API Key Generation
-      const signature = await signTypedDataAsync({
-          domain: CLOB_DOMAIN,
-          types: CLOB_TYPES,
-          primaryType: 'ClobAuth',
-          message: {
-              address: address,
-              timestamp: Math.floor(Date.now() / 1000).toString(),
-              nonce: BigInt(Math.floor(Math.random() * 1000000)),
-              message: 'This message attests that I control the given wallet',
-          },
-      });
-      ```
-    - **APIs Used**: **Wagmi (signTypedData)**, **Viem**, **Axios**
+This directory contains reusable React hooks that manage Web3 connection synchronization, state machine onboarding, real-time prices, and cryptographic trade submissions.
 
-  - **use-real-time-prices.ts**
-    - **Purpose**: Monitors financial price movements live, ensuring charts and buttons show the latest value.
-    - **Key Logic**: 
-        1. **WebSocket**: Connects to the Polymarket price stream for millisecond-fast updates.
-        2. **Auto-Reconnect**: If the internet drops, it automatically tries to reconnect every 3 seconds.
-        3. **Backup Polling**: If WebSockets are blocked in the user's region, it switches to a slower "polling" method (fetching every 15 seconds) as a safety net.
-    - **Code Snippet**:
-      ```typescript
-      // Initializing WebSocket with auto-reconnect fallback
-      const connect = useCallback(() => {
-          const ws = new WebSocket(CLOB_WS_URL);
-          ws.onmessage = (event) => {
-              const data = JSON.parse(event.data);
-              // Update state with the new price received from the stream
-              if (data.asset_id && data.price) {
-                  setPrices(prev => ({ ...prev, [data.asset_id]: parseFloat(data.price) }));
-              }
-          };
-          ws.onclose = () => setTimeout(connect, 3000); // Wait 3s then reconnect
-      }, [tokenIds]);
-      ```
-    - **APIs Used**: **WebSocket Browser API**, **React.useCallback**, **React.useEffect**
+---
 
-  - **use-toast.ts**
-    - **Purpose**: Manages pop-up alerts (Toasts) to tell users if an action succeeded or failed.
-    - **Key Logic**: Maintains a global queue of messages and automatically hides them after a few seconds.
-    - **APIs Used**: **React.useState**, **React.useReducer**
+## 1. Core Onboarding Hook: `useEnableTrading.ts`
+
+- **Purpose**: Manages the step-by-step state machine wizard to link and fund a user's Polymarket-compatible proxy wallet.
+- **Onboarding States (`TradingOnboardingStatus`)**:
+  - `disconnected`: The user has not connected their browser EOA.
+  - `checking`: Reading on-chain bytes and proxy registers.
+  - `needs_registration`: No proxy wallet registry found for EOA. Prompts proxy deployment.
+  - `needs_deposit`: Proxy wallet exists but holds `0` pUSD.
+  - `needs_api_key`: Wallet has funds but is missing derived CLOB session keys.
+  - `needs_approvals`: Missing CTF/pUSD ERC20 or ERC1155 spend approvals.
+  - `ready`: All requirements satisfied; the user can trade gaslessly.
+- **Key Methods**:
+  - `checkProxyAddress()`: Resolves proxy address using `/api/clob/data/proxy` or `@polymarket/builder-relayer-client` derivation. Supports Gnosis Safes (`signatureType 2`) and ERC-7739 deposit contracts (`signatureType 3`).
+  - `bridgeRegisterWallet()`: Deploys a new `signatureType 3` deposit wallet.
+  - `deriveApiKeys()`: Formulates the EIP-712 `ClobAuth` message, prompts EOA signature, and registers credentials via `/auth/api-key`.
+  - `approveTokens()`: Batches approvals (pUSD and outcome tokens) for CTF/NegRisk Exchange contracts. For proxy wallets, routes gasless batches through the custom relayer.
+
+---
+
+## 2. Core Trading Hook: `useTrading.ts`
+
+- **Purpose**: Executes trade placement, order cancellation, open order heartbeats, and trade history fetching against the Polymarket CLOB.
+- **Key Methods**:
+  - `placeOrder(params)`:
+    1. Triggers preflight balance and allowance checks on-chain (using `blockTag: 'latest'` to prevent cache lag).
+    2. Invokes `/balance-allowance/update` before submission to refresh the CLOB cache.
+    3. Triggers EIP-712 (or POLY_1271 / ERC-7739) order signing based on active `signatureType`.
+    4. Posts serialized order structures to `/api/trade`.
+  - `cancelOrder(orderId)`: Submits order deletions to the API route.
+  - `startHeartbeat()` & `stopHeartbeat()`: Coordinates a 5-second interval heartbeat. This keeps resting limit orders (`GTC`) active on the CLOB backend.
+
+---
+
+## 3. Web3 & Balance Sync Hook: `use-wallet-sync.ts`
+
+- **Purpose**: Synchronizes active browser wallet status and formatted token balances directly into the Zustand global store.
+- **Key Logic**:
+  - Sourced from `useAccount()` (Wagmi).
+  - Determines the **Effective Wallet**: Reads balance for the proxy wallet when linked (since the proxy contract holds the user's trading funds), falling back to EOA.
+  - Polls on-chain `pUSD` balances every 10 seconds to keep UI displays synchronized.
+  - Prevents credentials leakage by wiping the cached store if the connected EOA address changes.
+
+---
+
+## 4. Real-Time Pricing: `use-real-time-prices.ts`
+
+- **Purpose**: Coordinates real-time price feeds for a dynamic set of token IDs.
+- **Key Logic**:
+  - Subscribes to the single global `clobMarketSocket` interface.
+  - Switches automatically to parallel HTTP polling (via `/api/live-price/:id` every 15 seconds) if websockets are blocked or experience connection drops.
+
+---
+
+## 5. Other Utility Hooks
+
+- `use-bridge.ts`: Interfaces with bridge endpoints (`/api/bridge-deposit`, `/api/bridge-assets`, `/api/bridge-status`) to help users onboard.
+- `use-claim-rewards.ts`: Manages reward withdrawals.
+- `use-toast.ts`: Central toast dispatch wrapper.

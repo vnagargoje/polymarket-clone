@@ -1,42 +1,48 @@
-# Query Hooks Documentation
+# React Query Kit Documentation — `app/hooks/queries/`
 
-## app/hooks/queries
-- **Description**: This folder is the **"Asynchronous Data Engine"** of the application. It contains specialized hooks built on top of **React Query** that handle the "heavy lifting" of fetching data from the server. These hooks automatically manage loading states, handle errors, and cache results so the website feels lightning-fast.
-- **Subfolders**: None
-- **Files**:
-  - **markets.ts**
-    - **Purpose**: Fetches lists of markets and individual market details.
-    - **Key Logic**: Uses a simplified **Static Query Key** strategy (`['markets']`, `['market']`) to ensure that data is easily shared across the app without complex ID management.
-    - **Code Snippet**:
-      ```typescript
-      // Simplified query for fetching a single market
-      export const useMarketQuery = createQuery({
-          queryKey: ['market'],
-          fetcher: (id: string) => getMarket(id),
-          staleTime: 60000, // Data remains "fresh" for 1 minute
-      });
-      ```
-    - **APIs Used**: **react-query-kit**, **services/api/markets**
+This directory manages all cache-bound server queries. By wrapping TanStack Query with **React Query Kit**, it provides strongly typed, modular hooks that compile query keys, set custom stale-time defaults, and handle mutations cleanly.
 
-  - **orders.ts**
-    - **Purpose**: Fetches the live "Order Book" (bids and asks) for a specific token.
-    - **Key Logic**: Configures a **High-Frequency Refresh** (every 2 seconds) to keep the trading UI accurately synchronized with the blockchain's liquidity depth.
-    - **Code Snippet**:
-      ```typescript
-      export const useOrderBookQuery = createQuery({
-          queryKey: ['orderbook'],
-          fetcher: fetchOrderBook,
-          refetchInterval: 2000, // Re-fetch every 2 seconds
-          staleTime: 1000,
-      });
-      ```
-    - **APIs Used**: **fetch**, **Cache-Control: no-cache**
+---
 
-  - **comments.ts**
-    - **Purpose**: Retrieves threaded user conversations.
-    - **Key Logic**: Implements a **Smart Fallback** system: if comments are not found for a specific market event, it automatically attempts to find them using a fallback ID (linking events to their parent markets).
-    - **APIs Used**: **react-query-kit**, **services/api/markets**
+## 1. Query Hooks Breakdown
 
-  - **history.ts**
-    - **Purpose**: Powers the probability charts on the market pages.
-    - **APIs Used**: **react-query-kit**, **fetchOHLCData**
+### A. Markets Discovery: `markets.ts`
+- **Key Query**: `useMarketsQuery`
+- **Parameters**:
+  ```typescript
+  {
+      limit?: number;
+      offset?: number;
+      category?: string;
+      search?: string;
+      sortBy?: 'volume' | 'endDate' | 'liquidity' | null;
+      timeFilter?: string;
+      assetFilter?: string;
+      topFilter?: string;
+      liveCrypto?: boolean;
+      marketType?: 'recurring-live' | 'recurring-pool';
+      full24h?: boolean;
+  }
+  ```
+- **Key Logic**: Fetches listings from `/api/markets`. Configures `staleTime: 10,000` (10 seconds) to ensure that the user discovers fresh markets without query spam.
+- **Related Hook**: `useCategoriesQuery` fetches vertical labels and icon imagery.
+
+### B. Portfolio & Positions: `portfolio.ts`
+- **Key Query**: `usePositionsQuery`
+- **Fetcher**: Calls `getPositions(address)` utility.
+- **Key Logic**: Fetches open holdings from the server proxy `/api/data/positions`. Default `staleTime: 30,000` (30 seconds) to balance fresh portfolio valuations with RPC efficiency.
+
+### C. Open Orders: `orders.ts`
+- **Key Query**: `useOpenOrdersQuery`
+- **Fetcher**: Interacts with the `fetchOpenOrders` wrapper inside `useTrading`.
+- **Key Logic**: Caches GTC/resting orders that are active on the CLOB book. Updates can trigger the Resting Orders Heartbeat.
+
+### D. Price & Candlestick History: `history.ts`
+- **Key Queries**:
+  - `useOHLCQuery(symbol, interval, limit)`: Sourced from `/api/binance/klines` to load candlestick charts.
+  - `usePriceHistoryQuery(symbol, start, end)`: Queries `/api/crypto/history` to load historical YES/NO probabilities.
+
+### E. Social Comments: `comments.ts`
+- **Key Query**: `useCommentsQuery`
+- **Fetcher**: Sourced from `/api/comments`.
+- **Key Logic**: Fetches discussion boards for parent event entities using standard pagination keys.

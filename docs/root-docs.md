@@ -1,60 +1,87 @@
 # Main Application Files (Root)
 
-## app/
-- **Description**: This folder contains the **"Heart & Engine"** of the application. These root-level files act as the starting line where the entire website is built, configured, and launched. They handle the "Bootstrapping" process—making sure the server and the browser are in perfect sync before the user sees the first pixel.
-- **Subfolders**: `components`, `hooks`, `providers`, `routes`, `services`, `stores`, `types`, `utils`
-- **Files**:
-  - **root.tsx**
-    - **Purpose**: The **"Outer Shell"** or Global Layout of the entire application.
-    - **Key Logic**: 
-        1. **Global Wrapper**: Wraps every single page with the Navbar, Footer, and Toast notifications.
-        2. **Central Providers**: Injects the fundamental layers of the app, including **Web3 (Wallet)**, **React Query (Data)**, and **Theme (Dark Mode)**.
-        3. **Error Safety**: Contains the "Boundary" logic that catches crashes and shows a friendly "Oops!" error page instead of a white screen.
-    - **Code Snippet**:
-      ```tsx
-      // The master layout that every page inherits
-      export function Layout({ children }) {
-          return (
-              <html lang="en" className="dark">
-                  <body>
-                      <QueryProvider>
-                          <AppWeb3Provider>
-                              <ThemeProvider defaultTheme="dark">
-                                  <Navbar />
-                                  <div className="flex-1">{children}</div>
-                                  <Footer />
-                              </ThemeProvider>
-                          </AppWeb3Provider>
-                      </QueryProvider>
-                  </body>
-              </html>
-          );
-      }
-      ```
-    - **APIs Used**: **React Router**, **QueryProvider**, **AppWeb3Provider**
+This document covers the core entrypoints and configuration files at the root of the React Router v7 application. These files bootstrap the application, configure routing, manage server-side rendering (SSR), and set up the global styling system.
 
-  - **routes.ts**
-    - **Purpose**: The **"GPS / Map"** of the application.
-    - **Key Logic**: Maps URL paths (like `/market/123`) to the specific code files that handle those pages or API requests. It acts as the traffic controller for the entire site.
-    - **Code Snippet**:
-      ```typescript
-      // Configuring the URL structure
-      export default [
-          index("routes/_index.tsx"), // The Home Page
-          route("market/:id", "routes/market/$id.tsx"), // Market Details
-          route("api/stats", "routes/api/stats.ts"), // Backend Stats API
-      ] satisfies RouteConfig;
-      ```
-    - **APIs Used**: **@react-router/dev/routes**
+---
 
-  - **entry.client.tsx** & **entry.server.tsx**
-    - **Purpose**: The **"Front Door"** (Client) and **"Back Kitchen"** (Server).
-    - **Key Logic**: 
-        1. **Server Entry**: Generates the initial HTML on the server so the site is fast and searchable (SEO).
-        2. **Client Entry**: Takes that server-made HTML and "Hydrates" it (makes it clickable and alive) once it hits the user's browser.
-    - **APIs Used**: **hydrateRoot**, **renderToPipeableStream**
+## 1. app/root.tsx
 
-  - **globals.css**
-    - **Purpose**: The **"Permanent Style Guide"**.
-    - **Key Logic**: Sets the global background colors, typography (Inter font), and Tailwind CSS base rules that define the "Dark/Glassmorphism" look of the app.
-    - **APIs Used**: **Tailwind CSS**, **Google Fonts**
+- **Purpose**: The **"Outer Shell"** or Global Layout of the entire application. It defines the HTML document, mounts global providers, synchronizes wallet states, and acts as the top-level error boundary.
+- **Key Logic**: 
+  1. **Server Environment Injection**: The server loader fetches configuration values (e.g. `POLY_NATIVE_WALLET_FLOW`) and serializes them into `window.ENV` on the client side to avoid configuration mismatch.
+  2. **Central Providers**: Injects vital layers:
+     - `QueryProvider` (React Query Kit) for cached data management.
+     - `AppWeb3Provider` (Wagmi, Viem, RainbowKit) for Web3 wallet and RPC connections.
+     - `ThemeProvider` (next-themes) for persistent theme configurations (dark mode by default).
+  3. **Wallet Sync Gate**: Mounts the `<WalletSyncGate>` component which executes the `useWalletSync()` hook, bridging Wagmi's wallet connections and on-chain balance updates directly into the Zustand global store.
+  4. **Global Layout & Structure**: Wraps every page inside a responsive shell containing the global `<Navbar />`, `<Footer />`, and the `<Toaster />` notification tray.
+  5. **Safety Net Boundary**: The `<ErrorBoundary>` catches uncaught route crashes, rendering a clean, localized error message while mapping detailed stack traces in local development.
+
+### Code Structure
+```tsx
+export function Layout({ children }: { children: React.ReactNode }) {
+    return (
+        <html lang="en" className="dark" suppressHydrationWarning>
+            <head>
+                <Meta />
+                <Links />
+            </head>
+            <body className="font-sans antialiased min-h-screen bg-background" suppressHydrationWarning>
+                <QueryProvider>
+                    <AppWeb3Provider>
+                        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+                            <WalletSyncGate>
+                                <div className="relative flex min-h-screen flex-col">
+                                    <Navbar />
+                                    <div className="flex-1">{children}</div>
+                                    <Footer />
+                                </div>
+                                <Toaster />
+                            </WalletSyncGate>
+                        </ThemeProvider>
+                    </AppWeb3Provider>
+                </QueryProvider>
+                <ScrollRestoration />
+                <Scripts />
+            </body>
+        </html>
+    );
+}
+```
+
+---
+
+## 2. app/routes.ts
+
+- **Purpose**: The **"GPS / Map"** of the application. It maps browser URL paths to page components or server-side API endpoints.
+- **Key Routing Blocks**:
+  - **Pages**:
+    - `/` → Home page (`_index.tsx`).
+    - `/event/:slug` & `/market/:id` → Market details page (`routes/market/$id.tsx`).
+    - `/portfolio` → Portfolio details page (`routes/portfolio.tsx`).
+    - Dynamic Category Routing → `:category`, `:category/:sub`, and `:category/:sub/:leaf` layouts.
+  - **External API Proxies**:
+    - `/api/clob/*` → Standard CLOB endpoint proxies.
+    - `/api/data/*` → Wildcard proxies to Polymarket's data API.
+    - `/api/relayer/*` → Proxies to the custom transaction relayer.
+    - `/api/binance/*` → Proxies to Binance endpoints for charting OHLC data.
+  - **Internal Services**:
+    - `/api/trade` → Order submission, order cancellation, and balance updates.
+    - `/api/trading-wallet` → Resolves owner address to Polymarket proxy address.
+    - `/api/live-price/:tokenId` → Fetches current pricing (midpoint, book, or trades).
+
+---
+
+## 3. app/entry.client.tsx & app/entry.server.tsx
+
+- **Purpose**: Hydration and SSR handlers.
+- **Key Logic**:
+  - **Server Entry**: Renders the application to a stream (`renderToPipeableStream`) during request time, injecting the required markup and headers for speed and search engine optimization (SEO).
+  - **Client Entry**: Re-evaluates the server-generated HTML shell, executing `hydrateRoot()` to make the markup active and interactive within the user's browser.
+
+---
+
+## 4. app/globals.css
+
+- **Purpose**: Main Tailwind CSS stylesheet.
+- **Key Logic**: Defines standard CSS variables (fonts, backgrounds, borders, card styles, and animations), establishes the global glassmorphism aesthetics, and imports typography styling rules (Inter font weights `100` through `900`).
